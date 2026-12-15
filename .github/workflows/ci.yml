@@ -25,6 +25,8 @@ jobs:
       # Sem Chrome no runner os testes de navegador FALHAM (nunca são pulados em silêncio).
       EXIGIR_NAVEGADOR: '1'
       BROWSER_PATH: /usr/bin/google-chrome
+      # Runners Ubuntu recentes bloqueiam o sandbox do Chrome para usuário comum; aqui o Chrome só abre páginas de teste do próprio repositório.
+      BROWSER_NO_SANDBOX: '1'
 
     steps:
       - name: Baixar o código
@@ -52,7 +54,12 @@ jobs:
         run: google-chrome --version
 
       - name: Testes de navegador
-        run: npm run test:browser
+        run: |
+          set -o pipefail
+          npm run test:browser 2>&1 | tee navegador.log || {
+            echo "::error title=Testes de navegador falharam::$(grep -E '^(✖|not ok)|Error|EXIGIR|sandbox' navegador.log | head -8 | tr '\n' ' ' | cut -c1-1200)"
+            exit 1
+          }
 
       - name: Gerar o build (dist/)
         run: npm run build

@@ -73,7 +73,7 @@ function acquireBrowser() {
   clearTimeout(idleTimer);
   if (!sharedBrowser) {
     const {chromium} = loadPlaywright();
-    const launching = chromium.launch({executablePath: browserPath(), headless: true});
+    const launching = chromium.launch({executablePath: browserPath(), headless: true, args: process.env.BROWSER_NO_SANDBOX === '1' ? ['--no-sandbox'] : []});
     sharedBrowser = launching;
     launching.catch(() => { if (sharedBrowser === launching) sharedBrowser = null; });
   }
