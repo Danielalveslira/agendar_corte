@@ -456,7 +456,7 @@ Existe **um único mecanismo** publicando o Worker (a Cloudflare). O GitHub Acti
 | Non-production branch builds / **Preview Builds** | **Desativado** (não marque "Enable Preview Builds") |
 | Build variables | nenhuma (a versão do Node vem de `.node-version`; instalação por `npm ci` com o `package-lock.json`) |
 
-4. O nome do Worker no painel precisa ser **igual** ao `name` de `wrangler.jsonc` (`agenda-de-cortes`); se forem diferentes o build falha.
+4. O nome do Worker no painel precisa ser **igual** ao `name` de `wrangler.jsonc` (`agenda-de-cortes`); se forem diferentes o build falha. **Confira antes:** se você já criou um Worker com outro nome (por exemplo `agendar-corte`, que aparece na URL `…workers.dev`), conecte **esse** Worker apenas se o nome do código for alterado para o mesmo (`name` em `wrangler.jsonc` e `WORKER_NAME` em `scripts/deploy-checks.mjs`, mais o teste D01) — caso contrário o `wrangler deploy` criaria um segundo Worker. O nome definitivo é uma decisão sua; o código usa `agenda-de-cortes`.
 5. Salve. **Não** crie segredos nem variáveis de build: os segredos de execução já estão no Worker (Parte 7) e continuam lá.
 
 ### 13.3 O que acontece a cada alteração

@@ -1572,7 +1572,7 @@
 
   /* ================= Página pública de avaliações (tela dedicada dentro do fluxo de agendamento) ================= */
   let pubSeq=0;
-  const focusSoon=selector=>requestAnimationFrame(()=>document.querySelector(selector)?.focus({preventScroll:true}));
+  const focusAfterRender=selector=>document.querySelector(selector)?.focus({preventScroll:true});   // síncrono: chamado logo após o render (sem esperar o próximo quadro)
   function closePrMenus(restore){
     document.querySelectorAll('.cx-menu-pop:not([hidden])').forEach(pop=>{
       pop.hidden=true;const button=pop.parentElement&&pop.parentElement.querySelector('.cx-menu-btn');
@@ -1611,17 +1611,17 @@
       const message=err&&err.code==='NOT_FOUND'?'Este profissional não está disponível.':'Não foi possível carregar as avaliações agora. Tente novamente.'+(err&&err.code&&err.code!=='ERROR'?' (código: '+err.code+')':'');   // o código ajuda o suporte a distinguir rede, dados e instalação incompleta do Apps Script
       if(!pr.data)pr.error=message;else pr.moreError=message;
     }finally{
-      if(seq===pubSeq&&state.pubReviews===pr){pr.loading=false;pr.loadingMore=false;paintPub(firstLoad?'full':reset?'list':'append');if(firstLoad)focusSoon('#sheet-title');}
+      if(seq===pubSeq&&state.pubReviews===pr){pr.loading=false;pr.loadingMore=false;paintPub(firstLoad?'full':reset?'list':'append');if(firstLoad)focusAfterRender('#sheet-title');}
     }
   }
   function openProReviews(){
     const slug=state.schedule?.professional?.slug||'';if(!slug||!state.modal)return;
     state.pubReviews={slug,sort:'recent',data:null,items:[],rendered:0,page:0,hasMore:false,total:0,loading:true,loadingMore:false,error:'',moreError:''};
-    state.modal={...state.modal,type:'pro-reviews'};renderModal();modalSheet.scrollTop=0;focusSoon('#sheet-title');
+    state.modal={...state.modal,type:'pro-reviews'};renderModal();modalSheet.scrollTop=0;focusAfterRender('#sheet-title');
     loadPubReviews(true);
   }
   function backToProfile(){
-    pubSeq++;state.pubReviews=null;state.modal={...state.modal,type:'pro-details'};renderModal();focusSoon('[data-action="open-pro-reviews"]');
+    pubSeq++;state.pubReviews=null;state.modal={...state.modal,type:'pro-details'};renderModal();focusAfterRender('[data-action="open-pro-reviews"]');
   }
   function setPubSort(value){
     const pr=state.pubReviews;if(!pr||!['recent','high','low'].includes(value)||pr.sort===value)return;
@@ -2105,7 +2105,7 @@
     if(target.filter===(data.filter||'all')&&target.sort===(data.sort||'recent')&&!data.pending)return;
     if(data.pending&&target.filter===data.pending.filter&&target.sort===data.pending.sort)return;
     const seq=++reviewsMoreSeq,token=Api.getToken();data.pending=target;data.switchError='';data.loadingMore=false;renderAdminBody();
-    focusSoon(change.sort?'#rv-sort':'[data-action="reviews-filter"][aria-pressed="true"]');
+    focusAfterRender(change.sort?'#rv-sort':'[data-action="reviews-filter"][aria-pressed="true"]');
     try{
       const next=await Api.getProfessionalReviews(1,target.filter,target.sort);
       if(seq!==reviewsMoreSeq||token!==Api.getToken()||state.proReviews!==data)return;
@@ -2114,7 +2114,7 @@
     }catch(err){
       if(err.code==='UNAUTHORIZED'||!Api.getToken()){adminSessionExpired();return;}
       if(seq===reviewsMoreSeq&&state.proReviews===data){data.pending=null;data.switchError=err.message||'Não foi possível atualizar a lista.';}
-    }finally{if(seq===reviewsMoreSeq&&state.adminTab==='reviews'){renderAdminBody();focusSoon(change.sort?'#rv-sort':'[data-action="reviews-filter"][aria-pressed="true"]');}}
+    }finally{if(seq===reviewsMoreSeq&&state.adminTab==='reviews'){renderAdminBody();focusAfterRender(change.sort?'#rv-sort':'[data-action="reviews-filter"][aria-pressed="true"]');}}
   }
   /** Expande/recolhe as notas por categoria de UMA avaliação sem consulta nem nova renderização da lista; o estado fica guardado para sobreviver a re-renderizações. */
   function toggleReviewScores(btn){
@@ -2546,7 +2546,7 @@
           try{await Api.reportReview(btn.dataset.id,reason);toast('Denúncia enviada para análise.');invalidatePublic();
             const pr=state.pubReviews;if(pr){pr.items=pr.items.filter(item=>item.id!==btn.dataset.id);pr.total=Math.max(0,pr.total-1);pr.rendered=pr.items.length;
               btn.closest('.cx-pr-card')?.remove();document.getElementById('pr-foot')&&(document.getElementById('pr-foot').innerHTML=UI.pubFooter(pr));
-              if(!pr.items.length&&!pr.hasMore&&document.getElementById('pr-list'))document.getElementById('pr-list').innerHTML=UI.pubEmptyComments({state:'no_public_comments'});focusSoon('#pr-com-h');}
+              if(!pr.items.length&&!pr.hasMore&&document.getElementById('pr-list'))document.getElementById('pr-list').innerHTML=UI.pubEmptyComments({state:'no_public_comments'});focusAfterRender('#pr-com-h');}
             await refreshClientBoot();}
           catch(err){toast(err.message||'Falha ao denunciar.');}
         });return;
@@ -2568,15 +2568,15 @@
         if(wasHidden){pop.hidden=false;btn.setAttribute('aria-expanded','true');pop.querySelector('[role="menuitem"]')?.focus({preventScroll:true});}return;}
       case 'toggle-more':{const target=document.getElementById(btn.dataset.target);if(!target)return;const open=target.classList.toggle('is-open');
         btn.setAttribute('aria-expanded',String(open));btn.textContent=open?'Ler menos':'Ler mais';return;}
-      case 'review-withdraw-ask':state.reviewConfirmWithdraw=btn.dataset.id;render();focusSoon('[data-action="review-withdraw-confirm"]');return;
-      case 'review-withdraw-cancel':{const id=state.reviewConfirmWithdraw;state.reviewConfirmWithdraw='';render();focusSoon('[data-action="review-withdraw-ask"]');return;}
+      case 'review-withdraw-ask':state.reviewConfirmWithdraw=btn.dataset.id;render();focusAfterRender('[data-action="review-withdraw-confirm"]');return;
+      case 'review-withdraw-cancel':{const id=state.reviewConfirmWithdraw;state.reviewConfirmWithdraw='';render();focusAfterRender('[data-action="review-withdraw-ask"]');return;}
       case 'review-withdraw-confirm':{
         if(state.reviewBusy)return;const id=btn.dataset.id;state.reviewBusy=true;render();
         try{const res=await Api.withdrawReviewConsent(id);
           if(state.reviewDetail&&state.reviewDetail.appointment_id===id)state.reviewDetail={...state.reviewDetail,review:res.review};
           state.reviewConfirmWithdraw='';invalidatePublic();toast('Comentário alterado para privado. Suas notas não foram alteradas.');}
         catch(err){toast(err&&err.message||'Não foi possível alterar a privacidade agora. Tente novamente.');}
-        finally{state.reviewBusy=false;render();focusSoon('#review-visibility');}return;}
+        finally{state.reviewBusy=false;render();focusAfterRender('#review-visibility');}return;}
       case 'home-find-next':await homeFindNext();return;
       case 'home-book':await homeBook(btn);return;
       case 'chat-slot':await handleChatSlot(btn);return;

@@ -230,5 +230,6 @@ Só ative `off` depois de a PWA passar em todo o roteiro de validação **e** de
 7. Credencial do Modo TV viaja em fragmento de URL e fica no histórico/favoritos do navegador da TV; mitigada por ser somente leitura, revogável na hora e fora do servidor (fragmento).
 8. A trava do proprietário não distingue pessoas que usam a sessão Google do proprietário (seção 8).
 9. Web Push **não** foi implementado.
+9a. **`npm audit` completo mostra 8 avisos (6 moderados, 2 altos)**, todos na cadeia de desenvolvimento do `@google/clasp` (`glob`, `minimatch`, `zod` e derivados). O PWA e o Worker não têm dependências de produção (`npm audit --omit=dev` = 0) e essas ferramentas só rodam na máquina do proprietário ou no workflow manual do Apps Script, sem entrada de terceiros. `npm audit fix --force` instalaria o `clasp` 2.5.0 (versão anterior, incompatível com o fluxo atual), por isso **não** foi aplicado; reavalie quando sair uma versão do `clasp` com as dependências corrigidas.
 10. Sem teste de intrusão externo e sem teste contra Google/Cloudflare reais em dispositivos reais; a validação é por testes automatizados e de navegador local. Não é possível verificar daqui o que o Google expõe além do `doGet`/`doPost` do projeto.
 11. A validação do comportamento no ambiente publicado (Apps Script real, e-mail real) é manual e feita pelo proprietário.
