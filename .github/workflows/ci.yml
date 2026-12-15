@@ -56,10 +56,7 @@ jobs:
       - name: Testes de navegador
         run: |
           set -o pipefail
-          npm run test:browser 2>&1 | tee navegador.log || {
-            echo "::error title=Testes de navegador falharam::$(grep -E '^(✖|not ok)|Error|EXIGIR|sandbox' navegador.log | head -8 | tr '\n' ' ' | cut -c1-1200)"
-            exit 1
-          }
+          npm run test:browser 2>&1 | tee navegador.log || { node scripts/ci-falhas.mjs navegador.log; exit 1; }
 
       - name: Gerar o build (dist/)
         run: npm run build
