@@ -171,6 +171,7 @@ function diagnosticarInstalacao() {
     const text = item.name + ' ausente/inválida — ' + item.level;
     (/^obrigatória\b/.test(item.level) && item.level.indexOf('PWA') < 0 ? problems : warnings).push(text);
   });
+  if (has('APP_PUBLIC_BASE_URL') && has('NOTIFICATIONS_BASE_URL')) warnings.push('NOTIFICATIONS_BASE_URL está definida, mas é IGNORADA enquanto APP_PUBLIC_BASE_URL existir (os links dos e-mails seguem a Cloudflare). Pode apagá-la.');
   const environment = String(props.getProperty('APP_ENVIRONMENT') || '').trim().toLowerCase();
   if (environment && environment !== 'producao') warnings.push('APP_ENVIRONMENT = "' + environment + '": e-mails simulados e a API recusa o Worker de produção. Em produção a propriedade não deve existir.');
   let triggers = [];

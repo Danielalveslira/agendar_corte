@@ -26,9 +26,10 @@ function browserPath() {
 }
 /** Returns a human readable reason when browser tests cannot run, or '' when they can. */
 function unavailableReason() {
-  if (!loadPlaywright()) return 'playwright-core não instalado (npm install)';
-  if (!browserPath()) return 'nenhum Chrome/Edge/Chromium encontrado (defina BROWSER_PATH)';
-  return '';
+  const reason = !loadPlaywright() ? 'playwright-core não instalado (npm ci)' : !browserPath() ? 'nenhum Chrome/Edge/Chromium encontrado (defina BROWSER_PATH)' : '';
+  // Na automação (GitHub Actions) EXIGIR_NAVEGADOR=1: sem navegador a execução FALHA em vez de pular os testes em silêncio.
+  if (reason && process.env.EXIGIR_NAVEGADOR === '1') throw new Error('EXIGIR_NAVEGADOR=1 mas os testes de navegador não podem rodar: ' + reason);
+  return reason;
 }
 
 function render(template, variables = {}) {

@@ -321,3 +321,19 @@ test('ES23 instalarGatilhosAgenda: só o proprietário; idempotente; uma etapa q
   assert.ok(second.some(item => item.result && item.result.installed === false), 'a segunda execução relata "já existia"');
   assert.equal(owner.mail.calls, 0); assert.equal(owner.queue().length, 0);
 });
+
+test('ES24 após a migração todo link vai para a Cloudflare: APP_PUBLIC_BASE_URL vence NOTIFICATIONS_BASE_URL; sem ela, a explícita vale; o diagnóstico avisa da sobra', () => {
+  const PWA = 'https://agenda-de-cortes.exemplo.workers.dev/';
+  const w = world({}); w.props.set('NOTIFICATIONS_BASE_URL', EXEC);
+  assert.equal(w.api.Notifications.baseUrl(), EXEC, 'antes da migração: a URL /exec explícita');
+  assert.equal(w.api.Notifications.diagnostics().link_base_source, 'explicit');
+  w.props.set('APP_PUBLIC_BASE_URL', PWA);
+  assert.equal(w.api.Notifications.baseUrl(), PWA, 'depois da migração: a Cloudflare, mesmo com a antiga ainda gravada');
+  const diag = w.api.Notifications.diagnostics();
+  assert.equal(diag.link_base_source, 'central');
+  assert.ok(!diag.alerts.includes('LINK_BASE_MISMATCH'), 'a URL /exec antiga não gera falso alarme');
+  const report = w.api.diagnosticarInstalacao();
+  assert.ok(report.warnings.some(x => /NOTIFICATIONS_BASE_URL .*IGNORADA/.test(x)), 'avisa que a propriedade antiga sobrou');
+  w.props.set('APP_PUBLIC_BASE_URL', 'http://inseguro.test/'); // inválida: cai para a explícita, nunca para http
+  assert.equal(w.api.Notifications.baseUrl(), EXEC);
+});

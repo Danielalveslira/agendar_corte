@@ -7,7 +7,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
+    "build": "node scripts/api-manifest.mjs --check && node scripts/build.mjs",
     "dev": "node scripts/dev-local.mjs",
     "test": "node --test tests/*.test.js",
     "test:browser": "node --test --test-concurrency=2 tests/browser/*.browser.js",
@@ -16,7 +16,7 @@
     "pacote:marcar-instalado": "node scripts/empacotar-apps-script.mjs --marcar-instalado",
     "pacote:transferencia": "node scripts/empacotar-transferencia.mjs",
     "segredos": "node scripts/criar-segredos.mjs",
-    "deploy:dry-run": "node scripts/build.mjs && wrangler deploy --dry-run --outdir .wrangler-dry-run",
+    "deploy:dry-run": "npm run build && wrangler deploy --dry-run --outdir .wrangler-dry-run",
     "deploy:verificar": "node scripts/deploy.mjs --check",
     "deploy:producao": "node scripts/deploy.mjs",
     "smoke": "node scripts/smoke.mjs"

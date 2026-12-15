@@ -183,16 +183,17 @@ const Notifications = (() => {
   /** URL base confiável: configurada no servidor, https, host do Apps Script (ou allowlist), sem credenciais, consulta ou fragmento. */
   const LEARNED_URL_KEY = 'NOTIFICATIONS_BASE_URL_LEARNED';
   /**
-   * Ordem: NOTIFICATIONS_BASE_URL (explícita) → APP_PUBLIC_BASE_URL (PWA) → URL /exec detectada AGORA → URL /exec memorizada por uma
+   * Ordem: APP_PUBLIC_BASE_URL (endereço central da PWA na Cloudflare: fonte única dos links públicos) → NOTIFICATIONS_BASE_URL (URL /exec explícita,
+   * só vale ENQUANTO a PWA não estiver configurada) → URL /exec detectada AGORA → URL /exec memorizada por uma
    * requisição web do superadmin (learnBaseUrl_). A última existe porque o gatilho temporal (worker) não enxerga a URL /exec da
    * implantação: sem ela, todo item ficaria "adiado" (LINK_BASE_UNAVAILABLE) para sempre, mesmo com o módulo ativado com sucesso.
    * A origem é sempre o servidor (nunca o cliente) e passa pela mesma validação de host.
    */
   function baseUrl() {
+    const configured = Utils.publicBaseUrl();   // APP_PUBLIC_BASE_URL: URL central da PWA (já validada: https, sem credenciais). Vence a explícita: após a migração todo link vai para a Cloudflare.
+    if (configured) return configured;
     let raw = String(props_().getProperty('NOTIFICATIONS_BASE_URL') || '').trim();
     if (!raw) {
-      const configured = Utils.publicBaseUrl();   // APP_PUBLIC_BASE_URL: URL central da PWA (já validada: https, sem credenciais)
-      if (configured) return configured;
       try { raw = String(ScriptApp.getService().getUrl() || '').trim(); } catch (_) { raw = ''; }
       if (!/\/exec$/.test(raw)) raw = String(props_().getProperty(LEARNED_URL_KEY) || '').trim();   // /dev é a versão de teste do editor: nunca vai para um cliente
       if (!/\/exec$/.test(raw)) return '';
@@ -201,8 +202,8 @@ const Notifications = (() => {
   }
   /** Origem da URL usada nos links (diagnóstico): explicit | central | live | learned | none. */
   function baseUrlSource_() {
-    if (String(props_().getProperty('NOTIFICATIONS_BASE_URL') || '').trim()) return validBase_(String(props_().getProperty('NOTIFICATIONS_BASE_URL')).trim()) ? 'explicit' : 'none';
     if (Utils.publicBaseUrl()) return 'central';
+    if (String(props_().getProperty('NOTIFICATIONS_BASE_URL') || '').trim()) return validBase_(String(props_().getProperty('NOTIFICATIONS_BASE_URL')).trim()) ? 'explicit' : 'none';
     let live = '';
     try { live = String(ScriptApp.getService().getUrl() || '').trim(); } catch (_) { live = ''; }
     if (/\/exec$/.test(live) && validBase_(live)) return 'live';

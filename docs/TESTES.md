@@ -22,6 +22,8 @@ Requisito: Node 20 ou superior e `npm ci` já executado. Nenhum comando abaixo p
 
 Observações:
 
+- **Automação (GitHub Actions, `.github/workflows/ci.yml`):** em todo PR e push na `main` roda `npm ci` → `npm audit --omit=dev` → manifesto da API → `npm test` → `npm run test:browser` → `npm run build` → `npm run deploy:dry-run` → `npm run pacote:apps-script`. Lá `EXIGIR_NAVEGADOR=1`: sem Chrome os testes de navegador **falham** em vez de serem pulados. Localmente, sem Chrome/Edge, eles são pulados com aviso (use `EXIGIR_NAVEGADOR=1` para forçar falha).
+- **Cloudflare Workers Builds** roda só `npm test && npm run build` (sem navegador); o CI do GitHub é a verificação completa.
 - Um arquivo isolado roda com `node --test tests/<arquivo>.test.js` (ou `tests/browser/<arquivo>.browser.js`).
 - O desenvolvimento local (`npm run dev`) sobe um backend simulado; serve para olhar telas, não para validar regras.
 - O repositório não tem `appsscript.json` versionado: nenhum teste verifica escopos OAuth do projeto real.

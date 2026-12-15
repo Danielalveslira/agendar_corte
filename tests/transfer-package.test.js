@@ -17,7 +17,7 @@ test('T01 transferência: nunca leva credenciais, sessões, dependências nem ar
   const { excluidoDaTransferencia: ex } = await rules();
   for (const bad of ['node_modules/x/index.js', 'dist/index.html', 'dist-meta/m.json', '.wrangler/state/x', '.wrangler-dry-run/a.js', '.dev.vars', '.dev.vars.local', '.clasp.json', '.clasprc.json', 'segredos.json', 'segredos-producao.json', '.env', '.env.local', 'debug.log', 'chave.pem', 'pacotes/apps-script/Code.gs', 'tests/browser/evidence/a.png', '.claude/settings.local.json', 'docs/node_modules/a.js', 'sub/.dev.vars', 'backups/pre-pwa-2026-12-14.tar.gz'])
     assert.equal(ex(bad), true, bad + ' deveria ficar de fora');
-  for (const ok of ['Code.gs', 'Index.html', 'ApiGateway.gs', 'frontend/sw.js', 'worker/index.mjs', 'wrangler.jsonc', 'package.json', 'package-lock.json', 'scripts/deploy.mjs', 'tests/api-gateway.test.js', 'docs/GUIA_PUBLICACAO_PRODUCAO.md', '.dev.vars.example', '.claspignore', '.gitignore', '.github/workflows/deploy.yml', 'README.md', 'scripts/versao-instalada.json'])
+  for (const ok of ['Code.gs', 'Index.html', 'ApiGateway.gs', 'frontend/sw.js', 'worker/index.mjs', 'wrangler.jsonc', 'package.json', 'package-lock.json', 'scripts/deploy.mjs', 'tests/api-gateway.test.js', 'docs/GUIA_PUBLICACAO_PRODUCAO.md', '.dev.vars.example', '.claspignore', '.gitignore', '.github/workflows/ci.yml', '.github/workflows/apps-script-publicar.yml', 'README.md', 'scripts/versao-instalada.json'])
     assert.equal(ex(ok), false, ok + ' deveria entrar');
 });
 

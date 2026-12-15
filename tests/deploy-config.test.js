@@ -26,7 +26,7 @@ test('D01 wrangler.jsonc: nome definitivo, produção, sem rotas/cron e sem segr
 
 test('D02 account_id: ausente ou malformado é recusado; válido libera; a confirmação digitada amarra Worker + conta', async () => {
   const { checkWranglerConfig, expectedConfirmation } = await load();
-  const base = { name: 'agenda-de-cortes', workers_dev: true, preview_urls: false, vars: { APP_ENVIRONMENT: 'producao' }, assets: { binding: 'ASSETS', run_worker_first: ['/api', '/api/*'] } };
+  const base = { name: 'agenda-de-cortes', secrets: { required: ['GAS_API_URL', 'GAS_API_KEY_ID', 'GAS_API_SIGNING_SECRET'] }, workers_dev: true, preview_urls: false, vars: { APP_ENVIRONMENT: 'producao' }, assets: { binding: 'ASSETS', run_worker_first: ['/api', '/api/*'] } };
   assert.ok(checkWranglerConfig(base).some(p => /account_id/.test(p)));
   assert.ok(checkWranglerConfig(Object.assign({ account_id: 'zzz' }, base)).some(p => /account_id/.test(p)));
   const good = Object.assign({ account_id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' }, base);
@@ -36,6 +36,8 @@ test('D02 account_id: ausente ou malformado é recusado; válido libera; a confi
   assert.ok(checkWranglerConfig(Object.assign({}, good, { routes: ['x.com/*'] })).some(p => /routes/.test(p)));
   assert.ok(checkWranglerConfig(Object.assign({}, good, { vars: { APP_ENVIRONMENT: 'producao', GAS_API_SIGNING_SECRET: 'x' } })).some(p => /segredo/.test(p)));
   assert.ok(checkWranglerConfig(Object.assign({}, good, { vars: { APP_ENVIRONMENT: 'homologacao' } })).some(p => /producao/.test(p)));
+  assert.ok(checkWranglerConfig(Object.assign({}, good, { secrets: { required: ['GAS_API_URL'] } })).some(p => /secrets\.required/.test(p)), 'segredos obrigatórios incompletos');
+  assert.ok(checkWranglerConfig(Object.assign({}, good, { secrets: undefined })).some(p => /secrets\.required/.test(p)), 'sem segredos obrigatórios');
 });
 
 test('D03 arquivo de segredos: fora do projeto, JSON com exatamente 3 chaves, URL do Apps Script, segredo ≥ 32, id válido; nunca ecoa valores', async () => {

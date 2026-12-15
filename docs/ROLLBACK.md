@@ -52,7 +52,7 @@ A configuração (propriedades do script, gatilhos, implantação) **não está 
 
 | Situação | Ação mínima | Reverte | NÃO reverte |
 |---|---|---|---|
-| Tela/JS da PWA com defeito, ou API do Worker falhando por código do Worker | **A.** `wrangler rollback` para o *Version ID* bom | Código e arquivos estáticos do Worker | Segredos, variáveis, Apps Script |
+| Tela/JS da PWA com defeito, ou API do Worker falhando por código do Worker | **A.** `wrangler rollback` para o *Version ID* bom (ou, no painel, Worker → **Deployments** → Rollback; com Workers Builds ligada, o próximo `git push` na `main` volta a publicar — corrija a causa ou desconecte antes) | Código e arquivos estáticos do Worker | Segredos, variáveis, Apps Script |
 | Service Worker causando comportamento estranho ou cache velho nos navegadores | **B.** Kill switch (`deploy:producao -- --kill-sw`) | Service Worker e caches nos navegadores que visitarem | Código do Apps Script |
 | `UPSTREAM_REJECTED`, `INVALID_SIGNATURE`, `WRONG_ENVIRONMENT`, `CONFIG_ERROR` após mudar chave, URL ou ambiente | **C.** Corrigir segredos/propriedades (seção 5.C) | Configuração | Código |
 | Defeito no backend do Apps Script (mantendo a PWA) | **D.** `clasp redeploy` para uma versão **com `doPost`** (N2 ou posterior) | Código do backend | Planilha, Worker |

@@ -29,3 +29,7 @@ wrangler.jsonc
 dist-meta/**
 dist-test/**
 .dev.vars.example
+.node-version
+.gitattributes
+.gitignore
+.claspignore

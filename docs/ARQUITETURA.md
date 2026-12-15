@@ -377,7 +377,7 @@ Em **Configurações do projeto → Propriedades do script**. Quem edita o proje
 | `AD_EVENT_SECRET`, `DB_SCHEMA_VERIFIED` | Criadas automaticamente | Assinatura de eventos de anúncio; marca de esquema verificado. |
 | `SPREADSHEET_ID` | Obrigatória se o projeto não estiver vinculado à planilha | Identifica a planilha. Sem planilha ativa nem esta propriedade: `DATABASE_NOT_CONFIGURED`. |
 | `SUPERADMIN_USER_ID`, `SUPERADMIN_TOTP_SECRET`, `SUPERADMIN_RECOVERY_HASHES` | Obrigatórias para usar o superadmin | Conta, segundo fator e códigos de recuperação. `SUPERADMIN_SETUP_*` só durante a configuração inicial. |
-| `NOTIFICATIONS_BASE_URL` | **Recomendada** | URL `/exec` pública (https, sem `?`) usada em links de notificação; sem ela, itens podem ficar "adiados" (`docs/CONFIGURACAO_NOTIFICACOES.md`). |
+| `NOTIFICATIONS_BASE_URL` | Recomendada **até a migração** | URL `/exec` pública (https, sem `?`) usada em links de notificação **somente quando `APP_PUBLIC_BASE_URL` não está definida** (ordem: `APP_PUBLIC_BASE_URL` → `NOTIFICATIONS_BASE_URL` → `/exec` detectada → `/exec` memorizada); sem nenhuma, itens podem ficar "adiados" (`docs/CONFIGURACAO_NOTIFICACOES.md`). |
 | `EDITOR_OWNER_EMAIL` | **Recomendada** | E-mail do proprietário; reforça a trava das funções do editor (falha segura se divergir). |
 | `NOTIFICATIONS_TRIGGER_MINUTES`, `NOTIFICATIONS_PAUSED`, `NOTIFICATIONS_CONFIG_V1`, `NOTIFICATIONS_ALLOWED_HOSTS` | Opcionais / gerenciadas pela tela do superadmin | Frequência do gatilho (1, 5, 10, 15 ou 30 min), pausa e configuração das notificações. |
 | `NOTIFICATIONS_REAL_SEND_AUTHORIZED`, `NOTIFICATIONS_TEST_ALLOWLIST` | **Não definir** em produção | Trava de envios de teste. |
@@ -497,7 +497,9 @@ Detalhes do fluxo de pacote:
 
 * Cada arquivo do pacote recebe um **carimbo** = hash do seu conteúdo (se o arquivo não mudou, o carimbo não muda). O `Diagnostico.gs` do pacote é **gerado** (não existe na raiz) e traz os carimbos esperados; a função `diagnosticarInstalacao` diz quais arquivos faltam ou estão defasados. O código-fonte do projeto não recebe carimbo.
 * O pacote lista o que **criar, substituir, remover e manter**. Procedimento: `docs/ATUALIZACAO_APPS_SCRIPT.md`.
-* O CI (`.github/workflows/deploy.yml`) roda testes em todo PR/push; a publicação nunca é automática (só manual, com confirmação digitada e ambiente protegido).
+* **GitHub Actions** (`.github/workflows/ci.yml`) só **verifica** em todo PR/push (dependências, manifesto da API, testes de backend e de navegador — sem Chrome a execução falha —, build, dry-run do Worker e pacote do Apps Script). Nunca publica.
+* **Cloudflare Workers Builds** (ligada ao repositório, branch `main`; `npm test && npm run build` + `npx wrangler deploy`) publica o Worker/PWA depois da primeira publicação manual validada (`docs/GUIA_PUBLICACAO_PRODUCAO.md`, Parte 13). `wrangler.jsonc` declara `secrets.required` (só os nomes): sem os três segredos no Worker o deploy é recusado.
+* O Apps Script só é publicado de forma manual: pelo pacote (`npm run pacote:apps-script`) ou por `.github/workflows/apps-script-publicar.yml` (manual, PUBLICAR + ambiente protegido, envia o **pacote**, nunca os arquivos brutos, e exige o `appsscript.json` oficial).
 
 Pontos de atenção:
 
