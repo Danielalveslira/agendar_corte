@@ -1,0 +1,22 @@
+/* PWA: cartão de instalação, aviso de atualização, aviso offline e diálogo de ajuda. Usa as variáveis de tema do app (claro/escuro). */
+.pwa-card, .pwa-update, .pwa-offline {
+  position: fixed; z-index: 60; left: 12px; right: 12px; margin: 0 auto; max-width: 520px; box-sizing: border-box;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 84px);
+  background: var(--surface, #fff); color: var(--text, #0f172a); border: 1px solid var(--border-strong, #cbd5e1); border-radius: 14px;
+  box-shadow: var(--shadow-md, 0 8px 24px rgba(15, 23, 42, .18)); padding: 14px 16px; font-size: .92rem; line-height: 1.45;
+}
+.pwa-card strong, .pwa-update strong { display: block; margin-bottom: 4px; }
+.pwa-card p, .pwa-update p { margin: 0 0 10px; color: var(--text-muted, #64748b); }
+.pwa-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.pwa-actions button, .pwa-dialog button { min-height: 44px; padding: 0 16px; border-radius: 10px; font: inherit; font-weight: 600; cursor: pointer; }
+.pwa-actions .pwa-primary, .pwa-dialog .pwa-primary { background: var(--accent, #2563eb); border: 1px solid var(--accent, #2563eb); color: #fff; }
+.pwa-actions .pwa-secondary { background: transparent; border: 1px solid var(--border-strong, #cbd5e1); color: var(--text, #0f172a); }
+.pwa-actions button:focus-visible, .pwa-dialog button:focus-visible { outline: 3px solid var(--accent, #2563eb); outline-offset: 2px; }
+.pwa-offline { bottom: calc(env(safe-area-inset-bottom, 0px) + 150px); padding: 10px 14px; text-align: center; }
+.pwa-dialog { max-width: min(92vw, 440px); border: 1px solid var(--border-strong, #cbd5e1); border-radius: 16px; background: var(--surface, #fff); color: var(--text, #0f172a); padding: 20px; }
+.pwa-dialog::backdrop { background: rgba(2, 6, 23, .55); }
+.pwa-dialog h2 { margin: 0 0 10px; font-size: 1.1rem; }
+.pwa-dialog ol { margin: 0 0 14px; padding-left: 1.2em; line-height: 1.55; }
+.pwa-dialog p { margin: 0 0 12px; color: var(--text-muted, #64748b); }
+@media (min-width: 768px) { .pwa-card, .pwa-update { bottom: 20px; left: auto; right: 20px; margin: 0; } .pwa-offline { bottom: 90px; } }
+@media (prefers-reduced-motion: no-preference) { .pwa-card, .pwa-update { animation: pwa-in .22s ease-out; } @keyframes pwa-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } } }

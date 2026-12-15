@@ -1,0 +1,1980 @@
+<script>
+/** Superadmin shell. The browser never decides authorization or commercial eligibility. */
+const SuperadminUI = (() => {
+  const root = document.getElementById('superadmin-app');
+  const groups = [
+    ['Gestão', [['overview','Visão geral','◫'],['approvals','Aprovações','✓'],['accounts','Contas','♙'],['announcements','Comunicados','✉']]],
+    ['Comercial', [['finance','Financeiro','▤'],['advertising','Publicidade','◎']]],
+    ['Inteligência', [['reviews','Avaliações','★'],['insights','Insights','▥']]],
+    ['Sistema', [['settings','Configurações','⚙'],['audit','Auditoria','≡']]]
+  ];
+  const titles = Object.fromEntries(groups.flatMap(group => group[1]).map(item => [item[0],item[1]]));
+  const sessionKeys = {token:'agenda_superadmin_account',admin:'agenda_superadmin_session'};
+  function httpMode(){return !!(window.AgendaTransport&&window.AgendaTransport.mode==='http');}   // PWA: tokens em cookie HttpOnly; aqui só marcadores públicos
+  const state = {
+    token:httpMode()?window.AgendaTransport.marker():readSession(sessionKeys.token),admin:httpMode()?window.AgendaTransport.adminMarker():readSession(sessionKeys.admin),tab:'overview',navOpen:false,
+    sessionEpoch:0,readRevision:0,requests:new Map(),generations:new Map(),cache:new Map(),dirty:new Set(),
+    views:{overview:{},approvals:{page:1,queue:'pending'},accounts:{page:1,query:'',role:'',state:'',city:'',account_status:'',approval_status:'',financial_status:''},
+      finance:{page:1,product_type:'',start:'',end:'',query:'',method:'',kind:''},
+      reviews:{page:1,query:'',stars:'',category:'',comment_status:'',review_status:'',start:'',end:'',has_comment:''},
+      advertising:{page:1,status:'',query:'',subtab:'campaigns',planEditor:null,campaignDraft:{}},
+      insights:{start:'',end:'',chat:[],busy:false},settings:{},
+      notifications:{sub:'',overview:null,history:null,issues:null,error:'',pages:{history:1,issues:1},filters:{history:{type:'',status:'',start:'',end:''},issues:{type:'',start:'',end:''}},
+        preview:{type:'confirmed',data:null},test:{type:'confirmed',message:'',ok:false}},audit:{page:1,start:'',end:'',action:'',result:'',query:''},
+      announcements:{page:1,filter:'all',editor:null,detail:null,confirm:null}},
+    detail:null,detailTab:'',detailSeq:0
+  };
+  const perf={tabSwitchMs:[],sectionRenders:0,rpcCalls:0,rpcLatencyMs:0};
+  window.__SUPERADMIN_PERF__=perf;
+  const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const money = cents => cents !== null && cents !== undefined && cents !== '' && Number.isFinite(Number(cents)) ? new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL'}).format(Number(cents)/100) : '—';
+  const date = value => {if(!value)return '—';const match=String(value).match(/^(\d{4})-(\d{2})-(\d{2})/);return match?match[3]+'/'+match[2]+'/'+match[1]:'—';};
+  const nowDate = () => {const parts=Object.fromEntries(new Intl.DateTimeFormat('en-US',
+    {timeZone:'America/Sao_Paulo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(part=>[part.type,part.value]));
+    return parts.year+'-'+parts.month+'-'+parts.day;};
+  const operationId = () => crypto.randomUUID().replace(/-/g,'');
+  const labels = {
+    active:'Ativa',blocked:'Bloqueada',archived:'Arquivada',pending:'Pendente',
+    correction_requested:'Correção solicitada',resubmitted:'Reenviado',approved:'Aprovado',
+    rejected:'Reprovado',suspended:'Suspenso',confirmed:'Confirmado',exempt:'Isento',expired:'Vencido',
+    not_required:'Isento / Gratuito',not_applicable:'Não aplicável',
+    payment_pending:'Pagamento pendente',approval_pending:'Aprovação pendente',scheduled:'Agendada',
+    ended:'Encerrado',invalid_dates:'Vigência inconsistente',cancelled:'Cancelada',reversed:'Estornado',private:'Privado',public:'Publicado',
+    reported:'Sinalizado',invalid:'Inválida',client:'Cliente',professional:'Profissional',
+    trial:'Período gratuito',promotion:'Oferta de lançamento',reserved:'Reservada',detail:'Visualizar detalhes',
+    receipt:'Recebimento',reversal:'Estorno',subscription:'Assinatura',advertising:'Publicidade',
+    pix:'Pix',cash:'Dinheiro',transfer:'Transferência',card:'Cartão',other:'Outro',
+    approve:'Aprovar cadastro',reject:'Reprovar cadastro',request_corrections:'Solicitar correção',suspend:'Suspender profissional',
+    reactivate:'Reativar profissional',block:'Bloquear conta',unblock:'Desbloquear conta',archive:'Arquivar conta',remove:'Remover conta',
+    confirm_payment:'Registrar pagamento',confirm_and_approve:'Confirmar pagamento e aprovar',renew:'Renovar assinatura',
+    reverse:'Estornar pagamento',suspend_contract:'Suspender contratação',end_contract:'Encerrar contratação',
+    grant_trial:'Liberar período gratuito',reserve_promotion:'Reservar oferta promocional',
+    ad_create_direct:'Ativar campanha patrocinada',ad_confirm:'Confirmar pagamento',ad_approve:'Aprovar campanha',ad_reject:'Reprovar campanha',
+    ad_suspend:'Suspender campanha',ad_reactivate:'Reativar campanha',ad_cancel:'Cancelar campanha',ad_end:'Encerrar campanha',
+    ad_reverse:'Estornar pagamento',publish_comment:'Publicar comentário',hide_comment:'Ocultar comentário',
+    invalidate:'Invalidar avaliação',restore:'Restaurar avaliação',registration_resubmitted:'Cadastro reenviado',
+    manual_maintenance:'Consolidação manual'
+  };
+  const label = value => labels[value] || String(value || '—').replace(/_/g,' ');
+  function publicationLabel(reason){
+    const text={published:'Publicado',legacy_policy:'Publicado pela regra legada',
+      operation_pending:'Operação administrativa pendente',visibility_off:'Perfil oculto pelo profissional',
+      profile_incomplete:'Aguardando serviços/horários do perfil',approval_pending:'Aguardando aprovação cadastral',
+      approval_correction_requested:'Aguardando correção do profissional',
+      approval_resubmitted:'Cadastro reenviado para análise',
+      approval_rejected:'Cadastro reprovado',approval_suspended:'Profissional suspenso',
+      payment_pending:'Aguardando pagamento',payment_expired:'Assinatura vencida',payment_scheduled:'Contratação programada: ainda não iniciou',
+      payment_suspended:'Contratação suspensa',payment_reversed:'Pagamento estornado',
+      account_blocked:'Conta bloqueada',account_archived:'Conta arquivada'};
+    return text[reason]||(/^payment_/.test(reason||'')?'Situação comercial: '+label(reason.slice(8)):label(reason));
+  }
+  function readSession(key){try{return sessionStorage.getItem(key)||'';}catch(_){return '';}}
+  function writeSession(key,value){try{if(value)sessionStorage.setItem(key,value);else sessionStorage.removeItem(key);}catch(_){}}
+  function isSessionError(error){return ['ADMIN_SESSION_EXPIRED','UNAUTHORIZED','ADMIN_ACCESS_REVOKED','ADMIN_NOT_CONFIGURED'].includes(error.code);}
+  function closeFloatingMenu(){
+    const existing=typeof document.getElementById==='function'?document.getElementById('sa-floating-menu'):null;
+    if(existing&&typeof existing.remove==='function')existing.remove();
+    const backdrop=typeof document.getElementById==='function'?document.getElementById('sa-floating-backdrop'):null;
+    if(backdrop&&typeof backdrop.remove==='function')backdrop.remove();
+    if(typeof document.querySelectorAll==='function'){
+      document.querySelectorAll('.sa-menu-trigger[aria-expanded="true"]').forEach(btn=>{if(typeof btn.setAttribute==='function')btn.setAttribute('aria-expanded','false');});
+    }
+  }
+  function openFloatingMenu(trigger){
+    const wasOpen=trigger.getAttribute('aria-expanded')==='true';
+    closeFloatingMenu();
+    if(wasOpen)return;
+    const source=trigger.parentElement?.querySelector('.sa-menu-source');
+    if(!source||!document.body)return;
+    trigger.setAttribute('aria-expanded','true');
+    const isMobile=(window.innerWidth||1024)<=560;
+    if(isMobile){
+      const backdrop=document.createElement('div');
+      backdrop.id='sa-floating-backdrop';
+      backdrop.className='sa-floating-backdrop';
+      backdrop.addEventListener('click',closeFloatingMenu);
+      document.body.append(backdrop);
+    }
+    const pop=document.createElement('div');
+    pop.id='sa-floating-menu';
+    pop.className='sa-floating-menu'+(isMobile?' is-sheet':'');
+    pop.setAttribute('role','menu');
+    pop.innerHTML=source.innerHTML+(isMobile?'<button type="button" class="sa-floating-cancel" data-action="close-floating-menu">Fechar</button>':'');
+    pop.addEventListener('click',ev=>{
+      const act=ev.target.closest('[data-action]');
+      if(!act)return;
+      ev.stopPropagation(); // the document listener would otherwise run the same action a second time
+      closeFloatingMenu();
+      if(act.dataset.action==='close-floating-menu')return;
+      handleAction({target:act});
+    });
+    document.body.append(pop);
+    if(typeof pop.querySelectorAll==='function')pop.querySelectorAll('button').forEach(item=>item.setAttribute('role','menuitem'));
+    if(typeof pop.querySelector==='function')pop.querySelector('button')?.focus?.({preventScroll:true});
+    if(!isMobile&&typeof trigger.getBoundingClientRect==='function'){
+      const rect=trigger.getBoundingClientRect();
+      const vw=window.innerWidth||1024,vh=window.visualViewport?.height||window.innerHeight||800;
+      const mw=pop.offsetWidth||210,mh=pop.offsetHeight||180;
+      const left=Math.max(8,Math.min(vw-mw-8,rect.right-mw));
+      const openUp=rect.bottom+mh+12>vh&&rect.top-mh-8>=8;
+      const top=openUp?Math.max(8,rect.top-mh-6):Math.min(vh-mh-8,rect.bottom+6);
+      pop.style.left=Math.round(left)+'px';
+      pop.style.top=Math.round(top)+'px';
+    }
+  }
+  function invalidateSession(message){
+    closeFloatingMenu();
+    state.sessionEpoch++;state.token='';state.admin='';state.cache.clear();state.requests.clear();state.dirty.clear();
+    state.generations.clear();state.detail=null;state.views.insights.chat=[];state.views.advertising.planEditor=null;
+    Object.assign(state.views.announcements,{editor:null,detail:null,confirm:null});
+    document.querySelectorAll('dialog.sa-dialog').forEach(dialog=>{dialog.close();dialog.remove();});
+    writeSession(sessionKeys.token,'');writeSession(sessionKeys.admin,'');
+    showLogin(message||'Sessão administrativa encerrada. Entre novamente.');
+  }
+  if(httpMode())window.AgendaTransport.onForeignSessionChange(()=>invalidateSession('Sessão encerrada ou trocada em outra aba. Entre novamente.'));
+  function rawCall(name,...args){
+    const started=performance.now();perf.rpcCalls++;
+    return window.AgendaTransport.invoke(name,args).then(result=>{
+      if(result&&result.ok)return result.data;
+      throw Object.assign(new Error(result?.error?.message||'Falha na operação.'),{
+        code:result?.error?.code||'INTERNAL_ERROR',correlationId:result?.error?.correlation_id||'',
+        uncertain:['INTERNAL_ERROR','UPSTREAM_TIMEOUT','UPSTREAM_UNAVAILABLE','UPSTREAM_INVALID_RESPONSE'].includes(result?.error?.code)
+      });
+    },()=>{throw Object.assign(new Error('Falha de comunicação. Consulte o resultado antes de repetir.'),{code:'NETWORK',uncertain:true});})
+    .finally(()=>{perf.rpcLatencyMs+=Math.round(performance.now()-started);});
+  }
+  async function adminCall(name,...args){
+    const epoch=state.sessionEpoch;
+    try{const result=await rawCall(name,state.token,state.admin,...args);if(epoch!==state.sessionEpoch)throw Object.assign(new Error('Sessão encerrada.'),{code:'SESSION_CHANGED'});return result;}
+    catch(error){if(epoch===state.sessionEpoch&&isSessionError(error))invalidateSession(error.message);throw error;}
+  }
+  function readAdmin(name,...args){
+    const key=JSON.stringify([state.sessionEpoch,state.readRevision,name,args]);
+    if(state.requests.has(key))return state.requests.get(key);
+    const promise=adminCall(name,...args).finally(()=>state.requests.delete(key));state.requests.set(key,promise);return promise;
+  }
+  const CONSEQUENCES={approve:'O cadastro será aprovado e o profissional poderá ser publicado.',reject:'O cadastro será reprovado.',
+    suspend:'O profissional deixa de aparecer para novos agendamentos.',block:'A conta perde o acesso e deixa de aparecer ao público.',
+    remove:'A conta será removida; histórico financeiro e reservas são preservados.',reverse:'O pagamento será estornado.',
+    confirm_payment:'O pagamento será registrado como recebido.',ad_suspend:'A campanha deixa de ser divulgada.',
+    ad_cancel:'A campanha será cancelada.',ad_end:'A campanha será encerrada.',ad_reverse:'O pagamento da campanha será estornado.',
+    ad_approve:'A campanha poderá entrar em divulgação na data de início.',ad_confirm:'O pagamento da campanha será registrado.'};
+  const API_OPERATIONS={apiAdminSaveAdPlan:'Salvar modalidade publicitária',apiAdminModerateReview:'Moderar avaliação',
+    apiAdminActivateAdvertising:'Ativar o módulo de publicidade',apiAdminRunMaintenance:'Executar consolidação manual',
+    apiAdminSaveAiConfig:'Salvar limites da inteligência artificial',apiAdminSaveAnnouncement:'Salvar rascunho de comunicado',
+    apiAdminPublishAnnouncement:'Publicar comunicado',apiAdminCloseAnnouncement:'Encerrar comunicado',
+    apiAdminNotificationsSave:'Salvar configurações de notificações por e-mail',apiAdminNotificationsReprocess:'Reprocessar notificação por e-mail',apiAdminNotificationsTest:'Enviar e-mail de teste'};
+  function knownName(id){
+    if(!id)return '';
+    if(state.detail?.user?.user_id===id)return state.detail.user.name||'';
+    for(const entry of state.cache.values()){const row=(entry?.data?.items||[]).find(item=>item&&item.user_id===id);if(row)return row.name||row.professional_name||'';}
+    return '';
+  }
+  function reauthSummary(name,args){
+    if(name==='apiAdminMutate'){const action=args[1];return {operation:label(action),target:knownName(args[2]),consequence:CONSEQUENCES[action]||'A alteração será registrada na auditoria.'};}
+    return {operation:API_OPERATIONS[name]||'Operação administrativa',target:'',consequence:'A alteração será registrada na auditoria.'};
+  }
+  function passwordDialog(info={}){
+    return new Promise(resolve=>{
+      const dialog=document.createElement('dialog');dialog.className='sa-dialog';
+      dialog.setAttribute('aria-labelledby','sa-reauth-title');
+      dialog.innerHTML='<form method="dialog" class="sa-form"><h2 id="sa-reauth-title">Confirme sua senha</h2><p class="sa-subtle">Sua sessão exige confirmação para continuar.</p>'+
+        '<dl class="sa-reauth-facts"><dt>Operação</dt><dd>'+esc(info.operation||'Operação administrativa')+'</dd>'+
+        (info.target?'<dt>Profissional</dt><dd>'+esc(info.target)+'</dd>':'')+
+        '<dt>Consequência</dt><dd>'+esc(info.consequence||'')+'</dd></dl>'+
+        '<label class="sa-field"><span>Senha administrativa</span><input name="password" type="password" autocomplete="current-password" required></label><div class="sa-actions"><button class="sa-button" value="confirm">Confirmar</button><button class="sa-button secondary" value="cancel" formnovalidate>Cancelar</button></div></form>';
+      document.body.append(dialog);
+      dialog.addEventListener('close',()=>{const value=dialog.returnValue==='confirm'?dialog.querySelector('input').value:null;dialog.remove();resolve(value);},{once:true});
+      dialog.showModal();dialog.querySelector('input').focus({preventScroll:true});
+    });
+  }
+  async function privileged(name,...args){
+    try{return {status:'done',data:await adminCall(name,...args)};}
+    catch(error){
+      if(error.code!=='ADMIN_REAUTH_REQUIRED')throw error;
+      const password=await passwordDialog(reauthSummary(name,args));if(password===null)return {status:'cancelled'};
+      await adminCall('apiAdminReauth',password);
+      return {status:'done',data:await adminCall(name,...args)};
+    }
+  }
+  function button(text,action,extra='',variant='secondary'){return '<button type="button" class="sa-button '+variant+'" data-action="'+esc(action)+'" '+extra+'>'+esc(text)+'</button>';}
+  function field(name,title,value='',type='text',extra='',help=''){
+    return '<label class="sa-field"><span>'+esc(title)+'</span><input name="'+esc(name)+'" type="'+esc(type)+'" value="'+esc(value)+'" '+extra+'>'+ (help?'<small>'+esc(help)+'</small>':'')+'</label>';
+  }
+  function select(name,title,items,value='',extra=''){
+    return '<label class="sa-field"><span>'+esc(title)+'</span><select name="'+esc(name)+'" '+extra+'>'+items.map(item=>{
+      const pair=Array.isArray(item)?item:[item,label(item)];return '<option value="'+esc(pair[0])+'"'+(String(value)===String(pair[0])?' selected':'')+'>'+esc(pair[1])+'</option>';
+    }).join('')+'</select></label>';
+  }
+  function metric(title,value,note=''){return '<div class="sa-metric"><div class="sa-metric-label">'+esc(title)+'</div><div class="sa-metric-value">'+esc(value)+'</div>'+(note?'<div class="sa-metric-note">'+esc(note)+'</div>':'')+'</div>';}
+  function badge(value,tone=''){return '<span class="sa-badge '+tone+'">'+esc(label(value))+'</span>';}
+  function avatar(url,name){
+    const safeUrl=typeof MarkdownRenderer!=='undefined'&&typeof MarkdownRenderer.safeImageUrl==='function'?MarkdownRenderer.safeImageUrl(url):'';
+    if(safeUrl)return '<img class="sa-avatar" src="'+esc(safeUrl)+'" alt="" loading="lazy" referrerpolicy="no-referrer">';
+    return '<span class="sa-avatar sa-avatar-fallback" aria-hidden="true">'+esc(String(name||'?').trim().charAt(0).toUpperCase())+'</span>';
+  }
+  function person(name,sub='',photo=''){return '<span class="sa-person">'+avatar(photo,name)+'<span><strong>'+esc(name||'Conta removida')+'</strong><small>'+esc(sub)+'</small></span></span>';}
+  function heading(title,description='',actions=''){return '<div class="sa-heading"><div><h2>'+esc(title)+'</h2>'+(description?'<p>'+esc(description)+'</p>':'')+'</div><div class="sa-actions">'+actions+'</div></div>';}
+  function empty(text){return '<div class="sa-empty">'+esc(text||'Nenhum registro encontrado.')+'</div>';}
+  function pager(data,kind){if(!data||data.pages<=1)return '';return '<div class="sa-pager">'+button('Anterior','page','data-kind="'+kind+'" data-page="'+Math.max(1,data.page-1)+'"'+(data.page<=1?' disabled':''),'secondary small')+'<span>Página '+esc(data.page)+' de '+esc(data.pages)+'</span>'+button('Próxima','page','data-kind="'+kind+'" data-page="'+Math.min(data.pages,data.page+1)+'"'+(data.page>=data.pages?' disabled':''),'secondary small')+'</div>';}
+  function chart(rows,key,title,asMoney=false){
+    if(!rows?.length)return empty('Histórico indisponível para este período.');
+    const max=Math.max(1,...rows.map(row=>Number(row[key])||0));
+    return '<div class="sa-chart" role="img" aria-label="'+esc(title)+'">'+rows.map(row=>{
+      const value=Number(row[key])||0,caption=asMoney?money(value):String(value),height=Math.max(3,Math.round(value/max*105));
+      return '<div class="sa-bar"><span>'+esc(caption)+'</span><b style="height:'+height+'px"></b><span class="sa-chart-label">'+esc(row.month||row.date)+'</span></div>';
+    }).join('')+'</div>';
+  }
+  function menu(items){
+    if(!items||!items.length)return '—';
+    return '<div class="sa-menu-anchor"><button type="button" class="sa-button secondary small sa-menu-trigger" data-action="toggle-menu" aria-haspopup="menu" aria-expanded="false">Ações ▾</button><div class="sa-menu-source" hidden>'+items.join('')+'</div></div>';
+  }
+  function menuAction(action,id,extra='',text=action){return '<button type="button" data-action="'+esc(action)+'" data-id="'+esc(id)+'" '+extra+'>'+esc(label(text))+'</button>';}
+  function status(section,message,kind='error'){
+    const node=section?.querySelector('.sa-section-status');if(!node)return;
+    if(node._dismiss){clearTimeout(node._dismiss);node._dismiss=null;}
+    node.hidden=!message;node.className='sa-state sa-section-status '+kind;node.textContent=message||'';
+    if(!message)return;
+    if(typeof node.scrollIntoView==='function')node.scrollIntoView({block:'nearest'});
+    if(kind==='success'&&typeof setTimeout==='function')node._dismiss=setTimeout(()=>{if(node.textContent===message){node.hidden=true;node._dismiss=null;}},8000);
+  }
+  function showLogin(message=''){
+    root.className='';root.innerHTML='<div class="sa-login"><h1>Gestão da plataforma</h1><p class="sa-muted">Acesso restrito ao superadmin.</p><section class="sa-panel"><form id="sa-login" class="sa-form">'+
+      field('email','E-mail','','email','autocomplete="username" required')+field('password','Senha','','password','autocomplete="current-password" required')+
+      field('code','Código do autenticador ou recuperação','','text','autocomplete="one-time-code" required')+
+      '<button class="sa-button" type="submit">Entrar</button></form><p id="sa-login-status" class="sa-state error" '+(message?'':'hidden')+'>'+esc(message)+'</p></section></div>';
+  }
+  function mount(){
+    root.className='sa-shell';root.dataset.navOpen='false';
+    root.innerHTML='<div class="sa-mobile-backdrop" data-action="close-nav"></div><aside class="sa-sidebar"><div class="sa-brand">Agenda de Cortes<small>Administração</small></div><nav aria-label="Seções administrativas">'+
+      groups.map(group=>'<div class="sa-nav-group"><p class="sa-nav-group-title">'+group[0]+'</p>'+group[1].map(item=>
+        '<button class="sa-nav-item" type="button" data-tab="'+item[0]+'"><span class="sa-nav-icon" aria-hidden="true">'+item[2]+'</span>'+item[1]+'</button>').join('')+'</div>').join('')+
+      '</nav></aside><div class="sa-content"><header class="sa-topbar"><div class="sa-actions">'+button('☰','toggle-nav','','secondary small sa-mobile-toggle')+
+      '<div><p class="sa-topbar-brand">Gestão da plataforma</p><h1 id="sa-title" class="sr-only"></h1></div></div><div class="sa-top-actions">'+button('Tema','theme','','secondary small')+button('Sair','logout','','secondary small')+
+      '</div></header><main id="sa-main">'+Object.keys(titles).map(tab=>'<section class="sa-section" data-section="'+tab+'" hidden><div class="sa-state sa-section-status" role="status" aria-live="polite" hidden></div><div class="sa-section-body"></div></section>').join('')+'</main></div>';
+    navigate(state.tab,false);
+  }
+  function section(tab){return root.querySelector('[data-section="'+tab+'"]');}
+  function snapshot(section){
+    const active=document.activeElement;
+    return [...section.querySelectorAll('form[id]')].map(form=>({id:form.id,focus:form.contains(active)?active.name:'',values:[...form.elements].filter(el=>el.name).map((el,index)=>({index,name:el.name,value:el.value,checked:el.checked,type:el.type}))}));
+  }
+  function restore(section,drafts){
+    drafts.forEach(draft=>{const form=[...section.querySelectorAll('form[id]')].find(el=>el.id===draft.id);if(!form)return;
+      const controls=[...form.elements].filter(el=>el.name);draft.values.forEach(saved=>{const el=controls[saved.index];if(!el||el.name!==saved.name)return;if(['checkbox','radio'].includes(saved.type))el.checked=saved.checked;else el.value=saved.value;});
+      if(draft.focus)controls.find(el=>el.name===draft.focus)?.focus({preventScroll:true});
+    });
+  }
+  function renderSection(tab,preserveDrafts=true){
+    const target=section(tab);if(!target)return;
+    const body=target.querySelector('.sa-section-body'),data=state.cache.get(tab)?.data;
+    const drafts=preserveDrafts?snapshot(target):[],scroll=window.scrollY;
+    body.innerHTML=renderTab(tab,data);perf.sectionRenders++;
+    if(drafts.length)restore(target,drafts);
+    if(tab==='insights'&&state.views.insights.busy){
+      const aiForm=target.querySelector('#sa-ai-form');
+      if(aiForm){aiForm.dataset.busy='true';loadingButton(aiForm,true,'Analisando…');}
+    }
+    if(tab===state.tab&&window.scrollY!==scroll)window.scrollTo({top:scroll,behavior:'instant'});
+  }
+  function navigate(tab,historyEntry=true){
+    if(!titles[tab]||!state.token||!state.admin)return;
+    const started=performance.now();closeFloatingMenu();state.tab=tab;root.dataset.navOpen='false';
+    root.querySelector('#sa-title').textContent=titles[tab];
+    root.querySelectorAll('[data-section]').forEach(node=>node.hidden=node.dataset.section!==tab);
+    root.querySelectorAll('[data-tab]').forEach(node=>node.dataset.tab===tab?node.setAttribute('aria-current','page'):node.removeAttribute('aria-current'));
+    if(historyEntry)try{history.pushState({superadminTab:tab},'');}catch(_){}
+    if(!section(tab).querySelector('.sa-section-body').hasChildNodes())renderSection(tab);
+    load(tab);
+    requestAnimationFrame(()=>{perf.tabSwitchMs.push(Math.round(performance.now()-started));if(perf.tabSwitchMs.length>40)perf.tabSwitchMs.shift();});
+  }
+  function invalidate(resources){
+    const map={accounts:['accounts','approvals','overview'],finance:['finance','overview','insights'],advertising:['advertising','overview','insights'],
+      reviews:['reviews','overview','insights'],settings:['settings','overview','advertising'],audit:['audit'],announcements:['announcements','audit'],all:Object.keys(titles)};
+    state.readRevision++;
+    state.requests.clear();
+    resources.forEach(resource=>(map[resource]||[]).forEach(tab=>{
+      state.dirty.add(tab);
+      state.generations.set(tab,(state.generations.get(tab)||0)+1);
+    }));
+  }
+  async function load(tab,force=false){
+    const target=section(tab);if(!target)return;
+    const view=state.views[tab],cached=state.cache.get(tab),stale=!cached||Date.now()-cached.at>30000;
+    if(!force&&!state.dirty.has(tab)&&!stale)return cached.data;
+    const generation=(state.generations.get(tab)||0)+1;state.generations.set(tab,generation);
+    const epoch=state.sessionEpoch;
+    if(!cached){renderSection(tab);status(target,'Carregando dados…','info');}
+    try{
+      let data;
+      if(tab==='overview')data=await readAdmin('apiAdminOverview');
+      else if(tab==='approvals')data=await readAdmin('apiAdminAccounts',{role:'professional',queue:view.queue||'pending',page:view.page});
+      else if(tab==='accounts')data=await readAdmin('apiAdminAccounts',view);
+      else if(tab==='finance')data=await readAdmin('apiAdminFinancial',view);
+      else if(tab==='reviews')data=await readAdmin('apiAdminReviews',view);
+      else if(tab==='advertising')data=await readAdmin('apiAdminAdvertising',view);
+      else if(tab==='insights'){const [insights,aiUsage]=await Promise.all([readAdmin('apiAdminInsights',{start:view.start,end:view.end}),readAdmin('apiAdminAiUsage',{start:view.start,end:view.end})]);data={...insights,aiUsage};}
+      else if(tab==='settings')data=await readAdmin('apiAdminSettings');
+      else if(tab==='announcements')data=await readAdmin('apiAdminAnnouncements',{filter:view.filter,page:view.page});
+      else data=await readAdmin('apiAdminAudit',view);
+      if(epoch!==state.sessionEpoch||generation!==state.generations.get(tab))return;
+      state.cache.set(tab,{data,at:Date.now()});state.dirty.delete(tab);renderSection(tab);status(target,'');
+      return data;
+    }catch(error){if(epoch!==state.sessionEpoch||generation!==state.generations.get(tab))return;
+      if(isSessionError(error))return;
+      status(target,error.message+(error.correlationId?' Referência: '+error.correlationId:''),'error');
+    }
+  }
+  function renderOverview(data){
+    if(!data)return heading('Visão geral','Indicadores da plataforma')+empty('Carregando indicadores.');
+    const month=nowDate().slice(0,7),monthly=Array.isArray(data.monthly)?data.monthly:[];
+    const latest=monthly.find(row=>row.month===month)||{};
+    const revenue=data.monthly_received_cents??((Number(latest.subscription_cents)||0)+(Number(latest.advertising_cents)||0));
+    const pending=Array.isArray(data.pending_actions)?data.pending_actions:[];
+    return heading('Visão geral','Indicadores da plataforma em '+month)+
+      '<div class="sa-stack"><div class="sa-grid">'+metric('Receita recebida no mês',money(revenue),'Recebimentos da plataforma')+
+      metric('Profissionais pagantes',data.paying??0)+metric('Profissionais publicados',data.published??0)+
+      metric('Aprovações pendentes',data.pending_approvals??0)+'</div>'+
+      '<div class="sa-grid two"><section class="sa-panel"><h3>Precisam de atenção</h3><div class="sa-list">'+
+      (pending.some(item=>item.count>0)?pending.filter(item=>item.count>0).map(item=>
+        '<button type="button" class="sa-list-item sa-list-item-head" data-action="pending" data-tab-target="'+esc(item.tab)+'" data-filter="'+esc(item.filter||'')+'"><span>'+esc(item.label)+'</span>'+badge(item.count,'warn')+'</button>').join(''):empty('Nenhuma pendência identificada.'))+
+      '</div></section><section class="sa-panel"><h3>Receita por produto</h3><div class="sa-grid two">'+
+      metric('Assinaturas',money(data.monthly_subscription_cents??latest.subscription_cents??0))+
+      metric('Publicidade',money(data.monthly_ad_cents??latest.advertising_cents??0))+
+      metric('Líquida de estornos',money(data.monthly_net_cents??revenue))+
+      metric('Receita acumulada',money(data.accumulated_received_cents??data.received_cents??0))+
+      '</div></section></div>'+
+      '<div class="sa-grid two"><section class="sa-panel"><h3>Base de usuários</h3><div class="sa-grid two">'+
+      metric('Clientes',data.clients??0)+metric('Profissionais',data.professionals??0)+
+      metric('Contas bloqueadas',data.blocked??0)+metric('Suspensos',data.suspended??0)+'</div></section>'+
+      '<section class="sa-panel"><h3>Situação comercial</h3><div class="sa-grid two">'+
+      metric('Vencimentos próximos',data.expiring_soon??0)+metric('Contratações vencidas',data.expired??0)+
+      metric('Isentos',data.exempt??0)+metric('Períodos gratuitos',data.trial??0)+'</div></section></div>'+
+      '<div class="sa-grid two"><section class="sa-panel"><h3>Receita mensal</h3>'+chart(monthly,'subscription_cents','Receita de assinaturas',true)+'</section>'+
+      '<section class="sa-panel"><h3>Agendamentos</h3>'+chart(monthly,'bookings','Agendamentos por mês')+'</section></div></div>';
+  }
+  function accountTone(value){return ['active','approved','confirmed','exempt','published','not_required'].includes(value)?'good':['blocked','archived','rejected','suspended','expired','reversed'].includes(value)?'bad':'warn';}
+  function findCachedUser(userId){
+    if(!userId)return null;
+    if(state.detail?.user?.user_id===userId)return state.detail.user;
+    for(const tab of ['approvals','accounts']){
+      const found=(state.cache.get(tab)?.data?.items||[]).find(u=>u.user_id===userId);
+      if(found)return found;
+    }
+    return null;
+  }
+  function addDaysIso(isoDate,days){
+    const m=String(isoDate||'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if(!m)return '';
+    const d=new Date(Number(m[1]),Number(m[2])-1,Number(m[3])+days,12,0,0);
+    return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+  }
+  function accountActions(user){
+    if(user.platform_role==='superadmin')return ['detail'];
+    const actions=['detail'];
+    const acct=user.account_status||'active';
+    const approval=user.approval_status||'pending';
+    const fin=user.financial_status||'pending';
+    if(user.role==='professional'&&acct==='active'){
+      if(['pending','resubmitted'].includes(approval))actions.push('approve','request_corrections','reject');
+      else if(approval==='correction_requested')actions.push('approve','reject');
+      else if(approval==='rejected')actions.push('approve','request_corrections');
+      else if(approval==='approved')actions.push('suspend');
+      else if(approval==='suspended')actions.push('reactivate');
+
+      if(approval!=='rejected'){
+        if(!['confirmed','exempt'].includes(fin)&&user.can_confirm_payment){
+          actions.push(user.has_paid_contract?'renew':'confirm_payment');
+        }else if(fin==='confirmed'&&user.can_confirm_payment){
+          actions.push('renew');
+        }
+        if(fin==='pending'&&!user.has_trial&&user.profile_ready&&['pending','correction_requested','resubmitted','approved'].includes(approval)){
+          actions.push('grant_trial');
+        }
+        if(!user.has_promotion&&user.promotion_enabled&&user.profile_ready&&approval==='approved'){
+          actions.push('reserve_promotion');
+        }
+        if(fin!=='exempt')actions.push('exempt');
+      }
+    }
+    if(acct==='active')actions.push('block');
+    else if(acct==='blocked')actions.push('unblock','archive');
+    else if(acct==='archived')actions.push('remove');
+    return actions;
+  }
+  function renderAccountDetail(){
+    const data=state.detail;if(!data)return '';
+    const user=data.user||{},contracts=data.contracts||[],payments=data.payments||[],history=data.history||[];
+    const payState=user.payment_status||(user.financial_status==='confirmed'?'confirmed':'pending');
+    return '<section class="sa-panel sa-details" id="sa-account-detail">'+heading(user.name||'Detalhes da conta','Situação cadastral, comercial, contratos e histórico',button('Fechar','close-detail'))+
+      '<div class="sa-grid">'+
+        metric('Conta',label(user.account_status))+
+        metric('Cadastro',label(user.approval_status))+
+        metric('Pagamento',label(payState))+
+        metric('Contratação',label(user.financial_status))+
+      '</div>'+
+      '<p class="sa-subtle" style="margin-top:10px;"><strong>Publicação:</strong> '+(user.published?badge('published','good'):badge('Não publicado','warn'))+' · '+esc(publicationLabel(user.publication_reason))+
+      (Array.isArray(user.missing_requirements)&&user.missing_requirements.length?' (Pendente no perfil: '+esc(user.missing_requirements.join(', '))+')':'')+'</p>'+
+      (user.approval_note?'<div class="sa-state info" style="margin-top:8px;"><strong>Observação / pendência cadastral:</strong> '+esc(user.approval_note)+'</div>':'')+
+      '<p class="sa-subtle">'+esc(user.email||'')+' · '+esc(user.phone||'')+' · '+esc([user.city,user.state].filter(Boolean).join(' / ')||'Localização não informada')+' · Cadastro: '+date(user.created_at)+'</p>'+
+      '<div class="sa-actions" style="margin:10px 0;">'+(accountActions(user).some(a=>a!=='detail')?
+        accountActions(user).filter(a=>a!=='detail').slice(0,4).map(a=>button(label(a),'account-operation','data-kind="'+esc(a)+'" data-id="'+esc(user.user_id)+'"',a==='approve'||a==='confirm_payment'||a==='renew'?'':'secondary small')).join('')+
+        (accountActions(user).filter(a=>a!=='detail').length>4?menu(accountActions(user).filter(a=>a!=='detail').slice(4).map(a=>menuAction('account-operation',user.user_id,'data-kind="'+a+'"',a))):'')
+        :'')+'</div>'+
+      '<div class="sa-grid two"><div><h3>Contratações</h3><div class="sa-list">'+
+      (contracts.length?contracts.map(c=>'<div class="sa-list-item"><strong>'+esc(c.plan||label(c.kind))+'</strong><p>'+badge(c.status,accountTone(c.status))+' · '+date(c.start_date)+' a '+(c.end_date?date(c.end_date):'Sem prazo final')+'</p><div class="sa-actions">'+
+        (['confirmed','trial','exempt'].includes(c.status)?button('Suspender','account-operation','data-kind="suspend_contract" data-id="'+esc(user.user_id)+'" data-contract="'+esc(c.id)+'"','secondary small'):'')+
+        (['confirmed','trial','exempt','suspended'].includes(c.status)?button('Encerrar','account-operation','data-kind="end_contract" data-id="'+esc(user.user_id)+'" data-contract="'+esc(c.id)+'"','secondary small'):'')+
+      '</div></div>').join(''):empty('Nenhuma contratação registrada.'))+
+      '</div></div><div><h3>Pagamentos da plataforma</h3><div class="sa-list">'+
+      (payments.length?payments.map(p=>'<div class="sa-list-item"><strong>'+money(p.amount_cents)+'</strong><p>'+esc(label(p.kind))+' · '+date(p.paid_date)+' · '+esc(label(p.method))+'</p>'+
+        (p.kind==='receipt'&&(p.product_type||'subscription')==='subscription'?button('Estornar','account-operation','data-kind="reverse" data-id="'+esc(user.user_id)+'" data-payment="'+esc(p.id)+'"','secondary small'):'')+'</div>').join(''):empty('Nenhum pagamento registrado.'))+
+      '</div></div></div>'+
+      (history.length?'<details class="sa-details"><summary>Histórico cadastral e administrativo ('+history.length+')</summary><div class="sa-list" style="margin-top:8px;">'+
+        history.map(h=>'<div class="sa-list-item"><strong>'+date(h.created_at)+' · '+esc(label(h.action))+'</strong>'+(h.reason?'<p>'+esc(h.reason)+'</p>':'')+'</div>').join('')+
+      '</div></details>':'')+
+      '<details class="sa-details"><summary>Dados técnicos</summary><p class="sa-subtle">Conta: '+esc(user.user_id)+' · Reservas futuras: '+esc(data.future_bookings??0)+'</p></details></section>';
+  }
+  function renderAccounts(data,approvals){
+    const tab=approvals?'approvals':'accounts',view=state.views[tab],title=approvals?'Central de Aprovações':'Contas';
+    const ufOptions=[['','Todas'],...'AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ').map(uf=>[uf,uf])];
+    const qCounts=data?.queue_counts||{};
+    const queueTabs=[
+      ['pending','Cadastros pendentes',qCounts.pending],
+      ['payment_pending','Pagamentos pendentes',qCounts.payment_pending],
+      ['correction_requested','Correções solicitadas',qCounts.correction_requested],
+      ['resubmitted','Cadastros reenviados',qCounts.resubmitted]
+    ];
+    const queueBar=approvals?'<div class="sa-segment" role="tablist" aria-label="Filas de aprovação">'+
+      queueTabs.map(([key,lbl,cnt])=>'<button type="button" role="tab" data-action="approval-queue" data-queue="'+key+'" aria-selected="'+((view.queue||'pending')===key)+'">'+esc(lbl)+(cnt!=null?' ('+esc(cnt)+')':'')+'</button>').join('')+
+      '</div>':'';
+    const filters=approvals?'':'<form id="sa-accounts-filter" class="sa-form-grid four">'+
+      field('query','Pesquisar',view.query,'search','placeholder="Nome, e-mail, telefone ou cidade"')+
+      select('role','Tipo',[['','Todos'],['client','Cliente'],['professional','Profissional']],view.role)+
+      select('state','Estado (UF)',ufOptions,view.state)+
+      field('city','Cidade',view.city,'search','placeholder="Ex.: Natal"')+
+      select('account_status','Conta',[['','Todas'],['active','Ativa'],['blocked','Bloqueada'],['archived','Arquivada']],view.account_status)+
+      select('approval_status','Cadastro',[['','Todos'],['pending','Pendente'],['correction_requested','Correção solicitada'],['resubmitted','Reenviado'],['approved','Aprovado'],['rejected','Reprovado'],['suspended','Suspenso']],view.approval_status)+
+      select('financial_status','Comercial',[['','Todas'],['pending','Pendente'],['confirmed','Confirmado'],['trial','Período gratuito'],['exempt','Isento'],['scheduled','Programada'],['expired','Vencido'],['suspended','Suspenso'],['expiring','Próxima do vencimento']],view.financial_status)+
+      '<div class="sa-actions"><button class="sa-button" type="submit">Aplicar filtros</button></div></form>';
+    const rows=data?.items||[];
+    const emptyMsg=approvals
+      ?({pending:'Nenhum cadastro aguardando análise inicial.',payment_pending:'Nenhum profissional ativo com pagamento pendente.',correction_requested:'Nenhuma correção pendente com profissionais.',resubmitted:'Nenhum cadastro reenviado aguardando análise.'}[view.queue||'pending']||'Nenhum registro nesta fila.')
+      :'Nenhuma conta encontrada.';
+    return heading(title,approvals?'Fila administrativa de análise cadastral e ativação comercial.':'Pesquise e gerencie contas da plataforma.')+
+      '<div class="sa-stack"><section class="sa-panel">'+queueBar+filters+
+      (rows.length?'<div class="sa-table-wrap"><table class="sa-table sa-accounts-table"><thead><tr>'+
+        '<th>'+(approvals?'Profissional':'Nome')+'</th>'+
+        (approvals?'':'<th>Tipo</th>')+
+        '<th>Contato</th><th>Data de cadastro</th><th>Situação cadastral</th><th>Situação comercial</th><th>Ações</th></tr></thead><tbody>'+
+      rows.map(user=>'<tr>'+
+        '<td data-label="Profissional">'+person(user.name,[user.specialty,[user.city,user.state].filter(Boolean).join('/')].filter(Boolean).join(' · '),user.photo_url)+'</td>'+
+        (approvals?'':'<td data-label="Tipo">'+badge(user.role)+'</td>')+
+        '<td data-label="Contato"><span class="sa-contact-cell"><span>'+esc(user.email)+'</span><small class="sa-subtle">'+esc(user.phone||'')+'</small></span></td>'+
+        '<td data-label="Cadastro">'+date(user.created_at)+'</td>'+
+        '<td data-label="Situação cadastral">'+(user.role==='professional'
+          ?badge(user.approval_status,accountTone(user.approval_status))+
+            (user.account_status!=='active'?' '+badge(user.account_status,accountTone(user.account_status)):'')+
+            (user.approval_note&&['correction_requested','rejected','suspended'].includes(user.approval_status)?'<small class="sa-cell-note">'+esc(user.approval_note.slice(0,90))+(user.approval_note.length>90?'…':'')+'</small>':'')
+          :badge(user.account_status,accountTone(user.account_status)))+'</td>'+
+        '<td data-label="Situação comercial">'+(user.role==='professional'
+          ?badge(user.financial_status,accountTone(user.financial_status))+
+            '<small class="sa-cell-note">'+(user.published?'Publicado':esc(publicationLabel(user.publication_reason)))+'</small>'
+          :'<span class="sa-subtle">—</span>')+'</td>'+
+        '<td data-label="Ações" class="sa-actions-cell">'+
+          menu(accountActions(user).map(action=>menuAction(action==='detail'?'detail':'account-operation',user.user_id,
+            action==='detail'?'':('data-kind="'+action+'"'),action)))+'</td></tr>').join('')+
+      '</tbody></table></div>':empty(emptyMsg))+
+      pager(data,tab)+'</section>'+(state.detail&&state.detailTab===tab?renderAccountDetail():'')+'</div>';
+  }
+  function renderFinance(data){
+    const view=state.views.finance,summary=data?.summary||{},rows=data?.items||[];
+    return heading('Financeiro','Receitas da plataforma, separadas dos pagamentos dos serviços profissionais.')+
+      '<div class="sa-stack"><div class="sa-grid">'+metric('Receita recebida',money(summary.received_cents??0))+
+      metric('Receita líquida',money(summary.net_cents??0))+metric('Assinaturas',money(summary.subscription_cents??0))+
+      metric('Publicidade',money(summary.advertising_cents??0))+'</div>'+
+      '<div class="sa-grid three">'+metric('Pagamentos pendentes',summary.pending_count??0)+
+      metric('Estornos',money(summary.reversed_cents??0))+metric('Recebimentos',summary.receipt_count??0)+'</div>'+
+      '<section class="sa-panel"><form id="sa-finance-filter" class="sa-form-grid four">'+
+      field('start','Início',view.start,'date')+field('end','Fim',view.end,'date')+
+      select('product_type','Produto',[['','Todos'],['subscription','Assinatura'],['advertising','Publicidade']],view.product_type)+
+      select('kind','Lançamento',[['','Todos'],['receipt','Recebimento'],['reversal','Estorno']],view.kind)+
+      field('query','Profissional',view.query,'search','placeholder="Nome ou e-mail"')+
+      select('method','Forma de pagamento',[['','Todas'],['pix','Pix'],['cash','Dinheiro'],['transfer','Transferência'],['card','Cartão'],['other','Outro']],view.method)+
+      '<div class="sa-actions"><button type="submit" class="sa-button">Aplicar filtros</button></div></form>'+
+      (rows.length?'<div class="sa-table-wrap"><table class="sa-table"><thead><tr><th>Data</th><th>Profissional</th><th>Produto</th><th>Valor</th><th>Forma</th><th>Situação</th><th>Vigência</th><th>Referência</th></tr></thead><tbody>'+
+      rows.map(row=>'<tr><td data-label="Data">'+date(row.paid_date)+'</td><td data-label="Profissional">'+esc(row.professional_name||'Conta removida')+'</td>'+
+        '<td data-label="Produto">'+esc(row.product_name||label(row.product_type||'subscription'))+'</td><td data-label="Valor">'+money(row.amount_cents)+'</td>'+
+        '<td data-label="Forma">'+esc(label(row.method))+'</td><td data-label="Situação">'+badge(row.kind,row.kind==='receipt'?'good':'bad')+'</td>'+
+        '<td data-label="Vigência">'+date(row.period_start)+' a '+date(row.period_end)+'</td>'+
+        '<td data-label="Referência">'+esc(row.reference||'—')+'</td></tr>').join('')+'</tbody></table></div>':empty('Nenhum lançamento neste período.'))+
+      pager(data,'finance')+'</section></div>';
+  }
+  const REVIEW_VISIBILITY={none:'Sem comentário',private:'Privado',pending:'Pública · aguardando moderação',public:'Publicado',reported:'Sinalizado',removed:'Removido'};
+  function reviewActions(row){
+    const actions=['history'];
+    if(row.comment&&row.comment_public_opt_in&&row.review_status==='active'&&row.comment_status!=='public')actions.push('publish_comment');
+    if(row.comment&&row.comment_status==='public')actions.push('hide_comment');
+    if(row.review_status==='active')actions.push('invalidate');
+    if(row.review_status==='invalid')actions.push('restore');
+    return actions;
+  }
+  function renderReviews(data){
+    const view=state.views.reviews,summary=data?.summary||{},rows=data?.items||[];
+    const categories=[['','Todas'],['technical','Qualidade técnica'],['expectation','Expectativa'],['service','Atendimento'],
+      ['environment','Ambiente'],['hygiene','Higiene'],['punctuality','Pontualidade'],['value','Custo-benefício']];
+    return heading('Avaliações','Reputação verificada e moderação de comentários.')+
+      '<div class="sa-stack"><div class="sa-grid">'+metric('Média geral',summary.average==null?'Sem dados':'★ '+summary.average)+
+      metric('Avaliações válidas',summary.count??0)+metric('Comentários pendentes',summary.pending_comments??0)+
+      metric('Sinalizadas',summary.reported??0)+metric('Avaliações positivas',summary.positive_percent==null?'Sem dados':summary.positive_percent+'%')+'</div><section class="sa-panel"><form id="sa-review-filter" class="sa-form-grid four">'+
+      field('query','Profissional',view.query,'search','placeholder="Pesquisar por nome"')+
+      field('start','Início',view.start,'date')+field('end','Fim',view.end,'date')+
+      select('stars','Estrelas',[['','Todas'],['5','5 estrelas'],['4','4 estrelas'],['3','3 estrelas'],['2','2 estrelas'],['1','1 estrela']],view.stars)+
+      select('category','Categoria',categories,view.category)+
+      select('comment_status','Publicação',[['','Todas'],['private','Privado'],['public','Publicado'],['reported','Sinalizado'],['hidden','Oculto']],view.comment_status)+
+      select('review_status','Avaliação',[['','Todas'],['active','Válida'],['invalid','Inválida']],view.review_status)+
+      select('has_comment','Comentário',[['','Todos'],['true','Com comentário'],['false','Sem comentário']],view.has_comment)+
+      '<div class="sa-actions"><button type="submit" class="sa-button">Aplicar filtros</button></div></form>'+
+      (rows.length?'<div class="sa-list">'+rows.map(row=>'<article class="sa-list-item"><div class="sa-list-item-head"><div>'+person(row.professional_name||'Conta removida',row.service_name||'Serviço',row.professional_photo_url)+
+        '<p>'+date(row.service_date||row.created_at)+' · '+(row.average==null?'Sem média':'★ '+esc(row.average))+'</p></div>'+
+        menu(reviewActions(row).map(action=>'<button type="button" data-action="'+(action==='history'?'review-history':'review-operation')+'" data-id="'+esc(row.id)+'" data-kind="'+action+'">'+esc(action==='history'?'Histórico':label(action))+'</button>'))+
+        '</div><p>'+esc(row.comment||'Sem comentário')+'</p><div class="sa-actions">'+badge(row.review_status,accountTone(row.review_status))+
+        badge(REVIEW_VISIBILITY[row.visibility]||row.comment_status)+'<span class="sa-subtle">Consentimento do cliente: '+(row.comment_public_opt_in?'sim':'não')+'</span>'+
+        (!row.comment_public_opt_in&&row.comment?'<span class="sa-subtle">Sem autorização para publicar — a aprovação não substitui o consentimento.</span>':'')+'</div>'+
+        '<details class="sa-details"><summary>Notas por categoria</summary><div class="sa-grid three">'+
+        categories.slice(1).map(pair=>metric(pair[1],row.scores?.[pair[0]]??'—')).join('')+
+        '</div><p class="sa-subtle">Registro: '+esc(row.id)+'</p></details></article>').join('')+'</div>':empty('Nenhuma avaliação para os filtros selecionados.'))+
+      pager(data,'reviews')+'</section></div>';
+  }
+  function campaignActions(row){
+    const actions=[];
+    if(row.status==='payment_pending'&&row.payment_status==='pending')actions.push('ad_confirm');
+    if(row.status==='approval_pending'&&row.payment_status==='confirmed')actions.push('ad_approve','ad_reject');
+    if(['scheduled','active'].includes(row.status))actions.push('ad_suspend','ad_end','ad_cancel');
+    if(row.status==='suspended'&&row.payment_status==='confirmed'&&row.approval_status==='approved'&&row.vigency_valid&&row.end_date>=nowDate())actions.push('ad_reactivate','ad_end','ad_cancel');
+    if(row.payment_status==='confirmed'&&row.payment_id)actions.push('ad_reverse');
+    return actions;
+  }
+  function renderPlanForm(data){
+    const editor=state.views.advertising.planEditor;if(!editor)return '';
+    const plan=editor.id?(data.plans||[]).find(row=>row.id===editor.id)||{}:{};
+    const values=editor.values||{};
+    const value=(key,fallback='')=>Object.prototype.hasOwnProperty.call(values,key)?values[key]:plan[key]??fallback;
+    return '<section class="sa-panel" id="sa-plan-editor">'+heading(editor.id?'Editar modalidade':'Nova modalidade','Preencha as condições comerciais.',button('Fechar','close-plan'))+
+      '<form id="sa-plan-form" class="sa-form"><div class="sa-form-grid two">'+
+      field('name','Nome da modalidade',value('name'),'text','maxlength="80" required')+
+      field('duration_days','Duração da divulgação (dias)',value('duration_days'),'number','min="1" max="3650" required')+
+      field('price_reais','Preço',value('price_reais',plan.price_cents!=null?money(plan.price_cents):''),'text','inputmode="decimal" placeholder="R$ 19,99" required')+
+      select('spaces','Onde será divulgado',[['assistant','Recomendações patrocinadas da IA'],['catalog','Catálogo de profissionais'],['assistant,catalog','IA e catálogo']],value('spaces','assistant'))+
+      select('enabled','Disponibilidade',[['true','Disponível'],['false','Indisponível']],String(value('enabled','true')))+
+      '</div><details class="sa-details"><summary>Configurações avançadas</summary><div class="sa-form-grid two">'+
+      field('max_active','Campanhas simultâneas',value('max_active',1),'number','min="0" max="10000"','Zero significa sem limite.')+
+      '</div></details><div class="sa-actions"><button type="submit" class="sa-button">Salvar modalidade</button>'+
+      '<span class="sa-subtle" data-plan-feedback role="status"></span></div></form></section>';
+  }
+  function renderPlanRow(plan){
+    return '<tr data-plan-id="'+esc(plan.id)+'"><td data-label="Nome">'+esc(plan.name)+'</td><td data-label="Duração">'+esc(plan.duration_days)+' dias</td>'+
+      '<td data-label="Preço">'+money(plan.price_cents)+'</td><td data-label="Canal">'+esc(plan.spaces==='assistant'?'IA':plan.spaces==='catalog'?'Catálogo':'IA e catálogo')+'</td>'+
+      '<td data-label="Situação">'+(plan.configuration_error?badge('Configuração inválida','warn'):
+        badge(plan.enabled?'active':'suspended',plan.enabled?'good':'warn'))+'</td>'+
+      '<td data-label="Ação">'+button('Editar','edit-plan','data-id="'+esc(plan.id)+'"','secondary small')+'</td></tr>';
+  }
+  function renderAdvertising(data){
+    const view=state.views.advertising,summary=data?.summary||{},sub=['campaigns','plans','summary'].includes(view.subtab)?view.subtab:'campaigns';
+    const plans=data?.plans||[],activePlans=plans.filter(p=>p.enabled&&!p.configuration_error),rows=data?.items||[],pros=data?.professionals||[];
+    const tabs=[['campaigns','Campanhas e ativação'],['plans','Modalidades'],['summary','Indicadores']];
+    const today=nowDate();
+    const defaultPlan=activePlans[0]||null;
+    const defaultDuration=defaultPlan?Number(defaultPlan.duration_days)||7:7;
+    const defaultEnd=addDaysIso(today,Math.max(1,defaultDuration-1));
+    const defaultPrice=defaultPlan?money(defaultPlan.price_cents):'';
+    const activateBanner=!data?.master_enabled
+      ?'<section class="sa-panel"><div class="sa-list-item-head"><div><h3>Módulo de publicidade desativado</h3><p class="sa-subtle">'+(data?.commercial_active?'Ao ativar, as modalidades padrão (7 dias R$ 19,99 · 15 dias R$ 29,99 · 30 dias R$ 39,99) são disponibilizadas automaticamente se ainda não houver modalidades cadastradas.':'Ative primeiro a política comercial para liberar campanhas patrocinadas.')+'</p></div>'+(data?.commercial_active?button('Ativar publicidade','activate-ads','',''):'')+'</div></section>'
+      :'';
+    let content='';
+    if(sub==='summary'){
+      content='<div class="sa-stack">'+activateBanner+'<div class="sa-grid">'+metric('Receita publicitária líquida',money(summary.net_cents??summary.received_cents??0))+
+        metric('Campanhas em veiculação',summary.active??0)+
+        metric('WhatsApp comercial',({valid:'Configurado',invalid:'Inválido',missing:'Não configurado'})[data?.whatsapp_status]||'—')+
+        metric('Última exposição',summary.last_impression_at?date(summary.last_impression_at):'Nenhuma')+
+        metric('Anunciantes históricos',summary.advertisers??0)+
+        metric('Agendamentos atribuídos',summary.attributed_bookings??0)+'</div>'+
+        '<details class="sa-panel sa-details"><summary>Métricas complementares</summary><div class="sa-grid" style="margin-top:12px;">'+
+        metric('Receita bruta recebida',money(summary.received_cents??0))+
+        metric('Impressões confirmadas',summary.impressions??0)+
+        metric('Campanhas encerradas',summary.ended??0)+
+        metric('Vigências inconsistentes',summary.invalid??0)+'</div></details></div>';
+    } else if(sub==='plans'){
+      content='<div class="sa-stack">'+activateBanner+(view.planEditor?renderPlanForm(data):'<div class="sa-actions">'+button('Nova modalidade','new-plan','','')+'</div>')+
+        '<section class="sa-panel"><h3>Modalidades configuráveis</h3>'+
+        '<p class="sa-subtle" style="margin-bottom:12px;">Valores de referência sugeridos: 7 dias (R$ 19,99), 15 dias (R$ 29,99) e 30 dias (R$ 39,99).</p>'+
+        (plans.length?'<div class="sa-table-wrap"><table class="sa-table"><thead><tr><th>Modalidade</th><th>Duração</th><th>Preço</th><th>Canal</th><th>Situação</th><th>Ação</th></tr></thead><tbody>'+
+        plans.map(renderPlanRow).join('')+
+        '</tbody></table></div>':empty('Nenhuma modalidade cadastrada.'))+'</section></div>';
+    } else {
+      const createForm=data?.master_enabled
+        ?'<section class="sa-panel"><h3>Nova campanha patrocinada</h3><p class="sa-subtle" style="margin-bottom:12px;">Registre o pagamento recebido pelo WhatsApp comercial e ative ou agende a divulgação em uma única etapa.</p>'+
+          (activePlans.length
+            ?'<form id="sa-ad-create-form" class="sa-form">'+
+              '<div class="sa-form-grid three">'+
+                '<label class="sa-field"><span>Profissional</span><select name="user_id" required>'+
+                  '<option value="">Selecione o profissional…</option>'+
+                  pros.map(p=>'<option value="'+esc(p.user_id)+'">'+esc(p.name)+(p.published?' · Publicado':' · Não publicado (inelegível)')+'</option>').join('')+
+                '</select></label>'+
+                '<label class="sa-field"><span>Modalidade</span><select name="plan_id" id="sa-ad-plan-select" required>'+
+                  activePlans.map(p=>'<option value="'+esc(p.id)+'" data-days="'+esc(p.duration_days)+'" data-price="'+esc(money(p.price_cents))+'">'+esc(p.name)+' · '+esc(p.duration_days)+' dias ('+esc(money(p.price_cents))+')</option>').join('')+
+                '</select></label>'+
+                field('amount_reais','Valor recebido',defaultPrice,'text','id="sa-ad-amount" inputmode="decimal" required')+
+                select('method','Forma de pagamento',[['pix','Pix'],['cash','Dinheiro'],['transfer','Transferência'],['card','Cartão'],['other','Outro']],'pix')+
+                field('paid_date','Data do pagamento',today,'date','max="'+esc(today)+'" required')+
+                field('reference','Referência / comprovante','','text','maxlength="120" placeholder="Opcional"')+
+                field('start_date','Início da vigência',today,'date','id="sa-ad-start" required')+
+                field('end_date','Fim da vigência',defaultEnd,'date','id="sa-ad-end" required')+
+                field('note','Observação interna','','text','maxlength="240" placeholder="Opcional"')+
+              '</div>'+
+              '<div class="sa-actions"><button type="submit" class="sa-button">Confirmar pagamento e ativar campanha</button><span class="sa-subtle" data-ad-create-feedback role="status"></span></div>'+
+            '</form>'
+            :empty('Habilite pelo menos uma modalidade na aba Modalidades para criar campanhas.'))+
+          '</section>'
+        :'';
+      content='<div class="sa-stack">'+activateBanner+createForm+
+        '<section class="sa-panel"><h3>Histórico e campanhas registradas</h3><form id="sa-ad-filter" class="sa-form-grid three" style="margin-bottom:14px;">'+
+        field('query','Profissional',view.query,'search','placeholder="Pesquisar por nome ou e-mail"')+
+        select('status','Situação',[['','Todas'],['active','Ativa'],['scheduled','Agendada'],['suspended','Suspensa'],['ended','Encerrada'],['cancelled','Cancelada'],['payment_pending','Pagamento pendente'],['approval_pending','Aprovação pendente']],view.status)+
+        '<div class="sa-actions"><button type="submit" class="sa-button secondary">Filtrar</button></div></form>'+
+        (rows.length?'<div class="sa-table-wrap"><table class="sa-table sa-accounts-table"><thead><tr><th>Profissional</th><th>Modalidade</th><th>Valor</th><th>Pagamento</th><th>Situação</th><th>Vigência</th><th>Ações</th></tr></thead><tbody>'+
+        rows.map(row=>'<tr><td data-label="Profissional">'+esc(row.professional_name||'Conta removida')+'</td><td data-label="Modalidade">'+esc(row.plan_name)+'</td>'+
+          '<td data-label="Valor">'+money(row.price_cents)+'</td><td data-label="Pagamento">'+badge(row.payment_status,accountTone(row.payment_status))+'</td>'+
+          '<td data-label="Situação">'+badge(row.status,accountTone(row.status))+'<span class="sa-subtle">'+esc(row.diagnosis?.label||'')+'</span></td><td data-label="Vigência">'+date(row.start_date)+' a '+date(row.end_date)+'</td>'+
+          '<td data-label="Ações" class="sa-actions-cell">'+(campaignActions(row).length?menu(campaignActions(row).map(action=>
+            '<button type="button" data-action="campaign-operation" data-kind="'+action+'" data-id="'+esc(row.user_id)+'" data-campaign="'+esc(row.id)+'">'+esc(label(action))+'</button>')):'—')+'</td></tr>').join('')+
+        '</tbody></table></div>':empty('Nenhuma campanha encontrada.'))+pager(data,'advertising')+'</section></div>';
+    }
+    return heading('Publicidade','Gestão exclusiva de modalidades, pagamentos e campanhas patrocinadas.')+
+      '<div class="sa-segment" role="tablist">'+tabs.map(pair=>'<button type="button" role="tab" data-action="ad-subtab" data-subtab="'+pair[0]+'" aria-selected="'+(sub===pair[0])+'">'+pair[1]+'</button>').join('')+'</div>'+content;
+  }
+  function renderInsights(data){
+    const view=state.views.insights,chat=view.chat||[];
+    const exec=data?.executive||{},growth=data?.growth||{},finance=data?.finance||{},operations=data?.operations||{},reputation=data?.reputation||{},ads=data?.advertising||{},usage=data?.aiUsage?.totals||{};
+    const aiCostCents=usage.cost_microcents!=null?Math.round(Number(usage.cost_microcents)/1000000):(exec.ai_estimated_cost_cents??0);
+    const aiCalls=usage.calls??exec.ai_calls??0;
+    const aiUnpriced=usage.unknown_cost??exec.ai_unpriced_calls??0;
+    const aiCostValue=aiCalls>0&&aiUnpriced>=aiCalls?'Sem preço configurado':money(aiCostCents);
+    const aiCostNote=aiCalls+' chamada(s) · valor estimado pelos preços configurados'+(aiUnpriced>0&&aiUnpriced<aiCalls?' · '+aiUnpriced+' sem preço':'');
+    const question='<section class="sa-panel"><h3>Consulta estratégica com IA</h3><div class="sa-ai" id="sa-ai-chat">'+
+      chat.map(item=>'<div class="sa-ai-message '+(item.role==='user'?'user':'')+'">'+(item.role==='assistant'?MarkdownRenderer.render(item.text):esc(item.text))+'</div>').join('')+
+      '</div><form id="sa-ai-form" class="sa-form">'+field('question','Pergunta sobre os indicadores','','text','maxlength="500" required placeholder="Ex.: Como está a renovação das assinaturas?"')+
+      '<div><button type="submit" class="sa-button">Analisar</button></div></form></section>';
+    if(!data)return heading('Insights','Indicadores executivos da plataforma.')+
+      '<form id="sa-insights-filter" class="sa-form-grid three">'+field('start','Início',view.start,'date')+
+      field('end','Fim',view.end,'date')+'<div class="sa-actions"><button type="submit" class="sa-button">Aplicar período</button></div></form>'+question;
+    return heading('Insights','Visão executiva da plataforma (separada da receita dos profissionais).')+
+      '<div class="sa-stack"><form id="sa-insights-filter" class="sa-form-grid three">'+field('start','Início',view.start,'date')+
+      field('end','Fim',view.end,'date')+'<div class="sa-actions"><button type="submit" class="sa-button secondary">Aplicar período</button></div></form>'+
+      '<div class="sa-grid">'+
+        metric('Receita mensal da plataforma',money(exec.monthly_revenue_cents??finance.net_cents??0),'Mês atual (líquida)')+
+        metric('Profissionais pagantes',exec.paying_professionals??finance.paying_professionals??0,'Assinaturas ativas')+
+        metric('Profissionais publicados',exec.published_professionals??growth.published??0,'Visíveis no catálogo')+
+        metric('Aprovações pendentes',exec.pending_approvals??0,'Fila administrativa')+
+        metric('Assinaturas a vencer',exec.expiring_soon??0,'Próximos dias')+
+        metric('Receita publicitária',money(exec.advertising_revenue_cents??ads.net_cents??0),'No período filtrado')+
+        metric('Custo estimado de IA',aiCostValue,aiCostNote)+
+      '</div>'+
+      '<section class="sa-panel"><h3>Evolução mensal de receita da plataforma</h3>'+
+      chart(data.monthly||[],'received_cents','Receita por mês',true)+'</section>'+
+      '<details class="sa-panel sa-details"><summary>Indicadores secundários (operações, reputação e demografia)</summary><div class="sa-stack" style="margin-top:14px;">'+
+        '<div class="sa-grid">'+
+          metric('Receita da plataforma no período',money(finance.net_cents??0),'Assinaturas + Publicidade')+
+          metric('Novos clientes',growth.new_clients??0)+
+          metric('Novos profissionais',growth.new_professionals??0)+
+          metric('Ticket médio (plataforma)',finance.average_ticket_cents==null?'Sem dados':money(finance.average_ticket_cents))+
+          metric('Campanhas ativas',ads.active??0)+
+          metric('Agendamentos realizados na base',operations.completed??0)+
+          metric('Cancelamentos na base',operations.cancelled??0)+
+          metric('Avaliações verificadas',reputation.count??0)+
+          metric('Média de avaliações',reputation.average==null?'Sem dados':'★ '+reputation.average)+
+        '</div>'+
+        (data.demographics?'<div class="sa-grid two"><div><h4>Principais cidades (Clientes)</h4><div class="sa-list">'+
+          ((data.demographics.client_geography||[]).length?(data.demographics.client_geography||[]).slice(0,5).map(g=>'<div class="sa-list-item sa-list-item-head"><span>'+esc(g.place)+'</span>'+badge(g.count)+'</div>').join(''):empty('Sem dados geográficos.'))+
+          '</div></div><div><h4>Principais cidades (Profissionais)</h4><div class="sa-list">'+
+          ((data.demographics.professional_geography||[]).length?(data.demographics.professional_geography||[]).slice(0,5).map(g=>'<div class="sa-list-item sa-list-item-head"><span>'+esc(g.place)+'</span>'+badge(g.count)+'</div>').join(''):empty('Sem dados geográficos.'))+
+          '</div></div></div>':'')+
+        '<p class="sa-subtle">Detalhamento técnico de IA: '+esc(usage.input_tokens??0)+' tokens de entrada · '+esc(usage.output_tokens??0)+' tokens de saída · '+esc(usage.failures??0)+' falha(s).</p>'+
+        aiQualityHtml(data?.aiUsage?.quality)+
+      '</div></details>'+question+'</div>';
+  }
+  /** Real provider usage and reliability of the assistant. Missing data is shown as such, never as zero. */
+  function aiQualityHtml(q){
+    const none=v=>v==null;
+    if(!q||!(q.calls||q.chat?.ai_turns||q.chat?.deterministic_answers))return '<p class="sa-subtle">Qualidade da IA: sem dados no período.</p>';
+    const ms=v=>none(v)?'sem dados':Number(v).toLocaleString('pt-BR')+' ms',pct=v=>none(v)?'sem dados':String(v).replace('.',',')+'%';
+    const reais=v=>money(Math.round(Number(v||0)/1000000)),top=o=>Object.entries(o||{}).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,n])=>esc(k)+' ('+esc(n)+')').join(', ')||'nenhum';
+    const tk=q.tokens||{},m=tk.measured||{},e=tk.estimated||{},c=q.cost_microcents||{},chat=q.chat||{},lat=q.latency||{};
+    return '<p class="sa-subtle">Qualidade da IA: latência mediana '+ms(lat.median_ms)+' · p95 '+ms(lat.p95_ms)+' · falhas '+pct(q.failure_rate_percent)+' de '+esc(q.calls)+' chamada(s) · '+
+      'fallback '+pct(chat.fallback_rate_percent)+' de '+esc(chat.ai_turns||0)+' conversa(s) · respostas determinísticas '+esc(chat.deterministic_answers||0)+' · respostas corrigidas pelo servidor '+esc(chat.substituted_answers||0)+' · chamadas de ferramenta '+esc(q.tools?.calls||0)+'.</p>'+
+      '<p class="sa-subtle">Tokens medidos pelo provedor: '+esc(m.input||0)+' entrada · '+esc(m.output||0)+' saída · '+esc(m.cached||0)+' em cache ('+esc(m.calls||0)+' chamada(s)); estimados (sem retorno do provedor): '+esc(e.input||0)+' entrada · '+esc(e.output||0)+' saída ('+esc(e.calls||0)+' chamada(s)). '+
+      'Custo medido '+reais(c.measured)+' · estimado '+reais(c.estimated)+' · indisponível (sem preço) em '+esc(c.unavailable_calls||0)+' chamada(s).</p>'+
+      '<p class="sa-subtle">Motivos de falha: '+top(q.failure_reasons)+' · Motivos de indisponibilidade no atendimento: '+top(chat.fallback_reasons)+'.</p>';
+  }
+  /* ===== Configurações → Notificações por e-mail ===== */
+  const NOTIF_STATE={active:['Ativo','good'],disabled:['Desativado',''],never_ran:['Nunca executou','warn'],paused:['Pausado','warn'],silent:['Sem execução recente','bad'],error:['Erro na última execução','bad'],blocked:['Bloqueado pelo ambiente','bad']};
+  const NOTIF_ALERTS={TRIGGER_MISSING:'Gatilho do processador não instalado.',TRIGGER_DUPLICATED:'Há mais de um gatilho do processador.',WORKER_SILENT:'O processador não executa há mais de 10 minutos.',
+    WORKER_ERROR:'A última execução terminou com erro.',ENVIRONMENT_BLOCKED:'Ambiente de homologação divergente: envios bloqueados.',BACKLOG_DELAYED:'Há itens aguardando há mais de 30 minutos.',
+    LINK_BASE_MISSING:'URL pública de implantação não configurada.',UNCERTAIN_PRESENT:'Há envios incertos aguardando decisão.',DRY_RUN_ENVIRONMENT:'Ambiente fora de produção (APP_ENVIRONMENT): os e-mails só são enviados à lista de teste; os demais são simulados.',
+    MODULE_DISABLED:'Módulo DESATIVADO: nenhum e-mail de agendamento é gerado ou enviado.',LINK_BASE_MISMATCH:'A URL usada nos links difere da implantação atual. Defina NOTIFICATIONS_BASE_URL (ou apague NOTIFICATIONS_BASE_URL_LEARNED) no Apps Script.'};
+  const NOTIF_BLOCKERS={WORKER_NOT_VERIFIED:'No editor do Apps Script, execute a função prepararNotificacoesEmail (instala o gatilho e roda o processador uma vez). Depois volte aqui.',LINK_BASE_MISSING:'Configure a URL pública de implantação (NOTIFICATIONS_BASE_URL).',ENVIRONMENT_BLOCKED:'O ambiente está bloqueado (veja o diagnóstico).'};
+  const NOTIF_STATUS={pending:['Aguardando','warn'],processing:['Processando','warn'],retry_wait:['Nova tentativa','warn'],sent:['Aceito pelo provedor','good'],failed:['Falhou','bad'],uncertain:['Incerto','bad'],suppressed:['Não enviado','']};
+  const NOTIF_TYPES=[['confirmed','Confirmação de agendamento','Quando o profissional confirma o horário.'],['rescheduled','Remarcação','Quando o horário do agendamento é alterado.'],
+    ['cancelled','Cancelamento','Quando o agendamento é cancelado pelo cliente ou pelo profissional.'],['review','Solicitação de avaliação','Depois que o atendimento é concluído.'],['pro_welcome','Boas-vindas ao profissional','Depois da confirmação do e-mail de uma conta profissional.'],['pro_approved','Cadastro aprovado','Quando o cadastro do profissional é aprovado.'],['promo_granted','Condição promocional concedida','Quando uma vaga da oferta de lançamento é reservada para o profissional.'],['trial_started','Período gratuito iniciado','Quando o período gratuito é concedido.'],['payment_confirmed','Pagamento de assinatura confirmado','Quando a administração confirma o pagamento da mensalidade.']];
+  const NOTIF_PREVIEW_ONLY=[['verify_email','Confirmação de e-mail (código)'],['verify_resend','Reenvio do código'],['password_reset','Recuperação de senha'],['register_exists','Cadastro com e-mail existente'],['contract_expiring','Contratação a vencer'],['contract_expired','Contratação vencida']];
+  const NOTIF_PREVIEW_TYPES=NOTIF_TYPES.map(item=>[item[0],item[1]]).concat(NOTIF_PREVIEW_ONLY);
+  const NOTIF_TYPE_LABEL={appointment_confirmed:'Confirmação',appointment_rescheduled:'Remarcação',appointment_cancelled:'Cancelamento',review_requested:'Avaliação',professional_welcome:'Boas-vindas',professional_approved:'Cadastro aprovado',promotion_granted:'Promoção concedida',trial_started:'Período gratuito',subscription_payment_confirmed:'Pagamento confirmado'};
+  const nv=()=>state.views.notifications;
+  function notifCrumbs(current){
+    return '<nav class="sa-crumbs" aria-label="Trilha de navegação"><span>Superadmin</span><span aria-hidden="true">›</span><span>Configurações</span><span aria-hidden="true">›</span><strong aria-current="page">'+esc(current)+'</strong></nav>';
+  }
+  function notifHead(title,subtitle,extra=''){return notifCrumbs('Notificações por e-mail')+heading(title,subtitle,button('‹ Voltar','notif-back','aria-label="Voltar"','secondary small')+extra);}
+  function notifTile(title,value,note,tone){return '<div class="sa-nmetric '+tone+'"><div class="sa-nmetric-value">'+esc(value)+'</div><div class="sa-nmetric-label">'+esc(title)+'</div>'+(note?'<div class="sa-nmetric-note">'+esc(note)+'</div>':'')+'</div>';}
+  function notifSwitch(name,title,help,checked,disabled){
+    return '<label class="sa-switch-row"><span><strong>'+esc(title)+'</strong>'+(help?'<small>'+esc(help)+'</small>':'')+'</span>'+
+      '<input type="checkbox" class="sa-switch" role="switch" name="'+esc(name)+'"'+(checked?' checked':'')+(disabled?' disabled':'')+'></label>';
+  }
+  function notifRow(title,sub,note){
+    return '<button type="button" class="sa-tool-row" data-action="notif-open" data-sub="'+esc(sub)+'"><span>'+esc(title)+'</span>'+(note?'<span class="sa-tool-note">'+esc(note)+'</span>':'')+'<span aria-hidden="true">›</span></button>';
+  }
+  function notifState(view,fallback){
+    if(view.error)return '<div class="sa-state error" role="alert">'+esc(view.error)+'</div>'+'<div class="sa-actions">'+button('Tentar novamente','notif-refresh','','secondary small')+'</div>';
+    return empty(fallback||'Carregando…');
+  }
+  function renderNotifHome(){
+    const view=nv(),data=view.overview;
+    const head=notifHead('Notificações por e-mail','Monitoramento e configurações de envio');
+    if(!data)return head+notifState(view,'Carregando indicadores…');
+    const m=data.metrics||{},q=data.quota||{},d=data.diagnostics||{},cfg=data.config||{types:{}};
+    const st=NOTIF_STATE[d.state]||['Não verificado','warn'];
+    const blockers=!cfg.enabled?(data.enable_blockers||[]).map(code=>NOTIF_BLOCKERS[code]||code):[];
+    const issues=(m.failed||0)+(m.uncertain||0);
+    return head+'<div class="sa-stack">'+
+      '<section class="sa-panel"><div class="sa-list-item-head"><h3>Processador</h3>'+badge(st[0],st[1])+'</div>'+
+      '<p class="sa-subtle">'+(d.last_run?'Última execução: '+esc(dateTime(d.last_run.finished_at))+' ('+esc(d.minutes_since_last_run)+' min atrás).':'Ainda não houve execução registrada.')+
+      (d.environment&&!d.environment.production?' Ambiente: '+esc(d.environment.name)+' — envios reais só com autorização expressa.':'')+'</p>'+
+      '<div class="sa-nmetrics">'+
+        notifTile('Enviados hoje',m.sent_today??'—','Aceitos pelo provedor','good')+
+        notifTile('Na fila',m.queued??'—','Aguardando envio','info')+
+        notifTile('Ignoradas',m.suppressed??'—','Não enviadas, com motivo','neutral')+
+        notifTile('Com falha',m.failed??'—',m.uncertain?m.uncertain+' envio(s) incerto(s)':'Falhas definitivas','bad')+
+        notifTile('Cota restante',q.known?q.remaining:'Desconhecida',q.known?'Reserva de '+q.reserve+' para autenticação':'Consulta indisponível','neutral')+
+      '</div></section>'+
+      '<section class="sa-panel"><h3>Notificações automáticas</h3>'+
+      (blockers.length?'<div class="sa-state info" role="status">Para ativar: '+blockers.map(esc).join(' ')+'</div>':'')+
+      '<form id="sa-notif-config" class="sa-form">'+
+        notifSwitch('enabled','Envio automático de e-mails','Desativado por padrão. Ao ativar, apenas eventos futuros geram e-mails.',cfg.enabled,!cfg.enabled&&data.can_enable===false)+
+        '<div class="sa-switch-list">'+NOTIF_TYPES.map((item,index)=>notifSwitch('type_'+item[0],item[1],item[2],index<4?cfg.types[item[0]]?.on!==false:cfg.types[item[0]]?.on===true,false)).join('')+'</div>'+
+        '<p class="sa-subtle">Desligar um tipo suspende os e-mails pendentes desse tipo e não os reenvia ao religar.</p>'+
+        '<div><button type="submit" class="sa-button">Salvar configurações</button></div></form></section>'+
+      '<section class="sa-panel"><h3>Ferramentas</h3><div class="sa-tool-list">'+
+        notifRow('Enviar e-mail de teste','test')+notifRow('Histórico de notificações','history')+
+        notifRow('Consultar falhas','issues',issues?String(issues):'')+notifRow('Diagnóstico do processador','diagnostics')+notifRow('Pré-visualizar e-mails','preview')+
+      '</div></section>'+
+      '<p class="sa-subtle">Indicadores consultados no servidor em '+esc(dateTime(data.generated_at))+'. “Aceito pelo provedor” significa que o envio foi entregue ao serviço de e-mail; não garante a chegada à caixa de entrada.</p></div>';
+  }
+  function notifPager(data){
+    if(!data||data.pages<=1)return '';
+    return '<div class="sa-pager">'+button('Anterior','notif-page','data-page="'+Math.max(1,data.page-1)+'"'+(data.page<=1?' disabled':''),'secondary small')+'<span>Página '+esc(data.page)+' de '+esc(data.pages)+'</span>'+
+      button('Próxima','notif-page','data-page="'+Math.min(data.pages,data.page+1)+'"'+(data.page>=data.pages?' disabled':''),'secondary small')+'</div>';
+  }
+  function notifFilters(kind,filters){
+    return '<form id="sa-notif-filters" class="sa-form" data-kind="'+kind+'"><div class="sa-form-grid four">'+
+      select('type','Tipo',[['','Todos']].concat(Object.entries(NOTIF_TYPE_LABEL)),filters.type||'')+
+      (kind==='history'?select('status','Situação',[['','Todas']].concat(Object.entries(NOTIF_STATUS).map(([key,value])=>[key,value[0]])),filters.status||''):'')+
+      field('start','De',filters.start||'','date')+field('end','Até',filters.end||'','date')+
+      '</div><div><button type="submit" class="sa-button secondary small">Filtrar</button></div></form>';
+  }
+  function notifTable(data,kind){
+    if(!data.items.length)return empty(kind==='issues'?'Nenhuma falha ou envio incerto.':'Nenhuma notificação neste filtro.');
+    return '<div class="sa-table-wrap"><table class="sa-table"><thead><tr><th>Tipo</th><th>Destinatário</th><th>Situação</th><th>Criada em</th><th>Tentativas</th><th>Detalhe</th>'+(kind==='issues'?'<th>Ação</th>':'')+'</tr></thead><tbody>'+
+      data.items.map(item=>{
+        const st=NOTIF_STATUS[item.status]||[item.status,''];
+        return '<tr><td>'+esc(item.type_label)+'</td><td>'+(item.recipient?esc(item.recipient.name)+'<br><small class="sa-subtle">'+esc(item.recipient.email_masked)+'</small>':'—')+'</td>'+
+          '<td>'+badge(st[0],st[1])+'</td><td>'+esc(dateTime(item.created_at))+'</td><td>'+esc(item.attempts)+'</td><td>'+esc(item.reason||'—')+'</td>'+
+          (kind==='issues'?'<td>'+(item.can_reprocess?button('Reprocessar','notif-reprocess','data-id="'+esc(item.id)+'" data-uncertain="'+(item.needs_decision?'1':'0')+'"','secondary small'):'—')+'</td>':'')+'</tr>';
+      }).join('')+'</tbody></table></div>'+notifPager(data);
+  }
+  function renderNotifList(kind){
+    const view=nv(),data=view[kind],issues=kind==='issues';
+    const head=notifHead(issues?'Falhas e envios incertos':'Histórico de notificações',issues?'Itens que não foram concluídos. Envio incerto pode já ter chegado ao cliente.':'Registros mais recentes, sem conteúdo das mensagens.');
+    if(!data)return head+notifState(view,'Carregando…');
+    return head+'<section class="sa-panel">'+notifFilters(kind,view.filters[kind])+notifTable(data,kind)+'</section>'+
+      (issues?'<p class="sa-subtle">Falha definitiva: nada foi enviado e o reprocessamento é seguro enquanto o item não expirar. Envio incerto: o provedor pode ter enviado o e-mail; reprocessar exige confirmação e pode gerar duplicidade.</p>':'');
+  }
+  function renderNotifDiagnostics(){
+    const view=nv(),data=view.overview;
+    const head=notifHead('Diagnóstico do processador','Evidências da última execução; não é garantia de funcionamento futuro.',button('Atualizar','notif-refresh','','secondary small'));
+    if(!data)return head+notifState(view,'Carregando diagnóstico…');
+    const d=data.diagnostics||{},st=NOTIF_STATE[d.state]||['Não verificado','warn'],run=d.last_run,back=d.backlog||{},trig={none:'Nenhum gatilho instalado',installed:'1 gatilho instalado',duplicated:'Gatilhos duplicados',unverifiable:'Não verificável'}[d.trigger?.status]||'—';
+    const rows=[['Módulo',(data.config||{}).enabled?'Ativado':'DESATIVADO: nenhum e-mail de agendamento é gerado ou enviado'],['Situação',st[0]],['Última execução',run?dateTime(run.finished_at)+' · '+(run.duration_ms??'—')+' ms':'Nunca executou'],
+      ['Resultado da última execução',run?'enviados '+run.sent+' · suprimidos '+run.suppressed+' · falhas '+run.failed+' · incertos '+run.uncertain+' · novas tentativas '+run.retried:'—'],
+      ['Última execução sem erro',d.last_ok_at?dateTime(d.last_ok_at):'—'],['Gatilho',trig+' (identidade atual do script)'],
+      ['Fila',(back.pending??0)+' aguardando · '+(back.retry_wait??0)+' em nova tentativa · '+(back.processing??0)+' processando · '+(back.failed??0)+' com falha · '+(back.uncertain??0)+' incertos · mais antigo há '+(back.oldest_open_age_minutes==null?'—':back.oldest_open_age_minutes+' min')],
+      ['Cota',d.quota?.known?d.quota.remaining+' restantes (reserva '+d.quota.reserve+') · medida em '+dateTime(d.quota.at):'Desconhecida (nenhum envio é feito sem cota conhecida)'],
+      ['URL de links',d.link_base_configured?({explicit:'Definida em NOTIFICATIONS_BASE_URL',central:'URL pública central',live:'Detectada na implantação atual',learned:'Memorizada pela implantação (confira se é a atual)'}[d.link_base_source]||'Configurada')+(d.link_base_matches_deployment===false?' · DIFERE da implantação atual':''):'Não configurada'],['Ambiente',d.environment?.name||'Produção (padrão)'],['Pausa operacional',d.paused?'Ativa':'Inativa']];
+    return head+'<section class="sa-panel"><div class="sa-list-item-head"><h3>Estado</h3>'+badge(st[0],st[1])+'</div>'+
+      '<dl class="sa-diagnostics">'+rows.map(row=>'<div><dt>'+esc(row[0])+'</dt><dd>'+esc(row[1])+'</dd></div>').join('')+'</dl>'+
+      ((d.alerts||[]).length?'<h3 style="margin-top:16px">Alertas</h3><ul class="sa-alert-list">'+d.alerts.map(code=>'<li>'+esc(NOTIF_ALERTS[code]||code)+'</li>').join('')+'</ul>':'<p class="sa-subtle" style="margin-top:12px">Nenhum alerta.</p>')+'</section>';
+  }
+  function renderNotifPreview(){
+    const view=nv(),p=view.preview;
+    const head=notifHead('Pré-visualizar e-mails','Exemplos com dados fictícios. Nada é enviado.');
+    const tabs='<div class="sa-segment" role="tablist">'+NOTIF_PREVIEW_TYPES.map(item=>'<button type="button" role="tab" data-action="notif-preview-type" data-type="'+item[0]+'" aria-selected="'+(p.type===item[0])+'">'+esc(item[1])+'</button>').join('')+'</div>';
+    if(!p.data)return head+'<section class="sa-panel">'+tabs+notifState(view,'Carregando exemplo…')+'</section>';
+    return head+'<section class="sa-panel">'+tabs+'<p class="sa-subtle"><strong>Assunto:</strong> '+esc(p.data.subject)+'</p>'+
+      '<iframe class="sa-mail-frame" title="Pré-visualização do e-mail" sandbox="" referrerpolicy="no-referrer" srcdoc="'+esc(p.data.html)+'"></iframe>'+
+      '<details class="sa-details"><summary>Versão em texto</summary><pre class="sa-pre">'+esc(p.data.text)+'</pre></details></section>';
+  }
+  function renderNotifTest(){
+    const view=nv(),t=view.test;
+    const head=notifHead('Enviar e-mail de teste','O exemplo é enviado somente para a caixa verificada da sua própria conta administrativa.');
+    return head+'<section class="sa-panel"><form id="sa-notif-test" class="sa-form">'+
+      select('type','Modelo',NOTIF_TYPES.map(item=>[item[0],item[1]]),t.type)+
+      '<p class="sa-subtle">Não é possível informar outro destinatário. O assunto recebe o prefixo “[EXEMPLO]”, o conteúdo usa dados fictícios e o envio respeita a reserva de cota de autenticação. Fora de produção, o envio é apenas simulado.</p>'+
+      '<div><button type="submit" class="sa-button">Enviar para minha caixa</button></div></form>'+
+      (t.message?'<div class="sa-state '+(t.ok?'success':'error')+'" role="status">'+esc(t.message)+'</div>':'')+'</section>';
+  }
+  function renderNotifications(){
+    const sub=nv().sub;
+    if(sub==='history'||sub==='issues')return renderNotifList(sub);
+    if(sub==='diagnostics')return renderNotifDiagnostics();
+    if(sub==='preview')return renderNotifPreview();
+    if(sub==='test')return renderNotifTest();
+    return renderNotifHome();
+  }
+  async function loadNotifSub(sub){
+    const view=nv(),epoch=state.sessionEpoch;view.error='';
+    try{
+      if(sub==='home'||sub==='diagnostics'||sub==='test')view.overview=await readAdmin('apiAdminNotificationsOverview');
+      else if(sub==='history'||sub==='issues')view[sub]=await readAdmin(sub==='history'?'apiAdminNotificationsHistory':'apiAdminNotificationsIssues',{...view.filters[sub],page:view.pages[sub]});
+      else if(sub==='preview'){view.preview.data=null;view.preview.data=await readAdmin('apiAdminNotificationsPreview',view.preview.type);}
+    }catch(error){if(epoch!==state.sessionEpoch||isSessionError(error))return;view.error=error.message;}
+    if(epoch===state.sessionEpoch&&state.tab==='settings'&&view.sub===sub)renderSection('settings',false);
+  }
+  function notifDecisionDialog(){
+    return new Promise(resolve=>{
+      const dialog=document.createElement('dialog');dialog.className='sa-dialog';dialog.setAttribute('aria-labelledby','sa-notif-decision-title');
+      dialog.innerHTML='<form method="dialog" class="sa-form"><h2 id="sa-notif-decision-title">Reprocessar envio incerto</h2>'+
+        '<p class="sa-subtle">O provedor não confirmou o resultado: o e-mail pode já ter chegado ao cliente. Reprocessar pode gerar um e-mail duplicado.</p>'+
+        '<label class="sa-field"><span>Motivo da decisão (mínimo de 10 caracteres)</span><textarea name="reason" required minlength="10" maxlength="300"></textarea></label>'+
+        '<label class="sa-check-item"><input type="checkbox" name="risk" required> Entendo o risco de duplicidade.</label>'+
+        '<div class="sa-actions"><button class="sa-button" value="confirm">Reprocessar</button><button class="sa-button secondary" value="cancel" formnovalidate>Cancelar</button></div></form>';
+      document.body.append(dialog);
+      dialog.addEventListener('close',()=>{
+        const ok=dialog.returnValue==='confirm',value=ok?{confirm_duplicate_risk:dialog.querySelector('[name=risk]').checked,reason:dialog.querySelector('[name=reason]').value}:null;
+        dialog.remove();resolve(value);},{once:true});
+      dialog.showModal();dialog.querySelector('textarea').focus({preventScroll:true});
+    });
+  }
+  async function handleNotificationAction(button,action){
+    const view=nv(),host=section('settings');
+    const rerender=()=>renderSection('settings',false);
+    if(action==='notif-open'){
+      view.sub=button.dataset.sub||'home';
+      if(view.sub==='history'||view.sub==='issues'){view.pages[view.sub]=1;view[view.sub]=null;}
+      if(view.sub==='test')view.test={type:view.test.type,message:'',ok:false};
+      rerender();window.scrollTo?.({top:0});loadNotifSub(view.sub);return;
+    }
+    if(action==='notif-back'){view.sub=view.sub==='home'?'':'home';view.error='';rerender();if(view.sub==='home')loadNotifSub('home');else load('settings');return;}
+    if(action==='notif-refresh'){view.error='';rerender();loadNotifSub(view.sub);return;}
+    if(action==='notif-page'){view.pages[view.sub]=Math.max(1,Number(button.dataset.page)||1);loadNotifSub(view.sub);return;}
+    if(action==='notif-preview-type'){view.preview.type=NOTIF_PREVIEW_TYPES.some(item=>item[0]===button.dataset.type)?button.dataset.type:'confirmed';view.preview.data=null;rerender();loadNotifSub('preview');return;}
+    if(action==='notif-reprocess'){
+      const id=button.dataset.id||'',uncertain=button.dataset.uncertain==='1';
+      await withBtnLoading(button,'Reprocessando…',async()=>{
+        try{
+          let payload={};
+          if(uncertain){payload=await notifDecisionDialog();if(!payload)return;}
+          const outcome=await privileged('apiAdminNotificationsReprocess',operationId(),id,payload);
+          if(outcome.status==='cancelled')return;
+          invalidate(['audit']);status(host,'Notificação reaberta para envio. O processador a enviará no próximo ciclo.','success');
+          await loadNotifSub('issues');
+        }catch(error){if(!isSessionError(error))status(host,error.message);}
+      });return;
+    }
+  }
+  async function handleNotificationSubmit(form){
+    const view=nv(),host=section('settings');
+    if(form.dataset.busy==='true')return;
+    if(form.id==='sa-notif-filters'){
+      const kind=form.dataset.kind==='issues'?'issues':'history',values=formData(form);
+      view.filters[kind]={type:values.type||'',status:values.status||'',start:values.start||'',end:values.end||''};view.pages[kind]=1;
+      await loadNotifSub(kind);return;
+    }
+    if(form.id==='sa-notif-config'){
+      const types=Object.fromEntries(NOTIF_TYPES.map(item=>[item[0],!!form.elements['type_'+item[0]]?.checked]));
+      const payload={enabled:!!form.elements.enabled?.checked,types,expected_revision:view.overview?.config?.revision??0};
+      const fingerprint=JSON.stringify(payload);
+      if(form.dataset.operationFingerprint!==fingerprint){form.dataset.operationFingerprint=fingerprint;form.dataset.operationId=operationId();}
+      form.dataset.busy='true';loadingButton(form,true,'Salvando…');
+      try{
+        const outcome=await privileged('apiAdminNotificationsSave',form.dataset.operationId,payload);
+        if(outcome.status==='done'){
+          invalidate(['settings','audit']);view.overview=null;await loadNotifSub('home');
+          const n=outcome.data?.suppressed||0;
+          status(host,'Configurações salvas.'+(n?' '+n+' notificação(ões) pendente(s) foram suspensas.':''),'success');
+        }else status(host,'Confirmação cancelada.','info');
+      }catch(error){
+        if(isSessionError(error))return;
+        if(error.code==='STALE_CONFIG'){view.overview=null;await loadNotifSub('home');}
+        status(host,error.message);
+      }finally{form.dataset.busy='false';if(form.isConnected)loadingButton(form,false);}return;
+    }
+    if(form.id==='sa-notif-test'){
+      const type=NOTIF_TYPES.some(item=>item[0]===form.elements.type.value)?form.elements.type.value:'confirmed';
+      view.test.type=type;form.dataset.busy='true';loadingButton(form,true,'Enviando…');
+      try{
+        const outcome=await privileged('apiAdminNotificationsTest',operationId(),type);
+        if(outcome.status==='done'){view.test.ok=true;view.test.message=outcome.data?.note||'Concluído.';invalidate(['audit']);}
+        else{view.test.ok=false;view.test.message='Confirmação cancelada.';}
+      }catch(error){if(isSessionError(error))return;view.test.ok=false;view.test.message=error.message;}
+      finally{form.dataset.busy='false';if(state.tab==='settings'&&view.sub==='test')renderSection('settings',false);}return;
+    }
+  }
+  function renderPromotionSlots(slots){
+    if(!slots)return '';
+    const over=slots.granted>slots.limit?' O limite configurado é menor que as concessões atuais: as já concedidas são mantidas.':'';
+    return '<p class="sa-subtle">Vagas da oferta: <strong>'+esc(slots.granted)+'</strong> concedida(s) de <strong>'+esc(slots.limit)+'</strong> · <strong>'+esc(slots.available)+'</strong> disponível(is).'+esc(over)+'</p>';
+  }
+  /** Mostra o que um visitante veria com os valores do formulário. Não grava, não reserva vaga, não cria contrato nem envia e-mail. */
+  function previewOffer(form){
+    const f=formData(form);let regular,promo;
+    try{regular=parseReais(f.regular_amount_reais,true);promo=parseReais(f.promo_price_reais);}
+    catch(error){return '<p class="sa-error" role="alert">'+esc(error.message)+'</p>';}
+    const months=Number(f.promo_months),limit=Number(f.promo_limit),days=Number(f.trial_days),promoOn=f.promo_enabled==='true',trialOn=f.trial_enabled==='true';
+    const slots=state.cache.get('settings')?.data?.promotion_slots||{granted:0};
+    const issues=[],lines=[];
+    if(promoOn&&!regular)issues.push('Defina o preço regular antes de ativar a oferta.');
+    if(promoOn&&regular&&promo>=regular)issues.push('O preço promocional deve ser menor que o preço regular.');
+    if(promoOn&&(!Number.isInteger(months)||months<1))issues.push('Informe pelo menos 1 mês promocional.');
+    if(promoOn&&(!Number.isInteger(limit)||limit<1))issues.push('Informe um limite de beneficiados maior que zero.');
+    if(trialOn&&(!Number.isInteger(days)||days<1))issues.push('Informe os dias do período gratuito.');
+    if(!regular)lines.push('Sem preço regular válido, o visitante vê "condições sendo definidas" e nenhuma cobrança é solicitada.');
+    else{
+      if(trialOn&&days>0)lines.push('Período gratuito de '+days+(days===1?' dia':' dias')+', concedido pela administração.');
+      if(promoOn&&!issues.length){
+        if(slots.granted>=limit)lines.push('Oferta de lançamento esgotada ('+slots.granted+' de '+limit+'): o visitante vê só a mensalidade regular.');
+        else lines.push('Oferta de lançamento: '+money(promo)+'/mês nos primeiros '+months+(months===1?' mês':' meses')+', sujeita à disponibilidade e à concessão após a aprovação.');
+      }
+      lines.push((promoOn&&!issues.length&&slots.granted<limit?'Depois: ':'Mensalidade regular: ')+money(regular)+'/mês.');
+    }
+    return '<div class="sa-preview-box"><strong>Como o visitante verá</strong><ul>'+lines.map(line=>'<li>'+esc(line)+'</li>').join('')+'</ul>'+
+      (issues.length?'<p class="sa-error" role="alert">'+issues.map(esc).join(' ')+'</p>':'')+
+      '<p class="sa-subtle">Pré-visualização: nada foi salvo, reservado, contratado nem enviado. Quem já tem condição concedida não muda.</p></div>';
+  }
+  function renderSettings(data){
+    if(!data)return heading('Configurações','Regras comerciais e operacionais.')+empty('Carregando configurações.');
+    const ai=data.ai_operations||{},prices=ai.prices||{},model=Object.keys(prices)[0]||'',price=prices[model]||{};
+    const input=(name,title,value,type='text',help='')=>field(name,title,value,type,'',help);
+    return heading('Configurações','Alterações não modificam contratos existentes automaticamente.')+
+      '<div class="sa-stack"><section class="sa-panel"><h3>Estado de publicação</h3><p class="sa-subtle">Política comercial: '+
+      (data.commercial_active?'ativa':'não ativada')+' · Publicidade: '+(data.advertising_active?'ativa':'não ativada')+
+      '. Salvar preços não ativa automaticamente a política nem publica modalidades. A ativação comercial exige a revisão dos profissionais legados.</p></section>'+ 
+      '<section class="sa-panel"><h3>Assinatura e oferta</h3>'+ 
+      '<p class="sa-subtle">O período gratuito começa na concessão manual e exige cadastro completo. A oferta é reservada manualmente para profissionais ativos e aprovados, uma vez por conta e contato, até o limite configurado. Os três meses promocionais contam apenas pagamentos confirmados. Alterações não mudam contratos existentes.</p>'+ 
+      '<form id="sa-settings" class="sa-form">'+
+      '<div class="sa-form-grid three">'+
+      input('regular_amount_reais','Preço regular',data.regular_amount_cents==null||data.regular_amount_cents===''?'':money(data.regular_amount_cents),'text','Deixe vazio enquanto não houver preço regular.')+
+      select('trial_enabled','Período gratuito disponível',[['true','Sim'],['false','Não']],String(data.trial_enabled??true))+
+      input('trial_days','Período gratuito (dias)',data.trial_days??7,'number')+
+      input('promo_price_reais','Oferta de lançamento',money(data.promo_price_cents??3999),'text')+
+      input('promo_months','Meses promocionais',data.promo_months??3,'number')+
+      input('promo_limit','Limite de beneficiados',data.promo_limit??10,'number')+
+      select('promo_enabled','Oferta disponível',[['false','Não'],['true','Sim']],String(data.promo_enabled??false))+
+      '</div>'+renderPromotionSlots(data.promotion_slots)+
+      '<div class="sa-actions">'+button('Pré-visualizar oferta','offer-preview','','secondary')+'</div>'+
+      '<div id="sa-offer-preview" class="sa-preview" aria-live="polite"></div>'+
+      '<details class="sa-details"><summary>Regras adicionais</summary><div class="sa-form-grid three">'+
+      input('grace_days','Tolerância (dias)',data.grace_days,'number')+input('warning_days','Aviso antes do vencimento',data.warning_days,'number')+
+      input('ad_attribution_days','Atribuição publicitária (dias)',data.ad_attribution_days,'number')+
+      input('ad_frequency_per_day','Exposições por cliente e dia',data.ad_frequency_per_day,'number')+
+      input('recommend_prior_weight','Peso da referência estatística',data.recommend_prior_weight,'number')+'</div></details>'+
+      '<h3>Publicidade e contato comercial</h3><div class="sa-form-grid three">'+
+      input('platform_whatsapp','WhatsApp comercial da plataforma',data.platform_whatsapp||'','tel','Ex.: (84) 99999-9999 — recebe contatos de "Impulsionar meu perfil".')+
+      select('ad_sales_enabled','Permitir novas campanhas',[['true','Sim'],['false','Não']],String(data.ad_sales_enabled??true))+
+      select('ad_serving_enabled','Permitir divulgação patrocinada',[['true','Sim'],['false','Não']],String(data.ad_serving_enabled??true))+'</div>'+
+      '<p class="sa-subtle">Suspender a divulgação interrompe novas recomendações, mas não altera pagamentos nem prazos contratados.</p>'+
+      '<label class="sa-field"><span>Motivo da suspensão da divulgação</span><textarea name="ad_serving_reason">'+esc(data.ad_serving_reason||'')+'</textarea><small>Obrigatório ao suspender. O motivo fica na auditoria.</small></label>'+
+      '<label class="sa-field"><span>Instruções de pagamento</span><textarea name="instructions">'+esc(data.instructions||'')+'</textarea></label>'+
+      input('pix_key','Chave Pix comercial',data.pix_key)+
+      input('pix_receiver_name','Nome do recebedor do Pix',data.pix_receiver_name||'','text','Exibido ao profissional junto da chave. Deixe vazio para não exibir.')+
+      '<label class="sa-field"><span>Mensagem para pendentes</span><textarea name="pending_message">'+esc(data.pending_message||'')+'</textarea></label>'+
+      '<label class="sa-field"><span>Regras de renovação</span><textarea name="renewal_rules">'+esc(data.renewal_rules||'')+'</textarea></label>'+
+      '<div><button type="submit" class="sa-button">Salvar configurações</button></div></form></section>'+
+      '<section class="sa-panel"><h3>Inteligência artificial</h3><p class="sa-subtle">Custos são estimativas operacionais. Segredos não são exibidos.</p>'+
+      '<form id="sa-ai-config" class="sa-form"><div class="sa-form-grid three">'+
+      input('failure_threshold','Falhas antes de suspender',ai.failure_threshold??0,'number')+
+      input('cooldown_seconds','Recuperação temporária (s)',ai.cooldown_seconds??0,'number')+
+      input('permanent_seconds','Suspensão por configuração (s)',ai.permanent_seconds??0,'number')+
+      input('model','Modelo',model)+input('input_cents_per_million','Entrada por milhão de tokens (centavos)',price.input_cents_per_million??0,'number')+
+      input('output_cents_per_million','Saída por milhão de tokens (centavos)',price.output_cents_per_million??0,'number')+
+      input('cached_cents_per_million','Cache por milhão de tokens (centavos)',price.cached_cents_per_million??0,'number')+
+      '</div><div><button type="submit" class="sa-button">Salvar limites de IA</button></div></form></section>'+
+      '<section class="sa-panel"><h3>Diagnóstico do sistema</h3><p class="sa-subtle">Verificação orientada a problemas e consolidação operacional.</p>'+
+      '<p class="sa-subtle">Versão publicada: '+esc(data.app_identity?.release_id||'Indisponível')+
+      ' · Ambiente: '+esc(data.app_identity?.environment_label||data.app_identity?.environment||'Produção (padrão)')+'</p>'+
+      '<div class="sa-actions">'+
+        button('Verificar integridade','check-diagnostics','','secondary')+
+        button('Consolidar pendências','run-maintenance','','secondary')+
+      '</div>'+
+      '<div id="sa-diagnostics">'+renderDiagnostics(state.views.settings.diagnostic)+'</div></section>'+
+      '<section class="sa-panel"><h3>Notificações por e-mail</h3><p class="sa-subtle">Confirmação, remarcação, cancelamento e solicitação de avaliação enviados automaticamente aos clientes.</p>'+
+      '<div class="sa-tool-list"><button type="button" class="sa-tool-row" data-action="notif-open" data-sub="home"><span>Notificações por e-mail</span><span aria-hidden="true">›</span></button></div></section>'+
+      '<section class="sa-panel"><h3>Segurança</h3><p class="sa-subtle">Sessão protegida por autenticação em dois fatores. Operações sensíveis exigem confirmação de senha.</p>'+
+      button('Encerrar sessão administrativa','logout','','secondary')+'</section></div>';
+  }
+  function renderDiagnostics(value){
+    if(!value)return '';
+    const statusMap={ok:['Normal','good'],warn:['Atenção necessária','warn'],fail:['Falha identificada','bad'],unverified:['Não verificado','']};
+    const ptFlag=v=>v==='enabled'?'Ativa':v==='disabled'?'Desativada':v==='configured'?'Configurada':v==='unavailable'?'Não configurada':v;
+    const ptBreaker=v=>v==='closed'?'Normal (fechado)':v==='open'?'Interrompido (aberto)':v==='half_open'?'Em teste de recuperação':(v||'Não verificado');
+    const ptRun=v=>v?v:'Ainda não executada';
+    const triggers=Array.isArray(value.visible_maintenance_triggers)?value.visible_maintenance_triggers:[];
+    const triggerText=value.trigger_inspection_status==='unverifiable_webapp'||!Array.isArray(value.visible_maintenance_triggers)
+      ?'Verificável apenas pelo editor Apps Script'
+      :(triggers.length?triggers.length+' gatilho(s) instalado(s)':'Nenhum gatilho automático instalado');
+    const inv=value.properties_inventory,locks=value.lock_telemetry,cache=value.cache_stats;
+
+    const fallbackAreas=[
+      {title:'Banco de dados',status:value.storage_status==='available'?'ok':'fail',summary:value.storage_status==='available'?'Planilha disponível.':'Planilha indisponível.'},
+      {title:'Segurança e integridade',status:value.commercial_policy==='enabled'?'ok':'warn',summary:value.commercial_policy==='enabled'?'Política comercial ativa.':'Política comercial desativada.'},
+      {title:'Inteligência artificial',status:value.ai_configuration==='configured'?'ok':'unverified',summary:value.ai_configuration==='configured'?'Configurada.':'Não verificada.'},
+      {title:'Publicidade',status:value.advertising==='enabled'?'ok':'unverified',summary:value.advertising==='enabled'?'Módulo ativo.':'Módulo desativado.'},
+      {title:'Manutenção',status:(value.pending_ai_batches||0)>0?'warn':(value.last_maintenance_at?'ok':'unverified'),summary:(value.pending_ai_batches||0)>0?(value.pending_ai_batches+' lote(s) aguardando consolidação.'):(value.last_maintenance_at?'Em dia.':'Ainda não executada.')},
+      {title:'Operações pendentes',status:(value.pending_operations||0)>0?'warn':'ok',summary:(value.pending_operations||0)>0?(value.pending_operations+' operação(ões) pendente(s).'):'Nenhuma operação pendente.'}
+    ];
+    const areas=Array.isArray(value.health_areas)&&value.health_areas.length?value.health_areas:fallbackAreas;
+    const cardsHtml='<div class="sa-health-grid" style="margin-top:14px;">'+areas.map(a=>{
+      const [lbl,tone]=statusMap[a.status]||statusMap.unverified;
+      return '<article class="sa-health-card"><div class="sa-list-item-head"><strong>'+esc(a.title)+'</strong><span class="sa-badge '+tone+'">'+esc(a.status_label||lbl)+'</span></div><p class="sa-subtle" style="margin:6px 0 0;">'+esc(a.summary||'')+'</p></article>';
+    }).join('')+'</div>';
+
+    const pairs=[
+      ['Versão publicada',value.release_id],
+      ['Esquema',value.schema_version],
+      ['Ambiente',value.environment_label||value.environment||'Produção (padrão)'],
+      ['Implantação',value.deployment_ref],
+      ['Armazenamento',value.storage_ref],
+      ['Banco',value.storage_status==='available'?'Disponível':'Indisponível'],
+      ['Script Properties',inv?inv.utilization_pct+'% ('+inv.total_keys+' chaves · '+inv.temporary_keys+' temp · '+inv.pressure+')':'Não verificado'],
+      ['Buffer publicitário',inv&&inv.ad_buffer_events>=0?inv.ad_buffer_events+' evento(s) pendente(s)':'Não verificado'],
+      ['Contenção de bloqueios',locks&&locks.status!=='unavailable'?locks.busy_count+' BUSY · espera máx '+locks.max_wait_ms+'ms ('+locks.acquisitions+' amostras)':'Sem amostras'],
+      ['Cache (execução atual)',cache?cache.hits+' hits / '+cache.misses+' misses'+(cache.oversized_skips?' · '+cache.oversized_skips+' acima do limite':''):'Sem amostras'],
+      ['Política comercial',ptFlag(value.commercial_policy)],
+      ['Profissionais legados',value.legacy_professionals],
+      ['Legados sem revisão',value.legacy_unreviewed],
+      ['Publicidade',ptFlag(value.advertising)],
+      ['Novas contratações',ptFlag(value.new_contracts)],
+      ['Divulgação patrocinada',ptFlag(value.sponsored_serving)],
+      ['Modalidades habilitadas',value.enabled_plans],
+      ['Modalidades inconsistentes',value.inconsistent_plans],
+      ['Campanhas elegíveis',value.eligible_campaigns],
+      ['Campanhas inconsistentes',value.inconsistent_campaigns],
+      ['Configuração da IA',ptFlag(value.ai_configuration)],
+      ['Estado do circuito da IA',ptBreaker(value.ai_breaker?.state)],
+      ['Última falha histórica de IA',value.ai_breaker?.configuration_error_at||'Nenhuma registrada'],
+      ['Lotes de IA aguardando flush',value.pending_ai_batches],
+      ['Papéis cadastrais inválidos',value.invalid_account_roles],
+      ['Gatilhos automáticos',triggerText],
+      ['Última rotina de agendamentos',ptRun(value.last_appointment_maintenance_at)],
+      ['Última consolidação da IA',ptRun(value.last_ai_usage_flush_at)],
+      ['Última consolidação de anúncios',ptRun(value.last_ad_event_flush_at)],
+      ['Última manutenção geral',ptRun(value.last_maintenance_at)],
+      ['Cabeçalhos da planilha',value.schema_headers_valid===true?'Íntegros':value.schema_headers_valid===false?value.schema_header_issues+' divergência(s)':'Não verificado'],
+      ['Divergências financeiras',Array.isArray(value.reconciliation_candidates)?value.reconciliation_candidates.length:Number(value.reconciliation_candidates?.count||0)],
+      ['Operações para reconciliar',value.pending_operations]
+    ];
+    const report=value.maintenance_report;
+    const reportHtml=report?'<p class="sa-subtle" style="margin-top:12px;">Última consolidação: '+Number(report.reconciled||0)+' reconciliada(s), '+Number(report.failed||0)+' com falha, '+
+      Number(report.held_for_review||0)+' conta(s) retida(s) para revisão financeira.</p>':'';
+    const pendingHtml=reportHtml+(Array.isArray(value.pending_operations_items)&&value.pending_operations_items.length
+      ?'<div class="sa-list" style="margin-top:12px;">'+value.pending_operations_items.map(op=>'<div class="sa-list-item"><strong>Operação pendente: '+esc(label(op.action))+'</strong><p>ID: '+esc(op.id)+' · Etapa: '+esc(op.stage)+' · Conta: '+esc(op.target_id||'Plataforma')+' · '+date(op.created_at)+
+        (op.last_error?' · Última tentativa falhou ('+esc(op.last_error.code)+', '+Number(op.last_error.attempts||1)+'x)':'')+'</p></div>').join('')+
+        '<p class="sa-subtle">Use “Consolidar pendências” para reprocessar com segurança: cada etapa é idempotente e a conta só é liberada quando não há divergência financeira.</p></div>'
+      :'');
+    return cardsHtml+'<details class="sa-details"><summary>Detalhes técnicos</summary><dl class="sa-diagnostics">'+
+      pairs.map(([name,item])=>'<div><dt>'+esc(name)+'</dt><dd>'+esc(item??'Não verificado')+'</dd></div>').join('')+
+      '</dl></details>'+pendingHtml;
+  }
+  function renderAudit(data){
+    const view=state.views.audit,rows=data?.items||[];
+    return heading('Auditoria','Histórico administrativo somente leitura.')+
+      '<section class="sa-panel"><form id="sa-audit-filter" class="sa-form-grid four">'+
+      field('start','Início',view.start,'date')+field('end','Fim',view.end,'date')+
+      field('query','Conta afetada',view.query,'search','placeholder="Pesquisar por nome"')+
+      select('result','Resultado',[['','Todos'],['success','Concluído'],['error','Falha']],view.result)+
+      field('action','Operação',view.action,'search','placeholder="Tipo de operação"')+
+      '<div class="sa-actions"><button type="submit" class="sa-button">Aplicar filtros</button></div></form>'+
+      (rows.length?'<div class="sa-table-wrap"><table class="sa-table"><thead><tr><th>Data</th><th>Administrador</th><th>Conta ou recurso</th><th>Operação</th><th>Resultado</th><th>Motivo</th></tr></thead><tbody>'+
+      rows.map(row=>'<tr><td data-label="Data">'+dateTime(row.created_at)+'</td><td data-label="Administrador">'+esc(row.actor_name||'Administrador')+'</td>'+
+        '<td data-label="Recurso">'+esc(row.target_name||'Plataforma')+'</td><td data-label="Operação">'+esc(row.action_label||label(row.action))+'</td>'+
+        '<td data-label="Resultado">'+badge(row.result,row.result==='success'?'good':'bad')+'</td><td data-label="Motivo">'+esc(row.reason||'—')+
+        '<details class="sa-details"><summary>Dados técnicos</summary><span class="sa-subtle">Operação: '+esc(row.operation_id||'—')+' · Recurso: '+esc(row.target_id||'—')+'</span></details></td></tr>').join('')+
+      '</tbody></table></div>':empty('Nenhum evento encontrado.'))+pager(data,'audit')+'</section>';
+  }
+  /* ===== Comunicados: mensagens do superadmin para os profissionais ===== */
+  const ANN_MAX_TARGETS=200;
+  const ANN_TYPES=[['informative','Informativo'],['promotion','Promocional'],['maintenance','Manutenção'],['important','Importante']];
+  const ANN_STATES={draft:['Rascunho',''],scheduled:['Programado','warn'],active:['Ativo','good'],expired:['Encerrado (prazo)',''],closed:['Encerrado','']};
+  const ANN_FILTERS=[['all','Todos'],['draft','Rascunhos'],['scheduled','Programados'],['active','Ativos'],['closed','Encerrados']];
+  const annView=()=>state.views.announcements;
+  const nowMinute=()=>nowDate()+'T'+new Intl.DateTimeFormat('en-GB',{timeZone:'America/Sao_Paulo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
+  const annTypeLabel=value=>(ANN_TYPES.find(pair=>pair[0]===value)||[value,value||'—'])[1];
+  const dateTime=value=>{const m=String(value||'').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);return m?m[3]+'/'+m[2]+'/'+m[1]+' '+m[4]+':'+m[5]:'—';};
+  const inputDateTime=value=>{const m=String(value||'').match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);return m?m[1]+'T'+m[2]:'';};
+  const annStateBadge=item=>{const pair=ANN_STATES[item.state]||[item.state||'—',''];return '<span class="sa-badge '+pair[1]+'">'+esc(pair[0])+'</span>';};
+  function annSummaryText(body){const flat=String(body||'').replace(/\s+/g,' ').trim();return flat.length>140?flat.slice(0,139).trimEnd()+'…':flat;}
+  /** Suggested end of display for a new announcement: 7 days from today, 23:59 (platform time). The field stays editable and required. */
+  function suggestedAnnouncementEnd(){const d=new Date(nowDate()+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+7);return d.toISOString().slice(0,10)+'T23:59';}
+  function newAnnouncementEditor(seed={}){
+    const values={title:'',body:'',type:'informative',audience_type:'all',starts_at:'',ends_at:'',cta_label:'',cta_url:'',...(seed.values||{})};
+    if(!seed.id&&!values.ends_at)values.ends_at=suggestedAnnouncementEnd();
+    return {id:seed.id||'',supersedes:seed.supersedes||'',values,
+      targets:seed.targets||[],recipients:{query:'',page:1,pages:1,items:null,loading:false,error:''},preview:false,busy:false,
+      operationId:'',fingerprint:'',savedFingerprint:''};
+  }
+  /** Faithful to the professional side: the Início card (title, 140-character summary, type, unread mark) and the detail screen. */
+  function renderAnnouncementPreview(values){
+    const title=String(values.title||'').trim()||'Título do comunicado',body=String(values.body||'').trim()||'A mensagem aparecerá aqui.';
+    const type=values.type||'informative',shown=values.starts_at?date(values.starts_at):date(nowDate());
+    const cta=String(values.cta_label||'').trim()&&/^https:\/\//i.test(String(values.cta_url||'').trim())
+      ?'<span class="sa-ann-cta" aria-disabled="true">'+esc(String(values.cta_label).trim())+'</span>':'';
+    return '<section class="sa-ann-preview" aria-label="Pré-visualização do comunicado"><h3>Pré-visualização</h3>'+
+      '<p class="sa-subtle">É assim que o profissional verá o comunicado no Início e nos detalhes. Os botões abaixo não executam ações.</p>'+
+      '<div class="sa-ann-card"><span class="sa-ann-dot" aria-hidden="true"></span><div><div class="sa-ann-meta">'+
+      (type==='important'?'<strong>Importante</strong> — ':'')+esc(title)+'</div><p class="sa-subtle">'+esc(annSummaryText(body))+'</p>'+
+      '<div class="sa-subtle">'+esc(shown)+' · Não lido</div><span class="sa-ann-cta secondary" aria-disabled="true">Ler comunicado</span></div></div>'+
+      '<article class="sa-ann-detail"><div class="sa-subtle">'+esc(annTypeLabel(type))+' · '+esc(shown)+'</div><h4>'+esc(title)+'</h4>'+
+      '<div class="sa-ann-body">'+esc(body)+'</div>'+cta+'</article></section>';
+  }
+  function renderAnnouncementPicker(editor){
+    const r=editor.recipients,picked=new Set(editor.targets.map(item=>item.user_id)),full=editor.targets.length>=ANN_MAX_TARGETS;
+    const rows=r.items==null?'<p class="sa-subtle">Pesquise para listar profissionais ativos.</p>':
+      (r.items.length?'<div class="sa-ann-results">'+r.items.map(item=>'<div class="sa-ann-result">'+
+        person(item.name,[item.specialty,[item.city,item.state].filter(Boolean).join('/')].filter(Boolean).join(' · '),item.photo_url)+
+        button(picked.has(item.user_id)?'Adicionada':'Adicionar','ann-add-target','data-id="'+esc(item.user_id)+'"'+(picked.has(item.user_id)||full?' disabled':''),'secondary small')+
+        '</div>').join('')+'</div>':empty('Nenhum profissional encontrado.'));
+    return '<section class="sa-ann-picker"><h3>Contas selecionadas ('+editor.targets.length+' de '+ANN_MAX_TARGETS+')</h3>'+
+      '<div class="sa-ann-chips">'+(editor.targets.length?editor.targets.map(item=>'<span class="sa-ann-chip">'+esc(item.name||'Conta')+
+        '<button type="button" class="sa-ann-chip-x" data-action="ann-remove-target" data-id="'+esc(item.user_id)+'" aria-label="Remover '+esc(item.name||'conta')+'">×</button></span>').join(''):
+        '<span class="sa-subtle">Nenhuma conta selecionada.</span>')+'</div>'+
+      '<form id="sa-ann-recipient-form" class="sa-form-grid two">'+field('query','Pesquisar profissional',r.query,'search','maxlength="100" placeholder="Nome, e-mail, telefone ou cidade"')+
+      '<div class="sa-actions"><button class="sa-button secondary" type="submit">Pesquisar</button></div></form>'+
+      (full?'<div class="sa-state info">Limite de '+ANN_MAX_TARGETS+' contas atingido. Para mais destinatários, use “Todos os profissionais”.</div>':'')+
+      (r.error?'<div class="sa-state error">'+esc(r.error)+'</div>':'')+(r.loading?'<p class="sa-subtle">Pesquisando…</p>':rows)+
+      (r.items&&r.pages>1?'<div class="sa-pager">'+button('Anterior','ann-recipient-page','data-page="'+Math.max(1,r.page-1)+'"'+(r.page<=1?' disabled':''),'secondary small')+
+        '<span>Página '+esc(r.page)+' de '+esc(r.pages)+'</span>'+button('Próxima','ann-recipient-page','data-page="'+Math.min(r.pages,r.page+1)+'"'+(r.page>=r.pages?' disabled':''),'secondary small')+'</div>':'')+
+      '</section>';
+  }
+  function renderAnnouncementEditor(){
+    const editor=annView().editor;if(!editor)return '';
+    const v=editor.values;
+    return '<section class="sa-panel sa-ann-editor" id="sa-announcement-editor">'+
+      heading(editor.id?'Editar rascunho':(editor.supersedes?'Nova versão do comunicado':'Novo comunicado'),
+        editor.supersedes?'O comunicado anterior será encerrado automaticamente quando esta versão for publicada.':'Rascunhos não aparecem para os profissionais.',button('Fechar','ann-close-editor'))+
+      '<form id="sa-announcement-form" class="sa-form">'+
+      field('title','Título',v.title,'text','maxlength="100" required')+
+      '<label class="sa-field"><span>Mensagem</span><textarea name="body" maxlength="4000" rows="6" required>'+esc(v.body)+'</textarea><small>Texto simples, até 4.000 caracteres. Não use HTML.</small></label>'+
+      '<div class="sa-form-grid two">'+select('type','Tipo',ANN_TYPES,v.type)+
+      select('audience_type','Destinatários',[['all','Todos os profissionais'],['selected','Contas selecionadas']],v.audience_type)+
+      field('starts_at','Início da exibição',inputDateTime(v.starts_at),'datetime-local','','Vazio: começa ao publicar. Horário no fuso da plataforma.')+
+      field('ends_at','Fim da exibição',inputDateTime(v.ends_at),'datetime-local','required','Obrigatório; sugerimos 7 dias. O comunicado sai do ar neste instante.')+
+      field('cta_label','Texto do botão (opcional)',v.cta_label,'text','maxlength="60"')+
+      field('cta_url','Link do botão (opcional)',v.cta_url,'url','maxlength="500" inputmode="url" placeholder="https://"','Somente links https.')+
+      '</div></form>'+
+      (v.audience_type==='selected'?renderAnnouncementPicker(editor):'')+
+      '<div class="sa-state sa-ann-status" hidden></div>'+
+      '<div class="sa-actions" style="margin-top:12px;">'+button('Salvar rascunho','ann-save','','secondary')+button('Pré-visualizar','ann-preview','','secondary')+
+      button('Publicar / Programar','ann-publish-editor','','')+'</div>'+
+      (editor.preview?renderAnnouncementPreview(v):'')+'</section>';
+  }
+  function renderAnnouncementDetail(){
+    const d=annView().detail;if(!d)return '';
+    const actions=[];
+    if(d.editable)actions.push(button('Editar rascunho','ann-edit','data-id="'+esc(d.id)+'"','secondary small'));
+    if(d.can_publish)actions.push(button('Publicar / Programar','ann-publish','data-id="'+esc(d.id)+'"','small'));
+    if(d.can_close&&!['closed','expired'].includes(d.state))actions.push(button('Encerrar agora','ann-close','data-id="'+esc(d.id)+'"','secondary small'));
+    if(!d.editable)actions.push(button('Criar nova versão','ann-new-version','data-id="'+esc(d.id)+'"','secondary small'));
+    return '<section class="sa-panel sa-details" id="sa-announcement-detail">'+heading(d.title,'Detalhes do comunicado',button('Fechar','ann-close-detail'))+
+      '<div class="sa-grid"><div class="sa-metric"><div class="sa-metric-label">Situação</div><div class="sa-metric-value">'+annStateBadge(d)+'</div></div>'+
+      metric('Tipo',annTypeLabel(d.type))+metric('Leituras (profissionais únicos)',d.reads==null?'—':d.reads)+
+      metric('Destinatários',d.audience_type==='selected'?(d.targets||[]).length+' selecionados':'Todos os profissionais')+'</div>'+
+      '<p class="sa-subtle" style="margin-top:10px;">Exibição: '+esc(dateTime(d.starts_at))+' até '+esc(dateTime(d.ends_at))+
+      (d.published_at?' · Publicado em '+esc(dateTime(d.published_at)):'')+(d.closed_at?' · Encerrado em '+esc(dateTime(d.closed_at)):'')+'</p>'+
+      '<div class="sa-ann-body">'+esc(d.body)+'</div>'+
+      (d.cta_label?'<p class="sa-subtle">Botão: '+esc(d.cta_label)+' → '+esc(d.cta_url)+'</p>':'')+
+      (d.audience_type==='selected'&&(d.targets||[]).length?'<details class="sa-details"><summary>Contas selecionadas ('+d.targets.length+')</summary><div class="sa-ann-chips" style="margin-top:8px;">'+
+        d.targets.map(item=>'<span class="sa-ann-chip">'+esc(item.name)+'</span>').join('')+'</div></details>':'')+
+      '<div class="sa-actions" style="margin-top:12px;">'+actions.join('')+'</div></section>';
+  }
+  function announcementActions(item){
+    const actions=[['ann-detail','Abrir detalhes']];
+    if(item.state==='draft')actions.push(['ann-edit','Editar rascunho'],['ann-publish','Publicar / Programar']);
+    else{actions.push(['ann-new-version','Criar nova versão']);if(['scheduled','active'].includes(item.state))actions.push(['ann-close','Encerrar agora']);}
+    return actions;
+  }
+  function renderAnnouncements(data){
+    const view=annView(),rows=data?.items||[],counts=data?.counts||{};
+    const tabs=ANN_FILTERS.map(([key,text])=>'<button type="button" role="tab" data-action="ann-filter" data-filter="'+key+'" aria-selected="'+(view.filter===key)+'">'+
+      esc(text)+(counts[key]!=null?' ('+esc(counts[key])+')':'')+'</button>').join('');
+    return heading('Comunicados','Mensagens do superadmin para os profissionais, exibidas no Início do painel.',button('+ Novo comunicado','ann-new','','sa-ann-new'))+
+      '<div class="sa-stack">'+renderAnnouncementEditor()+renderAnnouncementDetail()+
+      '<section class="sa-panel"><div class="sa-segment" role="tablist" aria-label="Situação dos comunicados">'+tabs+'</div>'+
+      (rows.length?'<div class="sa-table-wrap"><table class="sa-table"><thead><tr><th>Título</th><th>Tipo</th><th>Situação</th><th>Leituras</th><th>Ações</th></tr></thead><tbody>'+
+        rows.map(item=>'<tr><td data-label="Nome"><strong>'+esc(item.title)+'</strong><small class="sa-cell-note">'+
+          (item.audience_type==='selected'?esc(item.target_count||0)+' conta(s) selecionada(s)':'Todos os profissionais')+' · '+esc(dateTime(item.starts_at))+' a '+esc(dateTime(item.ends_at))+'</small></td>'+
+          '<td data-label="Tipo">'+esc(annTypeLabel(item.type))+'</td><td data-label="Situação">'+annStateBadge(item)+'</td>'+
+          '<td data-label="Leituras">'+(item.reads==null?'—':esc(item.reads))+'</td>'+
+          '<td data-label="Ações" class="sa-actions-cell">'+menu(announcementActions(item).map(([action,text])=>
+            '<button type="button" data-action="'+action+'" data-id="'+esc(item.id)+'">'+esc(text)+'</button>'))+'</td></tr>').join('')+
+        '</tbody></table></div>':empty(view.filter==='all'?'Nenhum comunicado ainda. Use “Novo comunicado” para criar o primeiro.':'Nenhum comunicado nesta situação.'))+
+      pager(data,'announcements')+'</section></div>';
+  }
+  function syncAnnouncementEditor(){
+    const editor=annView().editor,form=root.querySelector('#sa-announcement-form');
+    if(editor&&form)editor.values={...editor.values,...formData(form)};
+    return editor;
+  }
+  function annStatus(message,kind='error'){
+    const node=root.querySelector('#sa-announcement-editor .sa-ann-status');if(!node)return;
+    node.hidden=!message;node.className='sa-state sa-ann-status '+kind;node.textContent=message||'';
+  }
+  function announcementPayload(editor){
+    const v=editor.values;
+    return {...(editor.id?{id:editor.id}:{}),title:String(v.title||'').trim(),body:String(v.body||''),type:v.type||'informative',
+      audience_type:v.audience_type||'all',starts_at:v.starts_at||'',ends_at:v.ends_at||'',cta_label:String(v.cta_label||'').trim(),
+      cta_url:String(v.cta_url||'').trim(),target_ids:v.audience_type==='selected'?editor.targets.map(item=>item.user_id).sort():[],
+      ...(editor.supersedes?{supersedes_id:editor.supersedes}:{})};
+  }
+  /** Saves the draft with the journal/operation-id mechanism. Resolves to the saved summary or null (message shown in the editor). */
+  async function saveAnnouncement(){
+    const editor=syncAnnouncementEditor();if(!editor||editor.busy)return null;
+    const payload=announcementPayload(editor),fingerprint=JSON.stringify(payload);
+    if(!editor.operationId||editor.fingerprint!==fingerprint){editor.operationId=operationId();editor.fingerprint=fingerprint;}
+    editor.busy=true;annStatus('Salvando rascunho…','info');
+    const finish=item=>{
+      if(!item||typeof item.id!=='string')throw Object.assign(new Error('Resposta incompleta.'),{uncertain:true});
+      editor.id=item.id;editor.operationId='';editor.fingerprint='';editor.savedFingerprint=JSON.stringify(announcementPayload(editor));
+      invalidate(['announcements']);return item;
+    };
+    try{
+      const outcome=await privileged('apiAdminSaveAnnouncement',editor.operationId,payload);
+      if(outcome.status==='cancelled'){annStatus('Confirmação cancelada. Nada foi salvo.','info');return null;}
+      return finish(outcome.data);
+    }catch(error){
+      if(isSessionError(error))return null;
+      if(error.uncertain||error.code==='NETWORK'){
+        const resolved=await resolveOperation(editor.operationId);
+        if(resolved.status==='done')return finish(resolved.data);
+        annStatus(resolved.status==='pending'?'Operação em processamento. Tente novamente em instantes.':'Resultado não confirmado. Salvar de novo é seguro: a mesma operação será reaproveitada.','error');
+        return null;
+      }
+      annStatus(error.message+(error.correlationId?' Referência: '+error.correlationId:''),'error');return null;
+    }finally{editor.busy=false;}
+  }
+  async function refreshAnnouncements(message){
+    state.dirty.add('announcements');
+    const refreshed=await load('announcements',true);
+    if(message)(refreshed?status(section('announcements'),message,'success'):annStatus(message,'success'));
+  }
+  async function loadRecipients(editor,page){
+    const r=editor.recipients;r.page=page;r.loading=true;r.error='';syncAnnouncementEditor();renderSection('announcements');
+    try{const data=await adminCall('apiAdminAnnouncementRecipients',{query:r.query,page});r.items=data.items||[];r.pages=data.pages||1;r.page=data.page||1;}
+    catch(error){if(isSessionError(error))return;r.error=error.message;r.items=r.items||[];}
+    finally{r.loading=false;}
+    if(annView().editor===editor){syncAnnouncementEditor();renderSection('announcements');}
+  }
+  function openAnnouncementConfirm(kind,item){
+    const dialog=document.createElement('dialog');dialog.className='sa-dialog';
+    const publishing=kind==='publish',future=publishing&&!!item.starts_at&&String(item.starts_at)>nowMinute();
+    annView().confirm={kind,id:item.id,operationId:'',fingerprint:''};
+    const audience=item.audience_type==='selected'?(item.target_count||0)+' profissional(is) selecionado(s)':'Todos os profissionais';
+    dialog.innerHTML='<form id="sa-ann-confirm-form" class="sa-form"><h2>'+(publishing?(future?'Programar comunicado':'Publicar comunicado'):'Encerrar comunicado')+'</h2>'+
+      '<dl class="sa-reauth-facts"><dt>Título</dt><dd>'+esc(item.title)+'</dd><dt>Destinatários</dt><dd>'+esc(audience)+'</dd>'+
+      '<dt>Exibição</dt><dd>'+esc(item.starts_at?dateTime(item.starts_at):'ao publicar')+' até '+esc(dateTime(item.ends_at))+'</dd></dl>'+
+      '<p class="sa-subtle">'+(publishing?'Depois de publicado, o conteúdo não pode ser alterado. Para corrigir, encerre e publique uma nova versão.':
+        'O comunicado deixa de aparecer imediatamente para os profissionais. Leituras e histórico são preservados.')+'</p>'+
+      (publishing?'':field('reason','Motivo (opcional)','','text','maxlength="500"'))+
+      '<div class="sa-state sa-operation-status" hidden></div><div class="sa-actions"><button type="submit" class="sa-button">'+
+      (publishing?(future?'Programar':'Publicar'):'Encerrar comunicado')+'</button>'+button('Cancelar','close-dialog','','secondary')+'</div></form>';
+    dialog.addEventListener('cancel',event=>{if(dialog.querySelector('[data-busy="true"]'))event.preventDefault();});
+    dialog.addEventListener('close',()=>{annView().confirm=null;dialog.remove();});
+    document.body.append(dialog);dialog.showModal();return dialog;
+  }
+  async function runAnnouncementConfirm(form){
+    const pending=annView().confirm;if(!pending||form.dataset.busy==='true')return;
+    const values=formData(form),message=form.querySelector('.sa-operation-status');
+    const show=(text,kind='error')=>{message.hidden=false;message.className='sa-state sa-operation-status '+kind;message.textContent=text;};
+    const fingerprint=JSON.stringify({kind:pending.kind,id:pending.id,reason:values.reason||''});
+    if(pending.fingerprint!==fingerprint){pending.operationId=operationId();pending.fingerprint=fingerprint;}
+    form.dataset.busy='true';loadingButton(form,true,pending.kind==='publish'?'Publicando…':'Encerrando…');
+    try{
+      let outcome;
+      try{
+        outcome=pending.kind==='publish'?await privileged('apiAdminPublishAnnouncement',pending.operationId,pending.id)
+          :await privileged('apiAdminCloseAnnouncement',pending.operationId,pending.id,values.reason||'');
+      }catch(error){
+        if(!(error.uncertain||error.code==='NETWORK'))throw error;
+        const resolved=await resolveOperation(pending.operationId);
+        if(resolved.status!=='done'){show(resolved.status==='pending'?'Operação em processamento. Consulte a lista antes de repetir.':'Resultado incerto. Confirmar de novo é seguro: a mesma operação será reaproveitada.');return;}
+        outcome={status:'done',data:resolved.data};
+      }
+      if(outcome.status==='cancelled'){show('Confirmação cancelada.','info');return;}
+      if(!outcome.data||outcome.data.id!==pending.id){show('Resultado não confirmado. Consulte a lista antes de repetir.');return;}
+      const view=annView();
+      if(view.editor&&view.editor.id===pending.id)view.editor=null;
+      if(view.detail&&view.detail.id===pending.id)view.detail=null;
+      invalidate(['announcements']);
+      form.closest('dialog')?.close();
+      const scheduled=pending.kind==='publish'&&!!outcome.data.starts_at&&String(outcome.data.starts_at)>nowMinute();
+      await refreshAnnouncements(pending.kind==='close'?'Comunicado encerrado.':scheduled?'Comunicado programado: aparece para os profissionais em '+dateTime(outcome.data.starts_at)+'.':'Comunicado publicado. Já está visível para os profissionais.');
+    }catch(error){
+      if(isSessionError(error))return;
+      show(error.message+(error.correlationId?' Referência: '+error.correlationId:''));
+    }finally{form.dataset.busy='false';if(form.isConnected)loadingButton(form,false);}
+  }
+  function announcementFromCache(id){
+    const view=annView();
+    if(view.detail&&view.detail.id===id)return view.detail;
+    return (state.cache.get('announcements')?.data?.items||[]).find(item=>item.id===id)||null;
+  }
+  async function handleAnnouncementAction(button,action){
+    const view=annView(),id=button.dataset.id;
+    if(action==='ann-filter'){view.filter=ANN_FILTERS.some(pair=>pair[0]===button.dataset.filter)?button.dataset.filter:'all';view.page=1;
+      state.dirty.add('announcements');renderSection('announcements');load('announcements',true);return;}
+    if(action==='ann-new'){view.editor=newAnnouncementEditor();view.detail=null;renderSection('announcements',false);
+      section('announcements').querySelector('[name="title"]')?.focus({preventScroll:false});return;}
+    if(action==='ann-close-editor'){view.editor=null;renderSection('announcements',false);return;}
+    if(action==='ann-close-detail'){view.detail=null;renderSection('announcements');return;}
+    if(['ann-detail','ann-edit','ann-new-version'].includes(action)){
+      await withBtnLoading(button,'Abrindo…',async()=>{
+        try{
+          const detail=await adminCall('apiAdminAnnouncement',id);
+          const values={title:detail.title,body:detail.body,type:detail.type,audience_type:detail.audience_type,starts_at:inputDateTime(detail.starts_at),
+            ends_at:inputDateTime(detail.ends_at),cta_label:detail.cta_label,cta_url:detail.cta_url};
+          if(action==='ann-detail'){view.detail=detail;}
+          else if(action==='ann-edit'){
+            if(!detail.editable)throw new Error('Apenas rascunhos podem ser editados.');
+            view.editor=newAnnouncementEditor({id:detail.id,values,targets:detail.targets||[]});view.editor.savedFingerprint=JSON.stringify(announcementPayload(view.editor));view.detail=null;
+          }else{
+            view.editor=newAnnouncementEditor({supersedes:detail.id,values:{...values,starts_at:'',ends_at:''},targets:detail.targets||[]});view.detail=null;
+          }
+          renderSection('announcements',action==='ann-detail');
+          section('announcements').querySelector(action==='ann-detail'?'#sa-announcement-detail':'#sa-announcement-editor')?.scrollIntoView({block:'start',behavior:'smooth'});
+        }catch(error){if(!isSessionError(error))status(section('announcements'),error.message);}
+      });return;
+    }
+    if(action==='ann-preview'){const editor=syncAnnouncementEditor();if(editor){editor.preview=true;renderSection('announcements');}return;}
+    if(action==='ann-save'){
+      await withBtnLoading(button,'Salvando…',async()=>{
+        const item=await saveAnnouncement();
+        if(item){state.dirty.add('announcements');await load('announcements',true);annStatus('Rascunho salvo. Ele ainda não aparece para os profissionais.','success');}
+      });return;
+    }
+    if(action==='ann-publish-editor'){
+      await withBtnLoading(button,'Validando…',async()=>{
+        const editor=syncAnnouncementEditor();if(!editor)return;
+        let item=null;
+        if(editor.id&&editor.savedFingerprint===JSON.stringify(announcementPayload(editor))){
+          try{item=await adminCall('apiAdminAnnouncement',editor.id);}catch(error){if(isSessionError(error))return;annStatus(error.message);return;}
+        }else item=await saveAnnouncement();
+        if(!item)return;
+        state.dirty.add('announcements');
+        openAnnouncementConfirm('publish',{id:item.id,title:item.title,audience_type:item.audience_type,target_count:item.target_count,starts_at:item.starts_at,ends_at:item.ends_at});
+      });return;
+    }
+    if(action==='ann-publish'||action==='ann-close'){
+      const item=announcementFromCache(id);if(!item){status(section('announcements'),'Comunicado não encontrado. Atualize a lista.');return;}
+      openAnnouncementConfirm(action==='ann-publish'?'publish':'close',item);return;
+    }
+    if(action==='ann-add-target'){
+      const editor=syncAnnouncementEditor(),found=(editor?.recipients.items||[]).find(item=>item.user_id===id);
+      if(!editor||!found||editor.targets.length>=ANN_MAX_TARGETS||editor.targets.some(item=>item.user_id===id))return;
+      editor.targets.push({user_id:found.user_id,name:found.name,specialty:found.specialty,city:found.city,state:found.state});
+      renderSection('announcements');return;
+    }
+    if(action==='ann-remove-target'){
+      const editor=syncAnnouncementEditor();if(!editor)return;
+      editor.targets=editor.targets.filter(item=>item.user_id!==id);renderSection('announcements');return;
+    }
+    if(action==='ann-recipient-page'){const editor=syncAnnouncementEditor();if(editor)await loadRecipients(editor,Number(button.dataset.page)||1);return;}
+  }
+  function renderTab(tab,data){
+    if(tab==='overview')return renderOverview(data);
+    if(tab==='approvals')return renderAccounts(data,true);
+    if(tab==='accounts')return renderAccounts(data,false);
+    if(tab==='finance')return renderFinance(data);
+    if(tab==='reviews')return renderReviews(data);
+    if(tab==='advertising')return renderAdvertising(data);
+    if(tab==='insights')return renderInsights(data);
+    if(tab==='settings')return state.views.notifications.sub?renderNotifications():renderSettings(data);
+    if(tab==='announcements')return renderAnnouncements(data);
+    return renderAudit(data);
+  }
+  function parseReais(value,allowEmpty=false){
+    const source=String(value??'').trim().replace(/^R\$\s*/i,'').replace(/\s/g,'');
+    if(!source&&allowEmpty)return '';
+    if(!/^\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?$/.test(source)&&!/^\d+(?:,\d{1,2})?$/.test(source))throw Object.assign(new Error('Informe um valor em reais, como R$ 19,99.'),{code:'INVALID_INPUT'});
+    const parts=source.split(','),units=Number(parts[0].replace(/\./g,'')),fraction=Number((parts[1]||'').padEnd(2,'0'));
+    const cents=units*100+fraction;
+    if(!Number.isSafeInteger(cents)||cents<0)throw Object.assign(new Error('Valor fora do limite permitido.'),{code:'INVALID_INPUT'});
+    return cents;
+  }
+  function formData(form){return Object.fromEntries(new FormData(form));}
+  function withBtnLoading(btn,busyText,task){
+    if(typeof task!=='function')return Promise.resolve();
+    if(!btn)return Promise.resolve().then(task);
+    if(btn.dataset&&btn.dataset.btnBusy==='1')return Promise.resolve();
+    const prevDisabled=!!btn.disabled,prevText=btn.textContent,prevMinW=btn.style?btn.style.minWidth:'';
+    const w=typeof btn.getBoundingClientRect==='function'?Math.ceil(btn.getBoundingClientRect().width):0;
+    if(btn.dataset)btn.dataset.btnBusy='1';
+    btn.disabled=true;
+    if(typeof btn.setAttribute==='function')btn.setAttribute('aria-busy','true');
+    if(btn.classList)btn.classList.add('is-processing');
+    if(btn.style&&w>0)btn.style.minWidth=w+'px';
+    if(busyText)btn.textContent=busyText;
+    return Promise.resolve().then(task).finally(()=>{
+      if(btn.dataset)delete btn.dataset.btnBusy;
+      btn.disabled=prevDisabled;
+      if(typeof btn.removeAttribute==='function')btn.removeAttribute('aria-busy');
+      if(btn.classList)btn.classList.remove('is-processing');
+      if(btn.style)btn.style.minWidth=prevMinW;
+      if(busyText&&btn.isConnected!==false)btn.textContent=prevText;
+    });
+  }
+  function operationBusyLabel(kind){
+    const map={
+      approve:'Aprovando…',reject:'Reprovando…',request_corrections:'Enviando…',
+      confirm_payment:'Registrando…',confirm_and_approve:'Registrando…',renew:'Renovando…',
+      grant_trial:'Liberando…',reserve_promotion:'Reservando…',exempt:'Concedendo…',
+      suspend:'Suspendendo…',reactivate:'Reativando…',block:'Bloqueando…',unblock:'Desbloqueando…',
+      archive:'Arquivando…',remove:'Removendo…',reverse:'Estornando…',
+      suspend_contract:'Suspendendo…',end_contract:'Encerrando…',
+      ad_create_direct:'Ativando…',ad_confirm:'Registrando…',ad_approve:'Aprovando…',
+      ad_reject:'Reprovando…',ad_suspend:'Suspendendo…',ad_reactivate:'Reativando…',
+      ad_cancel:'Cancelando…',ad_end:'Encerrando…',ad_reverse:'Estornando…',
+      publish_comment:'Publicando…',hide_comment:'Ocultando…',invalidate:'Invalidando…',restore:'Restaurando…'
+    };
+    return map[kind]||'Processando…';
+  }
+  function loadingButton(form,active,text){
+    const button=form.querySelector('[type="submit"]');if(!button)return;
+    if(active){
+      const w=typeof button.getBoundingClientRect==='function'?Math.ceil(button.getBoundingClientRect().width):0;
+      button.dataset.label=button.textContent;
+      if(button.style&&w>0)button.style.minWidth=w+'px';
+      if(button.classList)button.classList.add('is-processing');
+      if(typeof button.setAttribute==='function')button.setAttribute('aria-busy','true');
+      button.textContent=text||'Salvando…';button.disabled=true;
+    }else{
+      button.textContent=button.dataset.label||button.textContent;button.disabled=false;
+      if(button.style)button.style.minWidth='';
+      if(button.classList)button.classList.remove('is-processing');
+      if(typeof button.removeAttribute==='function')button.removeAttribute('aria-busy');
+    }
+  }
+  async function resolveOperation(id,resourceId){
+    try{
+      const status=await adminCall('apiAdminGetOperation',id);
+      if(status?.status==='committed'&&status.result)return {status:'done',data:status.result};
+      if(status?.status==='pending')return {status:'pending'};
+    }catch(error){if(isSessionError(error))throw error;}
+    if(resourceId){
+      try{const official=await adminCall('apiAdminAdvertising',{page:1});
+        const plan=official?.plans?.find(item=>item.id===resourceId);
+        if(plan)return {status:'done',data:plan};
+      }catch(error){if(isSessionError(error))throw error;}
+    }
+    return {status:'unknown'};
+  }
+  async function savePlan(form){
+    const editor=state.views.advertising.planEditor;if(!editor||form.dataset.busy==='true')return;
+    const values=formData(form);editor.values=values;
+    const feedback=form.querySelector('[data-plan-feedback]');
+    const setFeedback=text=>{if(feedback)feedback.textContent=text;};
+    if(editor.unknown){
+      setFeedback('Consultando o resultado oficial…');loadingButton(form,true,'Consultando…');
+      try{
+        const outcome=await resolveOperation(editor.operationId,editor.resourceId);
+        if(outcome.status==='done'){finishPlan(outcome.data);return;}
+        if(outcome.status==='pending'){setFeedback('Operação em processamento. Consulte novamente em instantes.');return;}
+        editor.unknown=false;setFeedback('Nenhum registro confirmado. Reenvie usando a mesma operação.');
+      }catch(error){setFeedback(error.message);}
+      finally{loadingButton(form,false);}return;
+    }
+    let payload;
+    try{
+      const cents=parseReais(values.price_reais);
+      if(cents<1)throw new Error('O preço deve ser maior que zero.');
+      if(!editor.operationId)editor.operationId=operationId();
+      editor.resourceId=editor.id||'adplan_'+editor.operationId;
+      payload={...(editor.id?{id:editor.id}:{}),name:String(values.name||'').trim(),duration_days:Number(values.duration_days),
+        price_cents:cents,max_active:Number(values.max_active||0),spaces:values.spaces,enabled:values.enabled==='true'};
+      const fingerprint=JSON.stringify(payload);
+      if(editor.fingerprint&&editor.fingerprint!==fingerprint){editor.operationId=operationId();editor.resourceId=editor.id||'adplan_'+editor.operationId;}
+      editor.fingerprint=JSON.stringify(payload);
+    }catch(error){setFeedback(error.message);return;}
+    form.dataset.busy='true';loadingButton(form,true,'Salvando…');setFeedback('Validando e salvando modalidade…');
+    try{
+      const outcome=await privileged('apiAdminSaveAdPlan',editor.operationId,payload);
+      if(outcome.status==='cancelled'){setFeedback('Confirmação cancelada. Nenhuma alteração enviada.');return;}
+      const plan=outcome.data;
+      if(!plan||plan.id!==editor.resourceId||!Number.isSafeInteger(Number(plan.price_cents)))throw Object.assign(new Error('Resposta incompleta. Consultando o resultado oficial.'),{uncertain:true});
+      finishPlan(plan);
+    }catch(error){
+      if(isSessionError(error))return;
+      if(error.uncertain||error.code==='NETWORK'){
+        editor.unknown=true;
+        const result=await resolveOperation(editor.operationId,editor.resourceId);
+        if(result.status==='done'){finishPlan(result.data);return;}
+        setFeedback(result.status==='pending'?'Operação em processamento. Consulte novamente.':'Resultado não confirmado. Clique para consultar antes de reenviar.');
+        if(result.status==='unknown')editor.unknown=true;
+      }else setFeedback(error.message+(error.correlationId?' Referência: '+error.correlationId:''));
+    }finally{form.dataset.busy='false';if(form.isConnected)loadingButton(form,false);}
+    function finishPlan(plan){
+      const entry=state.cache.get('advertising');
+      if(entry?.data){
+        const plans=entry.data.plans||[];
+        const index=plans.findIndex(item=>item.id===plan.id);
+        if(index<0)plans.unshift(plan);else plans[index]=plan;
+        entry.at=Date.now();
+      }
+      viewReset();
+      invalidate(['advertising','overview','audit']);
+      state.dirty.delete('advertising');
+      const target=section('advertising');
+      const editorNode=target.querySelector('#sa-plan-editor');
+      const tbody=target.querySelector('.sa-table tbody');
+      if(entry?.data&&editorNode&&tbody){
+        editorNode.outerHTML='<div class="sa-actions">'+button('Nova modalidade','new-plan','','')+'</div>';
+        const row=[...tbody.querySelectorAll('[data-plan-id]')].find(item=>item.dataset.planId===plan.id);
+        if(row)row.outerHTML=renderPlanRow(plan);
+        else tbody.insertAdjacentHTML('afterbegin',renderPlanRow(plan));
+        target.querySelector('[data-action="new-plan"]')?.focus({preventScroll:true});
+      }else renderSection('advertising');
+      status(section('advertising'),'Modalidade salva.','success');
+    }
+    function viewReset(){state.views.advertising.planEditor=null;state.views.advertising.subtab='plans';}
+  }
+  async function mutate(action,target,payload,resources,id){
+    const opId=id||operationId();
+    try{
+      const outcome=await privileged('apiAdminMutate',opId,action,target,payload);
+      if(outcome.status==='cancelled')return {status:'cancelled'};
+      if(outcome.data==null)throw Object.assign(new Error('Resposta incompleta.'),{uncertain:true});
+      invalidate(resources);
+      return {status:'done',data:outcome.data};
+    }catch(error){
+      if(isSessionError(error))return {status:'expired'};
+      if(error.uncertain){
+        const result=await resolveOperation(opId);
+        if(result.status==='done'){invalidate(resources);return result;}
+        return {status:result.status==='pending'?'pending':'unknown',message:'Resultado incerto. Consulte o histórico antes de tentar novamente.',operationId:opId};
+      }
+      return {status:'rejected',message:error.message};
+    }
+  }
+  function operationDialog(kind,target,extra={}){
+    const dialog=document.createElement('dialog');dialog.className='sa-dialog';
+    const needsReason=['reject','request_corrections','suspend','block','archive','remove','reverse','suspend_contract','end_contract','ad_reject','ad_suspend','ad_cancel','ad_end','ad_reverse','hide_comment','invalidate','exempt'].includes(kind);
+    const payment=['confirm_payment','confirm_and_approve','renew'].includes(kind);
+    const adPayment=kind==='ad_confirm';
+    const cachedUser=findCachedUser(target);
+    const defaultStart=nowDate();
+    const defaultEnd=cachedUser?.suggested_end_date||addDaysIso(defaultStart,29);
+    const defaultAmount=cachedUser?.expected_amount_cents!=null?money(cachedUser.expected_amount_cents):'';
+    const correctionCheckboxes=kind==='request_corrections'
+      ?'<fieldset class="sa-check-group"><legend>Campos que precisam de ajuste (opcional)</legend><div class="sa-check-grid">'+
+        [['address','Endereço / Localização'],['specialty','Especialidade'],['phone','Telefone comercial'],['bio','Apresentação'],['photo','Foto de perfil'],['services','Serviços e preços'],['hours','Horários']].map(([val,lbl])=>
+          '<label class="sa-check-item"><input type="checkbox" name="correction_field" value="'+val+'"><span>'+esc(lbl)+'</span></label>').join('')+
+      '</div></fieldset>':'';
+    const fields=payment?
+      (cachedUser?.name?'<p class="sa-subtle" style="margin:0;">Profissional: <strong>'+esc(cachedUser.name)+'</strong></p>':'')+
+      '<div class="sa-form-grid two">'+field('amount_reais','Valor recebido',defaultAmount,'text','inputmode="decimal" placeholder="R$ 39,99" required','Deve corresponder ao valor da assinatura ou oferta ativa.')+
+      select('method','Forma',[['pix','Pix'],['cash','Dinheiro'],['transfer','Transferência'],['card','Cartão'],['other','Outro']],'pix')+
+      field('start_date','Início da vigência',defaultStart,'date','required')+
+      field('end_date','Fim da vigência',defaultEnd,'date','required')+field('reference','Referência / comprovante','','text')+'</div>':
+      adPayment?'<div class="sa-form-grid two">'+select('method','Forma',[['pix','Pix'],['cash','Dinheiro'],['transfer','Transferência'],['card','Cartão'],['other','Outro']],'pix')+
+        field('reference','Referência','','text')+'</div>':
+      kind==='grant_trial'?'<p class="sa-subtle">O período gratuito será concedido uma única vez, sem registrar receita financeira.</p>':
+      kind==='reserve_promotion'?'<p class="sa-subtle">A vaga promocional será reservada conforme as condições vigentes e o limite disponível.</p>':
+      correctionCheckboxes;
+    dialog.innerHTML='<form id="sa-operation-form" class="sa-form" data-kind="'+esc(kind)+'" data-id="'+esc(target)+'" data-campaign="'+esc(extra.campaign||'')+
+      '" data-payment="'+esc(extra.payment||'')+'" data-contract="'+esc(extra.contract||'')+'" data-review="'+esc(extra.review||'')+'"><h2>'+esc(label(kind))+'</h2>'+
+      fields+(needsReason?field('reason',kind==='request_corrections'?'Orientações para o profissional':'Justificativa','','text','minlength="5" maxlength="500" required placeholder="'+(kind==='request_corrections'?'Descreva claramente o que precisa ser ajustado…':'Informe o motivo (mínimo 5 caracteres)…')+'"'):'')+
+      '<div class="sa-state sa-operation-status" hidden></div><div class="sa-actions"><button type="submit" class="sa-button">Confirmar</button>'+
+      button('Cancelar','close-dialog','','secondary')+'</div></form>';
+    dialog.addEventListener('cancel',e=>{if(dialog.querySelector('[data-busy="true"]'))e.preventDefault();});
+    dialog.addEventListener('close',()=>dialog.remove());
+    document.body.append(dialog);dialog.showModal();dialog.querySelector('input,select,button')?.focus();return dialog;
+  }
+  async function runOperation(form){
+    if(form.dataset.busy==='true')return;
+    const kind=form.dataset.kind,id=form.dataset.id,values=formData(form);
+    const message=form.querySelector('.sa-operation-status');
+    let payload={reason:values.reason||''},resources=['accounts','overview','audit'];
+    try{
+      if(['confirm_payment','confirm_and_approve','renew'].includes(kind)){
+        payload={amount_cents:parseReais(values.amount_reais),method:values.method,start_date:values.start_date,
+          end_date:values.end_date||'',modality:'period',plan:'',reference:values.reference||''};
+        resources=['accounts','finance','overview','audit','insights'];
+      }else if(kind==='ad_confirm'){
+        payload={campaign_id:form.dataset.campaign,method:values.method,reference:values.reference||''};
+        resources=['advertising','finance','overview','audit','insights'];
+      }else if(kind.startsWith('ad_')){
+        payload={campaign_id:form.dataset.campaign,reason:values.reason||''};
+        resources=['advertising','finance','overview','audit','insights'];
+      }else if(kind==='reverse'){payload.payment_id=form.dataset.payment;resources=['accounts','finance','overview','audit','insights'];}
+      else if(kind==='suspend_contract'||kind==='end_contract'){payload.contract_id=form.dataset.contract;resources=['accounts','finance','overview','audit','insights'];}
+      else if(kind==='request_corrections'){
+        const checked=[...form.querySelectorAll('input[name="correction_field"]:checked')].map(el=>el.value);
+        payload={reason:values.reason||'',fields:checked};
+        resources=['accounts','overview','audit'];
+      }
+      else if(['grant_trial','reserve_promotion','exempt'].includes(kind))resources=['accounts','finance','overview','audit','insights'];
+      if(kind==='exempt')payload.end_date='';
+      if(['publish_comment','hide_comment','invalidate','restore'].includes(kind)){
+        resources=['reviews','overview','insights','audit'];
+        form.dataset.busy='true';loadingButton(form,true,operationBusyLabel(kind));
+        const fingerprint=JSON.stringify({kind,review:form.dataset.review,reason:values.reason||''});
+        if(form.dataset.operationFingerprint&&form.dataset.operationFingerprint!==fingerprint){
+          message.hidden=false;message.className='sa-state sa-operation-status error';
+          message.textContent='Consulte o resultado da operação anterior antes de alterar os dados.';return;
+        }
+        form.dataset.operationFingerprint=fingerprint;
+        const opId=form.dataset.operationId||(form.dataset.operationId=operationId());
+        let outcome;
+        try{outcome=await privileged('apiAdminModerateReview',opId,form.dataset.review,kind,values.reason||'');}
+        catch(error){
+          if(!error.uncertain){delete form.dataset.operationFingerprint;delete form.dataset.operationId;throw error;}
+          const resolved=await resolveOperation(opId);
+          if(resolved.status==='done')outcome={status:'done',data:resolved.data};
+          else{
+            message.hidden=false;message.className='sa-state sa-operation-status error';
+            message.textContent=resolved.status==='pending'?'Moderação em processamento. Consulte novamente.':'Resultado incerto. Consulte novamente antes de alterar os dados.';
+            return;
+          }
+        }
+        if(outcome.status==='cancelled'){delete form.dataset.operationFingerprint;delete form.dataset.operationId;
+          message.hidden=false;message.className='sa-state sa-operation-status info';message.textContent='Confirmação cancelada.';return;}
+        if(!outcome.data?.id)throw Object.assign(new Error('Resultado da moderação não confirmado.'),{uncertain:true});
+        invalidate(resources);form.closest('dialog')?.close();
+        const refreshed=await load('reviews',true);
+        if(refreshed)status(section('reviews'),'Avaliação atualizada.','success');
+        else if(state.token&&state.admin)status(section('reviews'),'Avaliação atualizada. Consulte novamente para carregar a lista.','info');
+        return;
+      }
+      const fingerprint=JSON.stringify({kind,id,payload});
+      if(form.dataset.operationFingerprint&&form.dataset.operationFingerprint!==fingerprint){
+        message.hidden=false;message.className='sa-state sa-operation-status error';
+        message.textContent='Consulte o resultado da operação anterior antes de alterar os dados.';return;
+      }
+      form.dataset.operationFingerprint=fingerprint;
+      form.dataset.busy='true';loadingButton(form,true,operationBusyLabel(kind));
+      const outcome=await mutate(kind,id,payload,resources,form.dataset.operationId||undefined);
+      if(outcome.operationId)form.dataset.operationId=outcome.operationId;
+      if(outcome.status==='done'){
+        form.closest('dialog')?.close();
+        if(state.detail&&state.detail.user?.user_id===id){const seq=++state.detailSeq;adminCall('apiAdminDetail',id).then(detail=>{if(seq===state.detailSeq){state.detail=detail;renderSection(state.detailTab);}}).catch(()=>{});}
+        const tab=state.tab;
+        const refreshed=await load(tab,true);
+        if(refreshed)status(section(tab),'Operação concluída.','success');
+        else if(state.token&&state.admin)status(section(tab),'Operação concluída. Os dados desta seção serão atualizados ao acessá-la novamente.','info');
+      }else{
+        if(['cancelled','rejected'].includes(outcome.status)){delete form.dataset.operationFingerprint;delete form.dataset.operationId;}
+        message.hidden=false;message.className='sa-state sa-operation-status '+(outcome.status==='cancelled'?'info':'error');
+        message.textContent=outcome.message||({cancelled:'Confirmação cancelada.',pending:'Operação em processamento.',unknown:'Resultado incerto.',expired:'Sessão encerrada.'}[outcome.status]||'Operação não concluída.');
+      }
+    }catch(error){
+      if(!error.uncertain){delete form.dataset.operationFingerprint;delete form.dataset.operationId;}
+      if(isSessionError(error))return;
+      message.hidden=false;message.className='sa-state sa-operation-status error';message.textContent=error.message;
+    }finally{form.dataset.busy='false';if(form.isConnected)loadingButton(form,false);}
+  }
+  async function handleAction(event){
+    const button=event.target?.closest?.('[data-action],[data-tab]');
+    if(!button){closeFloatingMenu();return;}
+    const action=button.dataset.action;
+    if(action==='toggle-menu'){openFloatingMenu(button);return;}
+    closeFloatingMenu();
+    if(button.dataset.tab){navigate(button.dataset.tab);return;}
+    if(String(action||'').startsWith('ann-')){await handleAnnouncementAction(button,action);return;}
+    if(String(action||'').startsWith('notif-')){await handleNotificationAction(button,action);return;}
+    if(action==='approval-queue'){
+      state.views.approvals.queue=button.dataset.queue||'pending';
+      state.views.approvals.page=1;
+      state.detail=null;
+      state.dirty.add('approvals');
+      renderSection('approvals');
+      load('approvals',true);
+      return;
+    }
+    if(action==='toggle-nav'){root.dataset.navOpen=String(root.dataset.navOpen!=='true');return;}
+    if(action==='close-nav'){root.dataset.navOpen='false';return;}
+    if(action==='theme'){
+      const next=document.documentElement.dataset.theme==='dark'?'light':'dark';
+      document.documentElement.dataset.theme=next;try{localStorage.setItem('agenda_corte_theme',next);}catch(_){}return;
+    }
+    if(action==='logout'){
+      await withBtnLoading(button,'Saindo…',async()=>{
+        try{await rawCall('apiAdminLogout',state.admin);}catch(_){}
+        try{await rawCall('apiLogout',state.token);}catch(_){} // revoga também a sessão da conta (não só a administrativa)
+        invalidateSession('Sessão encerrada.');
+      });
+      return;
+    }
+    if(action==='close-dialog'){const dialog=button.closest('dialog');dialog?.close();dialog?.remove();return;}
+    if(action==='pending'){
+      const tab=button.dataset.tabTarget,filter=button.dataset.filter;
+      if(!titles[tab])return;
+      if(tab==='approvals')state.views.approvals.queue=filter||'pending';
+      else if(tab==='advertising'){state.views.advertising.subtab='campaigns';state.views.advertising.status=filter;}
+      else if(tab==='reviews')state.views.reviews.comment_status=filter;
+      else if(tab==='accounts')state.views.accounts.financial_status=filter;
+      else if(tab==='audit')state.views.audit.result=filter;
+      state.views[tab].page=1;state.dirty.add(tab);navigate(tab);
+      return;
+    }
+    if(action==='page'){
+      const tab=button.dataset.kind||state.tab;
+      if(!state.views[tab])return;
+      state.views[tab].page=Number(button.dataset.page)||1;
+      state.dirty.add(tab);await withBtnLoading(button,'Carregando…',()=>load(tab,true));return;
+    }
+    if(action==='close-detail'){state.detail=null;renderSection(state.tab);return;}
+    if(action==='detail'){
+      const tab=state.tab,seq=++state.detailSeq;
+      await withBtnLoading(button,'Abrindo…',async()=>{
+        try{const detail=await adminCall('apiAdminDetail',button.dataset.id);if(seq!==state.detailSeq)return;state.detail=detail;state.detailTab=tab;renderSection(tab);section(tab).querySelector('#sa-account-detail')?.scrollIntoView({block:'start',behavior:'smooth'});}
+        catch(error){if(!isSessionError(error))status(section(tab),error.message);}
+      });return;
+    }
+    if(action==='account-operation'){operationDialog(button.dataset.kind,button.dataset.id,{payment:button.dataset.payment,contract:button.dataset.contract});return;}
+    if(action==='review-operation'){operationDialog(button.dataset.kind,'',{review:button.dataset.id});return;}
+    if(action==='campaign-operation'){operationDialog(button.dataset.kind,button.dataset.id,{campaign:button.dataset.campaign});return;}
+    if(action==='review-history'){
+      await withBtnLoading(button,'Consultando…',async()=>{
+        try{
+          const rows=await adminCall('apiAdminReviewHistory',button.dataset.id);
+          const dialog=document.createElement('dialog');dialog.className='sa-dialog';
+          dialog.addEventListener('close',()=>dialog.remove());
+          dialog.innerHTML='<h2>Histórico da avaliação</h2><div class="sa-list">'+
+            (rows?.length?rows.map(row=>'<div class="sa-list-item"><strong>'+date(row.created_at)+' · '+esc(label(row.action))+'</strong><p>'+esc(row.reason||'Sem justificativa registrada.')+'</p></div>').join(''):empty('Nenhuma alteração registrada.'))+
+            '</div><div class="sa-actions"><button type="button" class="sa-button secondary" data-action="close-dialog">Fechar</button></div>';
+          document.body.append(dialog);dialog.showModal();
+        }catch(error){if(!isSessionError(error))status(section('reviews'),error.message);}
+      });return;
+    }
+    if(action==='ad-subtab'){state.views.advertising.subtab=button.dataset.subtab;renderSection('advertising');load('advertising',true);return;}
+    if(action==='new-plan'){state.views.advertising.planEditor={id:'',values:{},operationId:'',unknown:false};renderSection('advertising');return;}
+    if(action==='edit-plan'){state.views.advertising.planEditor={id:button.dataset.id,values:{},operationId:'',unknown:false};renderSection('advertising');return;}
+    if(action==='close-plan'){state.views.advertising.planEditor=null;renderSection('advertising');return;}
+    if(action==='activate-ads'){
+      await withBtnLoading(button,'Ativando…',async()=>{
+        try{const outcome=await privileged('apiAdminActivateAdvertising');
+          if(outcome.status==='cancelled'){
+            status(section('advertising'),'Confirmação cancelada. A publicidade não foi ativada.','info');
+          }else if(outcome.status==='done'){
+            if(outcome.data?.active!==true)throw new Error('Não foi possível confirmar a ativação.');
+            invalidate(['advertising','overview']);
+            const official=await load('advertising',true);
+            if(official?.master_enabled)status(section('advertising'),'Módulo de publicidade ativado com modalidades prontas.','success');
+            else if(official)status(section('advertising'),'Ativação registrada. Verifique Configurações e Diagnóstico do sistema.');
+          }
+        }
+        catch(error){if(!isSessionError(error))status(section('advertising'),error.message);}
+      });return;
+    }
+    if(action==='offer-preview'){
+      const form=button.closest('form'),target=section('settings').querySelector('#sa-offer-preview');
+      if(form&&target)target.innerHTML=previewOffer(form);
+      return;
+    }
+    if(action==='check-diagnostics'){
+      await withBtnLoading(button,'Verificando…',async()=>{
+        const target=section('settings').querySelector('#sa-diagnostics');
+        if(target)target.textContent='Verificando…';
+        try{const value=await readAdmin('apiAdminDiagnostics');
+          state.views.settings.diagnostic=value;
+          if(target?.isConnected)target.innerHTML=renderDiagnostics(value);
+        }catch(error){if(!isSessionError(error)&&target?.isConnected)target.textContent=error.message;}
+      });return;
+    }
+    if(action==='run-maintenance'){
+      await withBtnLoading(button,'Consolidando…',async()=>{
+        const target=section('settings').querySelector('#sa-diagnostics');
+        try{
+          const outcome=await privileged('apiAdminRunMaintenance');
+          if(outcome.status==='cancelled')return;
+          state.views.settings.diagnostic=outcome.data;
+          invalidate(['overview','insights','audit']);
+          if(target?.isConnected)target.innerHTML=renderDiagnostics(outcome.data);
+          status(section('settings'),'Consolidação manual concluída com sucesso.','success');
+        }catch(error){if(!isSessionError(error))status(section('settings'),error.message);}
+      });return;
+    }
+  }
+  async function handleSubmit(event){
+    const form=event.target;if(!form.id?.startsWith('sa-'))return;event.preventDefault();
+    if(form.id==='sa-login'){
+      if(form.dataset.busy==='true')return;
+      form.dataset.busy='true';loadingButton(form,true,'Validando…');
+      const statusNode=document.getElementById('sa-login-status'),values=formData(form);
+      try{
+        const login=await rawCall('apiLogin',{email:values.email,password:values.password});
+        let admin;
+        try{admin=await rawCall('apiAdminLogin',login.authToken,values.code);}
+        catch(error){try{await rawCall('apiLogout',login.authToken);}catch(_){}throw error;} // 2º fator recusado: não deixa sessão de conta órfã
+        if(!login.authToken||!admin.admin_token)throw new Error('Resposta de autenticação inválida.');
+        state.token=login.authToken;state.admin=admin.admin_token;
+        writeSession(sessionKeys.token,state.token);writeSession(sessionKeys.admin,state.admin);
+        mount();
+      }catch(error){statusNode.hidden=false;statusNode.textContent=error.message;}
+      finally{form.dataset.busy='false';if(form.isConnected)loadingButton(form,false);}return;
+    }
+    if(form.id.startsWith('sa-notif-')){await handleNotificationSubmit(form);return;}
+    if(form.id==='sa-plan-form'){await savePlan(form);return;}
+    if(form.id==='sa-ad-create-form'){
+      if(form.dataset.busy==='true')return;
+      const values=formData(form),fb=form.querySelector('[data-ad-create-feedback]');
+      const setFb=t=>{if(fb)fb.textContent=t||'';};
+      try{
+        const proId=String(values.user_id||'').trim();
+        if(!proId)throw new Error('Selecione o profissional.');
+        const payload={
+          plan_id:String(values.plan_id||'').trim(),
+          amount_cents:parseReais(values.amount_reais),
+          method:values.method||'pix',
+          paid_date:values.paid_date||nowDate(),
+          start_date:values.start_date||nowDate(),
+          end_date:values.end_date||'',
+          reference:values.reference||'',
+          note:values.note||''
+        };
+        const fp=JSON.stringify({proId,payload});
+        if(form.dataset.operationFingerprint&&form.dataset.operationFingerprint!==fp){
+          delete form.dataset.operationId;
+        }
+        form.dataset.operationFingerprint=fp;
+        form.dataset.busy='true';loadingButton(form,true,'Ativando…');setFb('Confirmando pagamento e ativando campanha…');
+        const outcome=await mutate('ad_create_direct',proId,payload,['advertising','finance','overview','audit','insights'],form.dataset.operationId||undefined);
+        if(outcome.operationId)form.dataset.operationId=outcome.operationId;
+        if(outcome.status==='done'){
+          delete form.dataset.operationFingerprint;delete form.dataset.operationId;
+          await load('advertising',true);
+          status(section('advertising'),'Pagamento registrado e campanha ativada com sucesso!','success');
+        }else{
+          if(['cancelled','rejected'].includes(outcome.status)){delete form.dataset.operationFingerprint;delete form.dataset.operationId;}
+          setFb(outcome.message||(outcome.status==='cancelled'?'Confirmação cancelada.':'Operação não concluída.'));
+        }
+      }catch(error){setFb(error.message);}
+      finally{form.dataset.busy='false';if(form.isConnected)loadingButton(form,false);}
+      return;
+    }
+    if(form.id==='sa-operation-form'){await runOperation(form);return;}
+    if(form.id==='sa-ann-confirm-form'){await runAnnouncementConfirm(form);return;}
+    if(form.id==='sa-announcement-form'){await handleAnnouncementAction(document.querySelector?.('[data-action="ann-save"]')||{dataset:{}},'ann-save');return;}
+    if(form.id==='sa-ann-recipient-form'){
+      const editor=syncAnnouncementEditor();if(!editor)return;
+      editor.recipients.query=String(formData(form).query||'').trim().slice(0,100);await loadRecipients(editor,1);return;
+    }
+    const values=formData(form);
+    const filterTabs={'sa-accounts-filter':'accounts','sa-finance-filter':'finance','sa-review-filter':'reviews',
+      'sa-ad-filter':'advertising','sa-insights-filter':'insights','sa-audit-filter':'audit'};
+    if(filterTabs[form.id]){
+      const target=filterTabs[form.id];
+      Object.assign(state.views[target],values,{page:1});state.dirty.add(target);
+      loadingButton(form,true,'Atualizando…');
+      try{await load(target,true);}finally{if(form.isConnected)loadingButton(form,false);}
+      return;
+    }
+    if(form.id==='sa-settings'){
+      if(form.dataset.busy==='true')return;
+      try{
+        values.regular_amount_cents=parseReais(values.regular_amount_reais,true);
+        values.promo_price_cents=parseReais(values.promo_price_reais);
+        delete values.regular_amount_reais;delete values.promo_price_reais;
+        const cached=state.cache.get('settings')?.data||{};
+        values.default_amount_cents=cached.default_amount_cents;
+        values.default_duration_days=cached.default_duration_days;
+        const fingerprint=JSON.stringify(values);
+        if(form.dataset.operationFingerprint&&form.dataset.operationFingerprint!==fingerprint){
+          status(section('settings'),'Consulte o resultado da gravação anterior antes de alterar os campos.');return;
+        }
+        form.dataset.operationFingerprint=fingerprint;
+        form.dataset.busy='true';loadingButton(form,true,'Salvando…');
+        const outcome=await mutate('settings','',values,['settings','accounts','overview','advertising','insights','audit'],form.dataset.operationId||undefined);
+        if(outcome.operationId)form.dataset.operationId=outcome.operationId;
+        if(outcome.status==='done'){await load('settings',true);renderSection('settings',false);status(section('settings'),'Configurações salvas.','success');}
+        else {if(['cancelled','rejected'].includes(outcome.status)){delete form.dataset.operationFingerprint;delete form.dataset.operationId;}
+          status(section('settings'),outcome.message||'Configurações não confirmadas.','error');}
+      }catch(error){status(section('settings'),error.message);}
+      finally{form.dataset.busy='false';if(form.isConnected)loadingButton(form,false);}return;
+    }
+    if(form.id==='sa-ai-config'){
+      if(form.dataset.busy==='true')return;
+      const {model,input_cents_per_million,output_cents_per_million,cached_cents_per_million,...limits}=values;
+      const cleanModel=String(model||'').trim();
+      const basePrices={...(state.cache.get('settings')?.data?.ai_operations?.prices||{})};
+      if(cleanModel){
+        basePrices[cleanModel]={input_cents_per_million:Number(input_cents_per_million),output_cents_per_million:Number(output_cents_per_million),
+          cached_cents_per_million:Number(cached_cents_per_million)};
+      }
+      form.dataset.busy='true';loadingButton(form,true,'Salvando…');
+      try{const outcome=await privileged('apiAdminSaveAiConfig',{...limits,prices:basePrices});
+        if(outcome.status==='done'){invalidate(['settings','insights','audit']);await load('settings',true);renderSection('settings',false);status(section('settings'),'Limites de IA salvos.','success');}
+        else if(outcome.status==='cancelled')status(section('settings'),'Confirmação cancelada.','info');
+      }catch(error){if(!isSessionError(error))status(section('settings'),error.message);}
+      finally{form.dataset.busy='false';if(form.isConnected)loadingButton(form,false);}return;
+    }
+    if(form.id==='sa-ai-form'){
+      const question=String(values.question||'').trim();if(!question||form.dataset.busy==='true'||state.views.insights.busy)return;
+      if(form.elements.question)form.elements.question.value='';
+      const view=state.views.insights;view.busy=true;view.chat.push({role:'user',text:question});renderSection('insights');
+      try{const result=await adminCall('apiAdminAskAI',{start:view.start,end:view.end},question);
+        if(typeof result?.reply!=='string')throw new Error('Resposta inválida.');
+        view.chat.push({role:'assistant',text:result.reply});
+      }catch(error){if(!isSessionError(error))view.chat.push({role:'assistant',text:error.message});}
+      finally{view.busy=false;if(state.token)renderSection('insights');}return;
+    }
+  }
+  document.addEventListener('click',handleAction);
+  if(typeof document.addEventListener==='function')document.addEventListener('change',event=>{
+    const el=event.target;
+    if(!el)return;
+    if(el.form?.id==='sa-announcement-form'&&el.name==='audience_type'){syncAnnouncementEditor();renderSection('announcements');return;}
+    if(el.id==='sa-ad-plan-select'||el.id==='sa-ad-start'){
+      const form=el.closest?.('#sa-ad-create-form');if(!form)return;
+      const sel=form.querySelector('#sa-ad-plan-select'),opt=sel?.selectedOptions?.[0];
+      if(!opt)return;
+      const days=Math.max(2,Number(opt.dataset.days)||7);
+      if(el.id==='sa-ad-plan-select'){
+        const amt=form.querySelector('#sa-ad-amount');if(amt&&opt.dataset.price)amt.value=opt.dataset.price;
+      }
+      const startInp=form.querySelector('#sa-ad-start'),endInp=form.querySelector('#sa-ad-end');
+      if(startInp?.value&&endInp)endInp.value=addDaysIso(startInp.value,days-1);
+    }
+  });
+  document.addEventListener('keydown',event=>{if(event.key==='Escape')closeFloatingMenu();});
+  document.addEventListener('submit',handleSubmit);
+  window.addEventListener('scroll',closeFloatingMenu,{passive:true});
+  const refreshOnFocus=()=>{if(state.token&&state.admin&&!document.hidden){const cached=state.cache.get(state.tab);if(!cached||Date.now()-cached.at>15000)load(state.tab,true);}};
+  window.addEventListener('focus',refreshOnFocus);
+  if(typeof document.addEventListener==='function')document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshOnFocus();});
+  window.addEventListener('popstate',event=>{if(event.state?.superadminTab&&state.token&&state.admin)navigate(event.state.superadminTab,false);});
+  let frame=0;const viewport=window.visualViewport||window;
+  viewport.addEventListener('resize',()=>{closeFloatingMenu();if(frame)return;frame=requestAnimationFrame(()=>{frame=0;
+    document.documentElement.style.setProperty('--visible-viewport-height',Math.round(viewport.height||window.innerHeight)+'px');
+    // Browsers that overlay the keyboard (iOS) keep the layout viewport tall: top-align dialogs so the field stays visible.
+    document.documentElement.dataset.keyboard=window.innerHeight-(viewport.height||window.innerHeight)>120?'open':'closed';});},{passive:true});
+  try{document.documentElement.dataset.theme=localStorage.getItem('agenda_corte_theme')||'light';}catch(_){}
+  if(state.token&&state.admin)mount();else showLogin();
+  return {navigate};
+})();
+</script>

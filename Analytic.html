@@ -1,0 +1,213 @@
+<script>
+/** Simplified, fast professional analytics: 4 KPIs, 3 decision charts, 5 period filters, on-demand AI summary. */
+const AnalyticsUI = (()=>{
+  const esc=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+  const money=n=>{const v=Number(n);return n==null||n===''||!Number.isFinite(v)?'—':(v/100).toLocaleString('pt-BR',{style:'currency',currency:'BRL'});};
+  const num=n=>{const v=Number(n);return n==null||n===''||!Number.isFinite(v)?'—':v.toLocaleString('pt-BR',{maximumFractionDigits:1});};
+  const safeInt=n=>{const v=Number(n);return Number.isFinite(v)&&v>=0?Math.trunc(v):0;};
+  const date=d=>{const s=String(d||'');return /^\d{4}-\d{2}-\d{2}$/.test(s)?s.split('-').reverse().join('/'):'';};
+  const weekdays=['Seg','Ter','Qua','Qui','Sex','Sáb','Dom'];
+  const primaryPeriods=[['today','Hoje'],['7d','7 dias'],['month','Este mês']], morePeriods=[['last_month','Mês anterior'],['custom','Personalizado']];
+  const periods=primaryPeriods.concat(morePeriods);
+
+  function filters(s){
+    const f=s.analyticsFilters||{period:'month'};
+    const d=s.analytics;
+    const curPeriod=periods.some(p=>p[0]===f.period)?f.period:'month';
+    const pill=p=>'<button type="button" class="period-pill'+(curPeriod===p[0]?' active':'')+'" data-action="analytics-period" data-period="'+p[0]+'" aria-pressed="'+(curPeriod===p[0])+'">'+p[1]+'</button>';
+    return '<form id="form-analytics-filters" class="analytics-filters" aria-label="Período dos indicadores">' +
+      '<div class="period-pills" role="group" aria-label="Filtro rápido de período">' + primaryPeriods.map(pill).join('') + '</div>' +
+      '<details class="analytics-more-filters"'+(morePeriods.some(p=>p[0]===curPeriod)?' open':'')+'><summary>Mais filtros</summary>' +
+        '<div class="period-pills" role="group" aria-label="Outros períodos">' + morePeriods.map(pill).join('') + '</div>' +
+        '<div id="analytics-dates" class="analytics-custom-dates'+(curPeriod==='custom'?'':' hidden')+'">' +
+          '<label>De<input class="input" name="start" type="date" value="'+esc(f.start||(d&&d.filters&&d.filters.start)||'')+'"></label>' +
+          '<label>Até<input class="input" name="end" type="date" value="'+esc(f.end||(d&&d.filters&&d.filters.end)||'')+'"></label>' +
+          '<button type="submit" class="btn btn-outline btn-sm">Aplicar</button>' +
+        '</div>' +
+      '</details>' +
+      '<input type="hidden" name="period" id="analytics-period" value="'+esc(curPeriod)+'">' +
+    '</form>';
+  }
+
+  function delta(pct){
+    const v=Number(pct);
+    if(pct==null||pct===''||!Number.isFinite(v))return '';
+    const cls=v===0?'neutral':v>0?'positive':'negative';
+    return '<small class="analytics-delta '+cls+'">'+(v>0?'+':'')+num(v)+'% vs. período anterior</small>';
+  }
+
+  function cards(d){
+    const m=d.metrics||{}, rec=m.received||{}, v=d.deltas||{};
+    const recCount=safeInt(rec.count), completedCount=safeInt(m.completed);
+    const ticketSub=recCount>0?'Média por recebimento':(completedCount>0?'Registre os recebimentos na Agenda':'Sem recebimentos no período');
+    return '<section class="analytics-block analytics-total"><span class="analytics-total-label">Total recebido</span><strong class="analytics-total-value">'+esc(money(rec.value))+'</strong>' +
+        '<small>'+esc(recCount+(recCount===1?' recebimento registrado':' recebimentos registrados'))+' no período</small>'+delta(v.received)+'@@CHART@@</section>' +
+      '<div class="analytics-kpis">' +
+        '<div class="analytics-kpi"><span>Atendimentos concluídos</span><strong>'+esc(num(completedCount))+'</strong><small>Finalizados no período</small>'+delta(v.completed)+'</div>' +
+        '<div class="analytics-kpi"><span>Ticket médio</span><strong>'+esc(money(m.ticket))+'</strong><small>'+esc(ticketSub)+'</small>'+delta(v.ticket)+'</div>' +
+      '</div>';
+  }
+
+  /** Avaliação do período (média dos atendimentos concluídos no período), distinta da reputação pública. */
+  function reputation(d){
+    const rep=d.reputation||{}, count=safeInt(rep.count), avg=Number(rep.average);
+    return '<section class="analytics-block"><h3>Avaliações do período</h3>' +
+      (count>0&&Number.isFinite(avg)?'<p class="analytics-rating"><strong>★ '+esc(num(avg))+'</strong> <span class="muted">'+esc(count+(count===1?' avaliação':' avaliações'))+' nos atendimentos deste período</span></p>':'<p class="muted">Sem avaliações no período.</p>') +
+    '<button type="button" class="pro-link analytics-reviews-link" data-action="admin-tab" data-tab="reviews">Ver minhas avaliações</button></section>';
+  }
+
+  function shortDate(label){
+    const parts=String(label||'').split('-');
+    return parts.length===3?parts[2]+'/'+parts[1]:parts.length===2?parts[1]+'/'+parts[0].slice(2):String(label||'');
+  }
+
+  function receiptsLineChart(itemsRaw,priorRaw){
+    // Dias futuros nunca têm recebimento: o eixo termina no último dia já decorrido (o período analisado continua explícito no topo).
+    let items=Array.isArray(itemsRaw)?itemsRaw:[];
+    let lastPast=items.length-1;while(lastPast>0&&items[lastPast]&&items[lastPast].future)lastPast--;
+    items=items.slice(0,Math.max(lastPast+1,Math.min(items.length,2)));
+    const prior=(Array.isArray(priorRaw)?priorRaw:[]).slice(0,items.length);
+    const readVal=x=>{
+      if(!x||x.future)return null;
+      const n=Number(x.received);
+      return Number.isFinite(n)&&n>=0?n:null;
+    };
+    const current=items.map(readVal);
+    const before=prior.map(readVal);
+    const hasPrior=before.some(v=>v!==null&&v>0);
+    const all=(hasPrior?current.concat(before):current).filter(v=>v!==null&&Number.isFinite(v));
+    const heading='<section class="analytics-block"><h3>Evolução dos recebimentos</h3>';
+    if(!all.some(v=>v>0)){
+      return heading+'<p class="chart-empty muted" role="status">Nenhum recebimento registrado neste período.</p></section>';
+    }
+    const max=Math.max(...all), unit=100, raw=max/4, base=Math.pow(10,Math.floor(Math.log10(Math.max(unit,raw))));
+    const step=Math.max(unit,[1,2,5,10].map(x=>x*base).find(x=>x>=raw)||base*10), top=Math.ceil(max/step)*step;
+    const count=Math.max(current.length,hasPrior?before.length:0,2), left=68, right=326, bottom=142, height=110;
+    const pos=i=>left+i*(right-left)/(count-1), y=v=>bottom-v/top*height;
+    const path=series=>{let started=false;return series.map((v,i)=>{if(v==null){started=false;return '';}const cmd=started?'L':'M';started=true;return cmd+pos(i).toFixed(1)+' '+y(v).toFixed(1);}).join(' ');};
+    const grid=Array.from({length:Math.round(top/step)+1},(_,i)=>i*step).map(v=>
+      '<line x1="'+left+'" x2="'+right+'" y1="'+y(v)+'" y2="'+y(v)+'" class="analytics-gridline"/>' +
+      '<text x="'+(left-6)+'" y="'+(y(v)+3)+'" text-anchor="end">'+esc('R$ '+(v/100).toLocaleString('pt-BR',{maximumFractionDigits:0}))+'</text>'
+    ).join('');
+    const maxCurrent=Math.max(0,...current.filter(v=>v!==null)), maxIndex=current.indexOf(maxCurrent);
+    const labelEvery=count<=8?1:Math.ceil(count/4);
+    const points=current.map((v,i)=>{
+      if(v==null)return '';
+      const tip=shortDate(items[i].label)+': '+money(v)+(hasPrior&&before[i]!=null?' (anterior: '+money(before[i])+')':'');
+      const showValue=v>0&&(count<=8||i===maxIndex||(i===current.length-1&&v>0)||i%labelEvery===0);
+      return '<g class="chart-point" tabindex="0" role="button" aria-label="'+esc(tip)+'" data-chart-point="'+esc(tip)+'">' +
+        '<circle cx="'+pos(i)+'" cy="'+y(v)+'" r="'+(i===maxIndex?4:2.8)+'"/>' +
+        '<circle class="chart-hit" cx="'+pos(i)+'" cy="'+y(v)+'" r="10"/><title>'+esc(tip)+'</title></g>' +
+        (showValue?'<text class="chart-value" x="'+pos(i)+'" y="'+(y(v)-7)+'" text-anchor="'+(i===0?'start':i===count-1?'end':'middle')+'">'+esc('R$ '+(v/100).toLocaleString('pt-BR',{maximumFractionDigits:0}))+'</text>':'');
+    }).join('');
+    const interval=Math.max(1,Math.ceil(count/5));
+    const lastLabeled=Math.floor((items.length-1)/interval)*interval;
+    const showDate=i=>i===items.length-1||(i%interval===0&&!(i===lastLabeled&&items.length-1-lastLabeled<interval/2&&i!==0));
+    const dates=items.map((x,i)=>showDate(i)
+      ?'<text x="'+pos(i)+'" y="159" text-anchor="'+(i===0?'start':i===items.length-1?'end':'middle')+'">'+esc(shortDate(x.label))+'</text>'
+      :'').join('');
+    return heading +
+      '<svg class="analytics-chart" viewBox="0 0 340 168" role="group" aria-label="Evolução dos recebimentos">' +
+        grid +
+        (hasPrior?'<path class="analytics-prior-line" d="'+path(before)+'"/>':'') +
+        '<g class="analytics-current-line"><path d="'+path(current)+'"/>'+points+'</g>' +
+        dates +
+      '</svg>' +
+      (hasPrior?'<div class="chart-legend"><span class="chart-key current">Período atual</span><span class="chart-key prior">Período anterior</span></div>':'') +
+      '<p class="chart-detail muted" aria-live="polite">Toque em um ponto para conferir o valor exato.</p>' +
+    '</section>';
+  }
+
+  function servicesChart(servicesRaw,totalRaw){
+    const all=(Array.isArray(servicesRaw)?servicesRaw:[])
+      .map(s=>({name:String(s&&s.name||'Serviço'),count:safeInt(s&&s.count)}))
+      .filter(s=>s.count>0);
+    const heading='<section class="analytics-block"><h3>Serviços mais realizados</h3>';
+    if(!all.length)return heading+'<p class="muted">Nenhum atendimento concluído neste período.</p></section>';
+    // Percentages are over every completed appointment of the period, not only the rows shown.
+    const total=Math.max(safeInt(totalRaw),all.reduce((sum,s)=>sum+s.count,0));
+    const top=all.slice(0,3), others=total-top.reduce((sum,s)=>sum+s.count,0);
+    const rows=others>0?top.concat([{name:'Outros',count:others}]):top;
+    return heading + rows.map(s=>{
+      const pct=Math.round(s.count*100/total);
+      return '<div class="analytics-bar-row"><div><span>'+esc(s.name)+'</span><strong>'+pct+'%</strong></div>' +
+        '<div class="analytics-track" role="img" aria-label="'+esc(s.name+': '+pct+'% ('+s.count+(s.count===1?' atendimento':' atendimentos')+')')+'"><span style="width:'+(s.count*100/total).toFixed(1)+'%"></span></div></div>';
+    }).join('') + '<p class="muted analytics-foot">Sobre '+esc(total+(total===1?' atendimento concluído':' atendimentos concluídos'))+' no período.</p></section>';
+  }
+
+  function weekdayChart(weekdayRaw){
+    const raw=Array.isArray(weekdayRaw)?weekdayRaw:[];
+    const counts=weekdays.map((label,idx)=>{
+      const found=raw.find(w=>Number(w&&w.day)===idx);
+      return {label,count:safeInt(found&&found.count)};
+    });
+    const heading='<section class="analytics-block"><h3>Dias de maior movimento</h3>';
+    const max=Math.max(0,...counts.map(c=>c.count));
+    if(!max)return heading+'<p class="muted">Sem atendimentos concluídos para comparar os dias da semana.</p></section>';
+    return heading + '<div class="weekday-bars" role="list" aria-label="Atendimentos concluídos por dia da semana">' +
+      counts.map(c=>{
+        const pct=Math.max(6,Math.round(c.count*100/max));
+        return '<div class="weekday-col'+(c.count===max?' is-peak':'')+'" role="listitem">' +
+          '<strong class="weekday-val">'+esc(c.count)+'</strong>' +
+          '<div class="weekday-bar-wrap"><span class="weekday-bar" style="height:'+(c.count?pct:4)+'%"></span></div>' +
+          '<span class="weekday-lbl">'+esc(c.label)+'</span>' +
+        '</div>';
+      }).join('') +
+    '</div></section>';
+  }
+
+  /** Definições exatas dos indicadores, visíveis para o profissional conferir os números. */
+  function formulas(){
+    return '<details class="analytics-formulas"><summary>Como calculamos</summary><dl>' +
+      '<dt>Valor recebido</dt><dd>Soma dos recebimentos confirmados com data dentro do período. Agendamentos futuros, pendentes ou sem recebimento não entram.</dd>' +
+      '<dt>Atendimentos concluídos</dt><dd>Atendimentos marcados como concluídos com data dentro do período.</dd>' +
+      '<dt>Ticket médio</dt><dd>Valor recebido ÷ número de recebimentos registrados. Sem recebimentos, fica “—”.</dd>' +
+      '<dt>Avaliação média</dt><dd>Média das avaliações dos atendimentos concluídos no período. Sem avaliações, fica “—”, nunca zero.</dd>' +
+      '<dt>Comparação</dt><dd>Variação sobre o período anterior de mesma duração; só aparece quando esse período tem histórico.</dd>' +
+    '</dl></details>';
+  }
+
+  function aiSection(s){
+    const text=typeof s.analyticsAiSummary==='string'?s.analyticsAiSummary:'';
+    return '<section class="analytics-block analytics-ai-box">' +
+      '<div class="analytics-ai-head">' +
+        '<div><h3>Análise inteligente</h3><p class="muted">Resumo, principal oportunidade e até 3 recomendações, só sob demanda e com base nos números acima.</p></div>' +
+        '<button type="button" class="btn btn-outline btn-sm" data-action="analytics-recommend"'+(s.analyticsBusy?' disabled':'')+'>'+(text?'Atualizar análise':'Gerar análise')+'</button>' +
+      '</div>' +
+      '<div class="analytics-chat" aria-live="polite">' +
+        (s.analyticsBusy?'<p class="muted" role="status">Analisando seus indicadores…</p>':(text?'<div class="analytics-message">'+MarkdownRenderer.render(text)+'</div>':'')) +
+      '</div>' +
+    '</section>';
+  }
+
+  function refreshChat(s){
+    const chat=document.querySelector('.analytics-chat');
+    if(!chat)return;
+    const text=typeof s.analyticsAiSummary==='string'?s.analyticsAiSummary:'';
+    chat.innerHTML=s.analyticsBusy
+      ?'<p class="muted" role="status">Analisando seus indicadores…</p>'
+      :(text?'<div class="analytics-message">'+MarkdownRenderer.render(text)+'</div>':'');
+  }
+
+  function render(s){
+    const d=s.adminHasData?s.analytics:null;
+    let html='<section class="analytics-page"><h1 class="pro-title">Meus resultados</h1>' + filters(s);
+    if(!d){
+      return html + (s.adminError?'<section class="pro-card" role="alert"><p>'+esc(s.adminError)+'</p><button type="button" class="btn btn-outline btn-sm" data-action="retry-admin">Tentar novamente</button></section>':'<section class="pro-card" role="status"><div class="pro-skeleton" aria-hidden="true"></div><p class="muted">Carregando indicadores…</p></section>') +
+      '</section>';
+    }
+    const flt=d.filters||{};
+    const rangeText=date(flt.start)&&date(flt.end)?(date(flt.start)===date(flt.end)?date(flt.start):date(flt.start)+' a '+date(flt.end)):'';
+    if(rangeText){
+      html+='<p class="analytics-period-label">'+esc(rangeText)+(d.comparison?' · comparado a '+esc(date(d.comparison.start)+' a '+date(d.comparison.end)):'')+'</p>';
+    }
+    html+=cards(d).replace('@@CHART@@',receiptsLineChart(d.series,d.previousSeries));
+    html+=reputation(d)+servicesChart(d.services,d.servicesTotal);
+    html+='<details class="analytics-details"><summary>Ver detalhes e comparações</summary>'+weekdayChart(d.metrics&&d.metrics.weekday)+formulas()+'</details>';
+    html+=aiSection(s);
+    return html+'</section>';
+  }
+
+  return {render,refreshChat};
+})();
+</script>

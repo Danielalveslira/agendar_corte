@@ -1,0 +1,327 @@
+<script>
+/**
+ * TvView.html — componente visual ÚNICO do Modo TV (usado pela página da TV e pela prévia do painel). Somente DOM: sem rede, sem timers,
+ * sem armazenamento. ES5 (Smart TVs antigas) e sem innerHTML: todo texto entra por textContent.
+ *
+ * Arquitetura: create() monta o shell UMA vez; cada componente (marca, relógio, estado de sincronização, horário atual, próximos,
+ * horários livres, QR, mensagens) guarda uma assinatura das suas entradas e só mexe no DOM quando ela muda. O QR só é redesenhado quando a
+ * URL pública muda. Quem chama (TvClient / painel) fornece o "agora", o estado de sincronização e o índice da mensagem.
+ */
+(function (root) {
+  'use strict';
+  var WEEKDAYS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+  var MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+
+  function el(tag, cls, text) { var n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; }
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function toMin(t) { var m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; }
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  function durationText(min) {
+    if (min < 60) return plural(min, 'minuto', 'minutos');
+    var h = Math.floor(min / 60), m = min % 60;
+    return h + ' h' + (m ? ' ' + m + ' min' : '');
+  }
+  function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
+
+  /** "Agora" no fuso do estabelecimento: recebe um Date já deslocado (usar somente getUTC*). */
+  function nowFrom(shifted) {
+    return {
+      hhmm: two(shifted.getUTCHours()) + ':' + two(shifted.getUTCMinutes()), min: shifted.getUTCHours() * 60 + shifted.getUTCMinutes(),
+      date: shifted.getUTCFullYear() + '-' + two(shifted.getUTCMonth() + 1) + '-' + two(shifted.getUTCDate()),
+      dateLabel: WEEKDAYS[shifted.getUTCDay()] + ', ' + shifted.getUTCDate() + ' de ' + MONTHS[shifted.getUTCMonth()]
+    };
+  }
+  function nowFromDevice() { var d = new Date(); return nowFrom(new Date(d.getTime() - d.getTimezoneOffset() * 60000)); }
+
+  function dayLabel(o) { return o ? (o.days_ahead === 1 ? 'amanhã' : WEEKDAYS[o.weekday]) + ' às ' + o.time : ''; }
+
+  /** Derivação pura (testável): o que cada card mostra, a partir do snapshot e do "agora". Só estados respaldados pelo backend. */
+  function derive(d, now) {
+    var st = d.state || {}, kind = st.kind, cur = d.current, nxt = d.next, disp = d.display || {};
+    var hero = { kind: kind, label: 'Horário atual na agenda', time: '', name: '', title: '', lines: [], meta: [] };
+    if (cur) {
+      hero.time = cur.start_time; hero.name = cur.name; hero.lines.push('Reservado até ' + cur.end_time);
+      if (cur.service) hero.meta.push(cur.service);
+    } else if (kind === 'break') {
+      hero.label = 'Intervalo'; hero.title = 'Voltamos às ' + st.returns_at;
+      if (nxt) hero.meta.push('Próximo atendimento às ' + nxt.start_time);
+    } else if (kind === 'closed') {
+      hero.label = 'Expediente';
+      if (st.reason === 'before_open') hero.title = 'Abrimos às ' + st.opens_at;
+      else if (st.reason === 'ended') hero.title = 'Expediente encerrado';
+      else if (st.reason === 'no_services') { hero.title = 'Agenda indisponível'; hero.lines.push('Nenhum serviço ativo no momento.'); }
+      else hero.title = st.message || 'Hoje não há atendimento';
+      if (st.next_opening) hero.lines.push('Voltamos ' + dayLabel(st.next_opening) + '.');
+    } else if (kind === 'no_slots') {
+      hero.title = 'Sem horários disponíveis'; hero.lines.push('Os horários restantes de hoje não estão livres.');
+    } else if (kind === 'next' && !disp.next) {
+      hero.title = 'Agenda do dia'; hero.lines.push('Há atendimentos reservados hoje.');
+    } else {
+      hero.title = 'Sem reserva neste horário';
+      if (nxt) {
+        var start = toMin(nxt.start_time), until = start == null ? null : start - now.min;
+        hero.lines.push('Próximo atendimento às ' + nxt.start_time + (disp.countdown && until != null && until > 0 ? ' · começa em ' + durationText(until) : ''));
+      }
+    }
+    var free = [], i, grid = d.grid || [];
+    for (i = 0; i < grid.length; i++) if (grid[i].s === 'free') free.push(grid[i].t);
+    var upcoming = [];
+    if (nxt) upcoming.push({ t: nxt.start_time, n: nxt.name, c: nxt.status === 'confirmed' });
+    var q = d.queue || [];
+    for (i = 0; i < q.length; i++) upcoming.push({ t: q[i].start_time, n: q[i].name, c: q[i].status === 'confirmed' });
+    var chip = kind === 'break' ? { k: 'break', t: 'Intervalo' } : kind === 'closed' ? { k: 'closed', t: st.reason === 'before_open' ? 'Ainda fechado' : 'Fechado' } : { k: 'open', t: 'Aberto' };
+    return { hero: hero, free: free, upcoming: upcoming, chip: chip, open: kind !== 'closed' };
+  }
+
+  /** Mensagens elegíveis hoje (mesma regra do servidor; o servidor continua sendo a autoridade na TV real). */
+  function messageStatus(m, today) {
+    if (m.active === false) return 'disabled';
+    if (m.starts_on && m.starts_on > today) return 'scheduled';
+    if (m.ends_on && m.ends_on < today) return 'ended';
+    return 'live';
+  }
+  function visibleMessages(cfg, today) {
+    if (!cfg.show_messages) return [];
+    var list = [], i, m = cfg.messages || [];
+    for (i = 0; i < m.length; i++) if (messageStatus(m[i], today) === 'live') list.push(m[i]);
+    list.sort(function (a, b) { return (b.priority || 2) - (a.priority || 2); });
+    return list.map(function (x) { return { id: x.id || ('p' + i), kind: x.kind, title: x.title, content: x.content || '' }; });
+  }
+  function displayName(full, format) {
+    var parts = String(full || '').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length || format === 'anonymous') return 'Cliente';
+    if (format === 'first' || parts.length === 1) return parts[0];
+    var last = parts[parts.length - 1].charAt(0).toUpperCase();
+    if (format === 'initials') return parts[0].charAt(0).toUpperCase() + '. ' + last + '.';
+    return parts[0] + ' ' + last + '.';
+  }
+  /** Dados ILUSTRATIVOS para a prévia do painel (nenhum dado real de cliente): usa só a configuração em edição. */
+  function sample(cfg, now, publicUrl, establishment) {
+    var base = toMin(now.hhmm) || 600, step = function (n) { var m = (Math.ceil(base / 20) + n) * 20; return two(Math.floor(m / 60) % 24) + ':' + two(m % 60); };
+    var fmt = cfg.name_format, mk = function (a, b, name, c) { return { start_time: a, end_time: b, status: c ? 'confirmed' : 'scheduled', name: displayName(name, fmt), service: cfg.show_service ? 'Corte + barba' : '' }; };
+    var cur = mk(step(-1), step(0), 'Lucas Silva', false);
+    return {
+      v: 1, date: now.date, version: 'preview',
+      establishment: { name: cfg.show_professional ? ((establishment && establishment.name) || 'Seu nome') : '', subtitle: cfg.show_professional ? ((establishment && establishment.subtitle) || '') : '', logo_url: cfg.show_logo ? ((establishment && establishment.logo_url) || '') : '' },
+      display: { next: cfg.show_next, queue: cfg.show_queue, free: cfg.show_free, countdown: cfg.show_countdown, service: cfg.show_service, qr: cfg.show_qr, sound: false },
+      welcome: cfg.show_welcome ? cfg.welcome_text : '', messages: visibleMessages(cfg, now.date),
+      state: { kind: 'next', reason: '', message: '', returns_at: '', opens_at: '', next_opening: null },
+      current: cfg.show_next ? cur : null, next: cfg.show_next ? mk(step(1), step(2), 'Marcos Almeida', true) : null,
+      queue: cfg.show_queue ? [{ start_time: step(3), status: 'scheduled', name: displayName('João Pereira', fmt) }, { start_time: step(4), status: 'confirmed', name: displayName('Carlos Souza Lima', fmt) }] : [],
+      grid: cfg.show_free ? [{ t: step(5), s: 'free' }, { t: step(6), s: 'free' }, { t: step(7), s: 'free' }, { t: step(8), s: 'free' }] : [],
+      free_count: cfg.show_free ? 4 : 0, full: false, reference: { duration: 30, mixed: false },
+      public_url: cfg.show_qr ? (publicUrl || '') : '', next_change_time: ''
+    };
+  }
+
+  function create(rootEl, options) {
+    options = options || {};
+    var stats = { renders: 0, qr: 0 }, sig = {}, state = { page: { upcoming: 0, free: 0 }, pages: { upcoming: 1, free: 1 }, lastUrl: null, mode: 'boot' };
+    var r = {};
+    rootEl.textContent = '';
+    rootEl.className = (rootEl.className.replace(/\btv\b|\btv-preview\b/g, '') + ' tv' + (options.preview ? ' tv-preview' : '')).replace(/\s+/g, ' ').trim();
+
+    function card(cls, title) {
+      var c = el('section', 'tv-card ' + cls), h = el('div', 'tv-card-h'), t = el('span', 'tv-card-t', title);
+      h.appendChild(t); c.appendChild(h); c.hidden = true;
+      return { node: c, head: h, title: t, extra: null };
+    }
+    // cabeçalho
+    var head = el('header', 'tv-head'), brand = el('div', 'tv-brand'), names = el('div', 'tv-names'), when = el('div', 'tv-when');
+    r.logoSlot = el('span', 'tv-logo-slot'); r.name = el('div', 'tv-name'); r.sub = el('div', 'tv-sub');
+    names.appendChild(r.name); names.appendChild(r.sub); brand.appendChild(r.logoSlot); brand.appendChild(names);
+    r.clock = el('div', 'tv-clock'); r.clock.setAttribute('data-role', 'clock'); r.date = el('div', 'tv-date');
+    r.sync = el('div', 'tv-sync'); if (options.syncId) r.sync.id = options.syncId; r.sync.setAttribute('role', 'status'); r.sync.setAttribute('aria-live', 'polite');
+    r.syncIcon = el('span', 'tv-sync-i'); r.syncIcon.setAttribute('aria-hidden', 'true'); r.syncText = el('span', 'tv-sync-t'); r.sync.appendChild(r.syncIcon); r.sync.appendChild(r.syncText);
+    r.chip = el('span', 'tv-chip');
+    var meta = el('div', 'tv-meta'); meta.appendChild(r.chip); meta.appendChild(r.sync);
+    when.appendChild(r.clock); when.appendChild(r.date); when.appendChild(meta);
+    head.appendChild(brand); head.appendChild(when);
+    // corpo
+    r.main = el('main', 'tv-main'); r.colA = el('div', 'tv-col'); r.colB = el('div', 'tv-col');
+    r.now = card('tv-hero', 'Horário atual na agenda'); r.now.node.setAttribute('data-role', 'now-card');
+    r.heroTime = el('div', 'tv-hero-time'); r.heroName = el('div', 'tv-hero-name'); r.heroTitle = el('div', 'tv-hero-title'); r.heroLines = el('div', 'tv-hero-lines');
+    [r.heroTime, r.heroName, r.heroTitle, r.heroLines].forEach(function (n) { r.now.node.appendChild(n); });
+    r.up = card('tv-up', 'Próximos atendimentos'); r.up.node.setAttribute('data-role', 'queue-card');
+    r.upList = el('div', 'tv-list'); r.upList.setAttribute('data-role', 'queue'); r.upEmpty = el('p', 'tv-empty', 'Nenhum atendimento reservado.'); r.upEmpty.hidden = true;
+    r.up.node.appendChild(r.upList); r.up.node.appendChild(r.upEmpty);
+    r.free = card('tv-free', 'Horários disponíveis'); r.free.node.setAttribute('data-role', 'grid-card');
+    r.freeNote = el('p', 'tv-note'); r.freeNote.hidden = true; r.freeList = el('div', 'tv-chips'); r.freeList.setAttribute('data-role', 'grid'); r.freeRef = el('p', 'tv-ref'); r.freeRef.hidden = true;
+    r.free.node.appendChild(r.freeNote); r.free.node.appendChild(r.freeList); r.free.node.appendChild(r.freeRef);
+    r.qr = card('tv-qr', 'Agende pelo celular'); r.qr.node.setAttribute('data-role', 'qr-card');
+    r.qrCanvas = el('canvas', 'tv-qr-canvas'); r.qrCanvas.setAttribute('role', 'img'); r.qrCanvas.setAttribute('aria-label', 'QR Code da página pública de agendamento');
+    r.qrCap = el('p', 'tv-qr-cap', 'Aponte a câmera do celular'); r.qr.node.appendChild(r.qrCanvas); r.qr.node.appendChild(r.qrCap);
+    r.colA.appendChild(r.now.node); r.colA.appendChild(r.up.node); r.colB.appendChild(r.free.node); r.colB.appendChild(r.qr.node);
+    r.main.appendChild(r.colA); r.main.appendChild(r.colB);
+    // mensagens
+    r.strip = el('div', 'tv-strip'); r.strip.setAttribute('data-role', 'strip'); r.strip.hidden = true;
+    r.tag = el('div', 'tv-tag'); r.msgT = el('div', 'tv-msg-t'); r.msgC = el('div', 'tv-msg-c');
+    r.strip.appendChild(r.tag); r.strip.appendChild(r.msgT); r.strip.appendChild(r.msgC);
+    // aviso de tela cheia (substitui o corpo: carregando, acesso revogado, etc.)
+    r.notice = el('div', 'tv-notice'); r.noticeT = el('strong', 'tv-notice-t'); r.noticeD = el('span', 'tv-notice-d'); r.notice.appendChild(r.noticeT); r.notice.appendChild(r.noticeD); r.notice.hidden = true;
+    r.foot = el('footer', 'tv-foot'); r.controls = el('div', 'tv-controls'); r.foot.appendChild(r.controls);
+    r.ribbon = el('div', 'tv-ribbon', 'Prévia com dados ilustrativos'); r.ribbon.hidden = !options.preview;
+    r.view = el('div', 'tv-view'); r.view.appendChild(head); r.view.appendChild(r.main); r.view.appendChild(r.strip); r.view.appendChild(r.notice);
+    rootEl.appendChild(r.view); rootEl.appendChild(r.foot); rootEl.appendChild(r.ribbon);
+
+    function changed(key, value) { if (sig[key] === value) return false; sig[key] = value; stats.renders++; return true; }
+
+    function renderBrand(e) {
+      var s = [e.logo_url, e.name, e.subtitle].join('|');
+      if (!changed('brand', s)) return;
+      setText(r.name, e.name || ''); setText(r.sub, e.subtitle || ''); r.sub.hidden = !e.subtitle; r.name.hidden = !e.name;
+      r.logoSlot.textContent = '';
+      if (e.logo_url) {
+        var img = el('img', 'tv-logo'); img.alt = ''; img.referrerPolicy = 'no-referrer';
+        img.onerror = function () { if (img.parentNode) img.parentNode.removeChild(img); };
+        img.src = e.logo_url; r.logoSlot.appendChild(img);
+      }
+    }
+    function renderHero(h) {
+      var s = JSON.stringify(h);
+      if (!changed('hero', s)) return;
+      r.now.node.setAttribute('data-k', h.kind); setText(r.now.title, h.label);
+      setText(r.heroTime, h.time); r.heroTime.hidden = !h.time;
+      setText(r.heroName, h.name); r.heroName.hidden = !h.name;
+      setText(r.heroTitle, h.title); r.heroTitle.hidden = !h.title;
+      r.heroLines.textContent = '';
+      var all = h.lines.concat(h.meta), i;
+      for (i = 0; i < all.length; i++) r.heroLines.appendChild(el('div', i < h.lines.length ? 'tv-hero-line' : 'tv-hero-meta', all[i]));
+    }
+    function renderUpcoming(list, show, emptyOk) {
+      var s = JSON.stringify([list, show, emptyOk]);
+      if (!changed('up', s)) return;
+      r.up.node.hidden = !show; r.upList.textContent = '';
+      for (var i = 0; i < list.length; i++) {
+        var row = el('div', 'tv-row'); row.appendChild(el('b', '', list[i].t)); row.appendChild(el('span', '', list[i].n));
+        if (list[i].c) row.appendChild(el('i', '', '✓ Confirmado'));
+        r.upList.appendChild(row);
+      }
+      r.upEmpty.hidden = !(show && !list.length && emptyOk);
+      state.page.upcoming = 0;
+    }
+    function renderFree(d, free, show) {
+      var ref = d.reference && d.reference.mixed && d.reference.duration ? 'Horários para o serviço mais curto (' + d.reference.duration + ' min). Escolha o serviço ao agendar.' : '';
+      var note = !free.length ? (d.full ? 'Agenda preenchida: todos os horários restantes estão reservados.' : 'Sem horários livres no momento.') : '';
+      var s = JSON.stringify([free, show, ref, note, d.free_count]);
+      if (!changed('free', s)) return;
+      r.free.node.hidden = !show; setText(r.free.title, free.length ? 'Horários disponíveis · ' + plural(d.free_count || free.length, 'livre', 'livres') : 'Horários disponíveis');
+      setText(r.freeNote, note); r.freeNote.hidden = !note; setText(r.freeRef, ref); r.freeRef.hidden = !ref || !free.length;
+      r.freeList.textContent = '';
+      for (var i = 0; i < free.length; i++) r.freeList.appendChild(el('span', 'tv-chip-slot', free[i]));
+      state.page.free = 0;
+    }
+    function renderQr(url, show) {
+      var ok = show && !!url && /^https?:\/\//i.test(url);
+      if (!changed('qr', (ok ? url : '') + '|' + (show ? 1 : 0))) return;
+      if (!ok) { r.qr.node.hidden = true; state.lastUrl = null; return; }
+      if (state.lastUrl !== url) { // gera só quando o endereço muda; sincronizações sem mudança nunca redesenham
+        var drawn = root.TvQr && root.TvQr.draw(r.qrCanvas, url, 360);
+        state.lastUrl = drawn ? url : null; if (drawn) stats.qr++;
+        r.qr.node.hidden = !drawn;
+      } else r.qr.node.hidden = false;
+    }
+    function renderMessage(m) {
+      var s = m ? m.tag + '|' + m.title + '|' + m.content : '';
+      if (!changed('msg', s)) return;
+      r.strip.hidden = !m;
+      if (!m) return;
+      setText(r.tag, m.tag); r.tag.hidden = !m.tag; setText(r.msgT, m.title); setText(r.msgC, m.content); r.msgC.hidden = !m.content;
+      r.strip.className = 'tv-strip is-fresh'; // reinicia o fade (CSS desligado com prefers-reduced-motion)
+      if (root.requestAnimationFrame) root.requestAnimationFrame(function () { r.strip.className = 'tv-strip'; }); else r.strip.className = 'tv-strip';
+    }
+    function setSync(sync) {
+      sync = sync || { state: '', text: '' };
+      if (!changed('sync', sync.state + '|' + sync.text)) return;
+      r.sync.setAttribute('data-k', sync.state || 'idle'); setText(r.syncText, sync.text || ''); r.sync.hidden = !sync.text;
+    }
+    function setColumns() {
+      var a = !r.now.node.hidden || !r.up.node.hidden, b = !r.free.node.hidden || !r.qr.node.hidden;
+      r.colA.hidden = !a; r.colB.hidden = !b; r.main.setAttribute('data-cols', a && b ? '2' : '1');
+      r.main.hidden = !(a || b);
+    }
+    function showNotice(title, text) {
+      state.mode = 'notice';
+      if (changed('notice', title + '|' + text)) { setText(r.noticeT, title); setText(r.noticeD, text); }
+      r.notice.hidden = false; r.main.hidden = true; r.strip.hidden = true;
+      sig.hero = sig.up = sig.free = sig.qr = sig.msg = null; // volta a montar tudo quando houver dados
+      r.now.node.hidden = r.up.node.hidden = r.free.node.hidden = r.qr.node.hidden = true;
+    }
+
+    /**
+     * model: { data, now, sync:{state,text}, message:{tag,title,content}|null, hidePrivate:bool, notice:{title,text}|null }
+     * hidePrivate = dados antigos demais: oculta nomes e vagas, mantém identificação institucional, relógio, QR e mensagens.
+     */
+    function update(model) {
+      var d = model.data, now = model.now;
+      setSync(model.sync);
+      if (changed('clock', now.hhmm)) setText(r.clock, now.hhmm);
+      if (changed('date', now.dateLabel)) setText(r.date, now.dateLabel);
+      if (model.notice) { showNotice(model.notice.title, model.notice.text); return; }
+      if (!d) { showNotice('Carregando agenda…', ''); return; }
+      r.notice.hidden = true; state.mode = 'live';
+      renderBrand(d.establishment || {});
+      var disp = d.display || {}, hide = !!model.hidePrivate, dv = derive(d, now);
+      if (hide) {
+        r.now.node.hidden = false;
+        renderHero({ kind: 'stale', label: 'Agenda', time: '', name: '', title: 'Atualizando informações', lines: ['Aguardando reconexão para exibir a agenda.'], meta: [] });
+        renderUpcoming([], false, false); renderFree(d, [], false);
+        setText(r.chip, ''); r.chip.hidden = true;
+      } else {
+        r.now.node.hidden = false; renderHero(dv.hero);
+        var showUp = !!(disp.next || disp.queue) && (dv.upcoming.length > 0 || dv.open);
+        renderUpcoming(dv.upcoming, showUp, dv.open);
+        renderFree(d, dv.free, !!disp.free && d.state.kind !== 'closed'); // fechado: o card "horário atual" já explica o motivo
+        r.chip.hidden = false; r.chip.setAttribute('data-k', dv.chip.k); setText(r.chip, dv.chip.t);
+      }
+      renderQr(d.public_url, disp.qr !== false);
+      renderMessage(model.message || null);
+      r.main.setAttribute('data-hidden', hide ? '1' : '0');
+      setColumns();
+      r.view.setAttribute('data-k', hide ? 'stale' : (d.state && d.state.kind) || '');
+    }
+
+    /** Esconde o que não cabe e agrupa em páginas (alternância automática), sem rolagem. */
+    function paginate(list, key, headNode) {
+      var kids = list.children, i, from, n, box;
+      for (i = 0; i < kids.length; i++) kids[i].style.display = '';
+      var old = headNode.querySelector('.tv-page'); if (old) headNode.removeChild(old);
+      if (!kids.length || list.parentNode.hidden || list.scrollHeight <= list.clientHeight + 1) { state.pages[key] = 1; state.page[key] = 0; return; }
+      // mede cada página a partir do seu primeiro item: itens de larguras diferentes quebram em linhas diferentes
+      var starts = []; from = 0;
+      while (from < kids.length) {
+        starts.push(from);
+        for (i = 0; i < kids.length; i++) kids[i].style.display = i < from ? 'none' : '';
+        box = list.getBoundingClientRect(); n = 0;
+        for (i = from; i < kids.length; i++) { if (kids[i].getBoundingClientRect().bottom - box.top > box.height + 1) break; n++; }
+        from += Math.max(1, n);
+      }
+      state.pages[key] = starts.length;
+      if (state.page[key] >= starts.length) state.page[key] = 0;
+      var a = starts[state.page[key]], z = state.page[key] + 1 < starts.length ? starts[state.page[key] + 1] : kids.length;
+      for (i = 0; i < kids.length; i++) kids[i].style.display = (i >= a && i < z) ? '' : 'none';
+      headNode.appendChild(el('span', 'tv-page', (state.page[key] + 1) + '/' + starts.length));
+    }
+    function layout() { paginate(r.upList, 'upcoming', r.up.head); paginate(r.freeList, 'free', r.free.head); }
+    function rotatePages() {
+      var moved = false;
+      ['upcoming', 'free'].forEach(function (k) { if (state.pages[k] > 1) { state.page[k] = (state.page[k] + 1) % state.pages[k]; moved = true; } });
+      if (moved) layout();
+      return moved;
+    }
+    /** Tamanho-base da tipografia a partir da PRÓPRIA caixa (tela inteira na TV, quadro 16:9 na prévia). Tudo no CSS está em em. */
+    function fit() {
+      var w = rootEl.clientWidth, h = rootEl.clientHeight; if (!w || !h) return;
+      var portrait = w / h < 1.15, px = portrait ? Math.min(w / 34, h / 62) : Math.min(w / 68.5, h / 38.5);
+      var o = portrait ? 'portrait' : 'landscape'; if (rootEl.getAttribute('data-orient') !== o) rootEl.setAttribute('data-orient', o);
+      var v = (Math.round(px * 100) / 100) + 'px';
+      if (rootEl.style.fontSize !== v) rootEl.style.fontSize = v;
+      layout();
+    }
+    return { update: update, layout: layout, fit: fit, rotatePages: rotatePages, controls: r.controls, root: rootEl,
+      pageCount: function () { return Math.max(state.pages.upcoming, state.pages.free); }, stats: function () { return { renders: stats.renders, qr: stats.qr }; } };
+  }
+
+  root.TvView = { create: create, derive: derive, nowFrom: nowFrom, nowFromDevice: nowFromDevice, sample: sample, visibleMessages: visibleMessages, messageStatus: messageStatus, displayName: displayName, durationText: durationText };
+})(typeof window !== 'undefined' ? window : this);
+</script>

@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="light">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <title>Gestão da plataforma</title>
+  <?!= include_('Styles') ?>
+  <?!= include_('SuperadminStyles') ?>
+</head>
+<body>
+  <div id="superadmin-app" class="sa-shell"></div>
+  <script>window.__APP_IDENTITY__ = <?!= identityJson ?>; document.documentElement.dataset.appRelease = window.__APP_IDENTITY__.release_id || 'unconfigured';</script>
+  <?!= include_('Transport') ?>
+  <?!= include_('MarkdownVendor') ?>
+  <?!= include_('MarkdownRenderer') ?>
+  <?!= include_('SuperadminClient') ?>
+</body>
+</html>

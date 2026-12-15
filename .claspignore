@@ -1,0 +1,31 @@
+# Nada de desenvolvimento, teste, backup, documentação ou credencial vai para o Apps Script.
+tests/**
+.github/**
+node_modules/**
+package.json
+package-lock.json
+.clasp.json
+.git/**
+*.zip
+*.log
+*.txt
+*.md
+# PWA / Cloudflare Worker: nada disso roda no Apps Script
+frontend/**
+worker/**
+scripts/**
+dist/**
+docs/**
+backups/**
+pacotes/**
+wrangler.jsonc
+.wrangler/**
+.wrangler-dry-run/**
+.dev.vars
+.dev.vars.*
+*.mjs
+*.tar.gz
+*.sha256
+dist-meta/**
+dist-test/**
+.dev.vars.example

@@ -1,0 +1,315 @@
+<script>
+/**
+ * TvClient.html — Modo TV (somente leitura): chave de acesso, sincronização e relógio/rotação locais. A tela em si é do TvView.
+ *
+ * Sincronização (uma única rotina, sem timers duplicados):
+ *  - UMA requisição em andamento por vez (apiGetTvDashboardData com a versão conhecida → "unchanged" quando nada mudou). Eventos que chegam
+ *    durante a requisição viram, no máximo, UMA nova consulta imediata ao terminar. google.script.run não cancela: um vigia de 45 s descarta
+ *    a requisição travada e respostas atrasadas/obsoletas são ignoradas (geração + relógio do servidor).
+ *  - Intervalo normal ≈ 30 s com ±10% de jitter (várias TVs não consultam no mesmo segundo). Falha: backoff exponencial com jitter
+ *    (entre 30 s e min(5 min, 30 s·2^n)); volta ao normal na primeira resposta boa. Resposta de limite (RATE_LIMIT/BUSY): espera ≥ 60 s.
+ *  - Aba oculta: nenhuma consulta periódica; ao voltar (visibilitychange/focus/pageshow/online) UMA consulta, deduplicada.
+ *  - Relógio, contagem, rotação de mensagens e de páginas são locais (zero requisições). Nova consulta só ao cruzar a próxima fronteira
+ *    informada pelo servidor (next_change_time) ou a virada do dia.
+ *  - Dados antigos: após stale_s aparece "Dados desatualizados"; após hide_s nomes e vagas são ocultados (fica a identificação institucional).
+ *    Chave recusada (403/404) = revogada: apaga a chave do aparelho, limpa os dados e para tudo.
+ * Nada de dados de clientes é gravado no navegador (só a chave de acesso). Sintaxe conservadora (sem ?. / ??) para Smart TVs antigas.
+ */
+(function () {
+  'use strict';
+  var POLL_MS = 30000, MAX_MS = 300000, LIMITED_MIN_MS = 60000, WATCHDOG_MS = 45000, MIN_GAP_MS = 2500, PAGES_MS = 8000;
+  var cfg = window.__TV__ || {}, slug = String(cfg.slug || ''), STORE = 'agenda_tv_' + slug;
+  var rootEl = document.getElementById('tv');
+  var view = window.TvView.create(rootEl, { syncId: 'tv-sync' });
+  var S = {
+    key: '', data: null, version: '', offsetMs: 0, utcOffMin: 0, clockKnown: false, lastServerMs: 0, lastOkAt: 0, lastOkLabel: '', lastAttemptAt: 0,
+    failures: 0, fatal: false, inflight: false, queued: false, gen: 0, pollCount: 0, boundaryDone: '', msgIdx: 0, msgKey: '', paused: false,
+    offline: false, audio: null, played: {}, soundBtn: null, fsBtn: null, pauseBtn: null, lastRenders: -1, stopped: false, keySource: '', limited: false, notBefore: 0
+  };
+  var T = {}, L = [];
+
+  /* ---------- timers e listeners rastreados (limpeza garantida) ---------- */
+  function setT(name, fn, ms) { clearTimeout(T[name]); T[name] = setTimeout(function () { T[name] = 0; fn(); }, ms); }
+  function clearT(name) { clearTimeout(T[name]); T[name] = 0; }
+  function on(target, type, fn) { target.addEventListener(type, fn); L.push([target, type, fn]); }
+  function stop() {
+    S.stopped = true;
+    for (var k in T) if (T.hasOwnProperty(k)) clearTimeout(T[k]);
+    T = {};
+    for (var i = 0; i < L.length; i++) L[i][0].removeEventListener(L[i][1], L[i][2]);
+    L = [];
+  }
+
+  /* ---------- chave de acesso (credencial exclusiva e revogável; vem no fragmento da URL, que não é enviado a servidores) ----------
+   * Prioridade: 1) fragmento #tv= recebido agora (google.script.url.getLocation no Apps Script; location.hash fora dele); 2) credencial já
+   * guardada neste aparelho (localStorage → sessionStorage). Um fragmento recebido SEMPRE vence a credencial guardada; se estiver malformado
+   * a TV mostra "link inválido" e NÃO volta silenciosamente para a credencial antiga. A chave nunca vai para log, diagnóstico ou mensagem.
+   * Só retiramos o fragmento da barra de endereço se a chave ficou guardada: sem armazenamento disponível ele é o único meio de sobreviver
+   * a uma atualização da página. */
+  var KEY_RE = /^[a-f0-9]{128}$/, LOC_TIMEOUT_MS = 4000;
+  function tvFromHash(hash) {
+    try { return new URLSearchParams(String(hash || '').replace(/^#/, '')).get('tv') || ''; } catch (_) { return ''; }
+  }
+  function readKey() {
+    return new Promise(function (resolve) {
+      var done = false, timer = 0;
+      var accept = function (apiHash) {
+        if (done) return; done = true; clearTimeout(timer);
+        var fromLink = tvFromHash(apiHash) || tvFromHash(location.hash);
+        if (fromLink) {
+          if (!KEY_RE.test(fromLink)) { S.keySource = 'invalid'; resolve(''); return; }
+          var kept = save(fromLink);
+          S.keySource = 'link';
+          if (kept) {
+            try { if (window.google && google.script && google.script.history && google.script.history.replace) google.script.history.replace({}, { page: 'tv', p: slug }, ''); } catch (_) {}
+            try { if (location.hash) history.replaceState(history.state, '', location.pathname + location.search); } catch (_) {}
+          }
+          resolve(fromLink); return;
+        }
+        var stored = load(); S.keySource = stored ? 'stored' : 'none';
+        resolve(stored);
+      };
+      timer = setTimeout(function () { accept(''); }, LOC_TIMEOUT_MS); // getLocation nunca respondeu: segue com o que houver
+      try {
+        if (window.google && google.script && google.script.url && google.script.url.getLocation) google.script.url.getLocation(function (r) { accept(r && r.hash); });
+        else accept('');
+      } catch (_) { accept(''); }
+    });
+  }
+  /** Guarda a chave deste profissional. Devolve true se ficou guardada. Remove credenciais de OUTROS profissionais deste aparelho (troca de profissional). */
+  function save(key) {
+    var ok = false;
+    try { localStorage.setItem(STORE, key); ok = localStorage.getItem(STORE) === key; } catch (_) {}
+    if (!ok) { try { sessionStorage.setItem(STORE, key); ok = sessionStorage.getItem(STORE) === key; } catch (_) {} }
+    if (ok) dropOthers();
+    return ok;
+  }
+  function dropOthers() {
+    ['localStorage', 'sessionStorage'].forEach(function (name) {
+      try {
+        var st = window[name]; // o próprio acesso pode lançar exceção (armazenamento bloqueado)
+        var del = [], i, k;
+        for (i = 0; i < st.length; i++) { k = st.key(i); if (k && k.indexOf('agenda_tv_') === 0 && k !== STORE) del.push(k); }
+        for (i = 0; i < del.length; i++) st.removeItem(del[i]);
+      } catch (_) {}
+    });
+  }
+  function load() {
+    var v = '';
+    try { v = localStorage.getItem(STORE) || ''; } catch (_) {}
+    if (!KEY_RE.test(v)) { try { v = sessionStorage.getItem(STORE) || ''; } catch (_) { v = ''; } }
+    return KEY_RE.test(v) ? v : '';
+  }
+  function forget() { try { localStorage.removeItem(STORE); } catch (_) {} try { sessionStorage.removeItem(STORE); } catch (_) {} }
+
+  /* ---------- tempo ---------- */
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  function nowModel() {
+    if (!S.clockKnown) return { hhmm: '', min: 0, date: '', dateLabel: '' }; // sem hora do servidor não se exibe hora nenhuma
+    return window.TvView.nowFrom(new Date(Date.now() + S.offsetMs + S.utcOffMin * 60000));
+  }
+  function policy() { var p = (S.data && S.data.sync) || {}; return { stale: (p.stale_s || 150) * 1000, hide: (p.hide_s || 600) * 1000 }; }
+  function age() { return S.lastOkAt ? Date.now() - S.lastOkAt : 0; }
+
+  /* ---------- estado de sincronização (somente fatos confirmados) ---------- */
+  function syncModel() {
+    if (S.fatal) return { state: 'revoked', text: 'Acesso revogado' };
+    var p = policy();
+    if (!S.lastOkAt) return { state: S.failures || S.offline ? 'offline' : 'syncing', text: S.failures || S.offline ? 'Conexão indisponível. Tentando novamente…' : 'Sincronizando…' };
+    if (S.offline || S.failures) return { state: 'offline', text: 'Conexão indisponível · dados de ' + S.lastOkLabel };
+    if (S.inflight && age() > p.stale) return { state: 'syncing', text: 'Sincronizando…' };
+    if (age() > p.stale) return { state: 'stale', text: 'Dados desatualizados · última sincronização ' + S.lastOkLabel };
+    return { state: 'ok', text: 'Sincronizado · ' + S.lastOkLabel };
+  }
+
+  /* ---------- sincronização ---------- */
+  function rpc(version) {
+    return window.AgendaTransport.invoke('apiGetTvDashboardData', [slug, S.key, version || '']).then(
+      function (res) { if (res && res.ok) return res.data; throw { code: (res && res.error && res.error.code) || 'ERROR', message: (res && res.error && res.error.message) || '' }; },
+      function (failure) { throw { code: failure && failure.code === 'ENV' ? 'ENV' : 'NETWORK', message: 'Sem conexão.' }; });
+  }
+  function backoffMs() {
+    var ceil = Math.min(MAX_MS, POLL_MS * Math.pow(2, S.failures));
+    return POLL_MS + Math.random() * (ceil - POLL_MS);
+  }
+  // Intervalo normal informado pelo servidor (30 s com o local aberto; 120 s fechado), limitado a 30 s–5 min; sem informação, 30 s.
+  function pollBaseMs() { var p = Number(S.data && S.data.sync && S.data.sync.poll_s); return p >= 30 && p <= 300 ? p * 1000 : POLL_MS; }
+  function normalMs() { return pollBaseMs() * (0.9 + Math.random() * 0.2); }
+  function schedule(ms) { if (!S.fatal && !S.stopped) setT('poll', function () { poll(false); }, ms); }
+  function pollSoon() { setT('soon', function () { poll(false); }, 200); } // junta rajadas de visibilitychange + focus + online
+
+  function poll(force) {
+    clearT('poll');
+    if (S.fatal || S.stopped || !S.key) return;
+    if (document.hidden) return; // retomado por visibilitychange
+    if (S.inflight) { S.queued = true; return; }
+    var now = Date.now();
+    if (S.notBefore && now < S.notBefore) { schedule(S.notBefore - now + 50); return; } // limite do servidor: foco/visibilidade/relógio não furam a espera
+    if (!force && now - S.lastAttemptAt < MIN_GAP_MS) { schedule(MIN_GAP_MS - (now - S.lastAttemptAt) + 50); return; }
+    S.lastAttemptAt = now; S.inflight = true; S.pollCount++;
+    var id = ++S.gen;
+    setT('watchdog', function () { if (S.inflight && id === S.gen) { S.gen++; S.inflight = false; failed(); } }, WATCHDOG_MS);
+    if (S.failures || !S.lastOkAt) renderSync();
+    rpc(S.version).then(function (data) { if (id === S.gen) succeeded(data); }, function (err) { if (id === S.gen) rejected(err); });
+  }
+  function succeeded(data) {
+    clearT('watchdog'); S.inflight = false;
+    try {
+      var received = Date.now();
+      if (data && data.server) {
+        var serverMs = Number(data.server.now_ms);
+        if (S.lastServerMs && serverMs < S.lastServerMs) { schedule(normalMs()); return; } // resposta mais antiga que a já aplicada: descarta
+        S.lastServerMs = serverMs; S.offsetMs = serverMs - received; S.utcOffMin = Number(data.server.utc_offset_min) || 0; S.clockKnown = true;
+      }
+      S.failures = 0; S.limited = false; S.notBefore = 0; S.offline = false; S.lastOkAt = received; S.lastOkLabel = nowModel().hhmm;
+      if (data && !data.unchanged) { S.data = data; S.version = data.version || ''; S.boundaryDone = ''; syncMessageIndex(); }
+      renderAll();
+    } catch (_) { /* nunca deixa o laço morrer por erro de renderização */ }
+    if (S.queued) { S.queued = false; poll(true); } else schedule(normalMs());
+  }
+  function rejected(err) {
+    clearT('watchdog'); S.inflight = false;
+    var code = err && err.code;
+    if (code === 'FORBIDDEN' || code === 'NOT_FOUND' || code === 'UNAUTHORIZED') { revoke(); return; }
+    failed(code === 'RATE_LIMIT' || code === 'BUSY'); // limite/servidor ocupado: nunca insiste antes de uma janela inteira (≥ 60 s)
+  }
+  function failed(limited) {
+    S.failures = Math.min(S.failures + 1, 6); S.queued = false; S.limited = !!limited;
+    var wait = limited ? Math.max(backoffMs(), LIMITED_MIN_MS * (0.9 + Math.random() * 0.2)) : backoffMs();
+    S.notBefore = limited ? Date.now() + wait : 0;
+    renderAll(); schedule(wait);
+  }
+  function revoke() {
+    S.fatal = true; forget(); S.data = null; S.version = '';
+    for (var k in T) if (T.hasOwnProperty(k)) clearTimeout(T[k]);
+    T = {}; renderAll();
+  }
+
+  /* ---------- mensagens (rotação local) ---------- */
+  function items() {
+    var d = S.data, out = [], i;
+    if (!d) return out;
+    if (d.welcome) out.push({ key: 'w:' + d.welcome, tag: '', title: d.welcome, content: '' });
+    for (i = 0; i < (d.messages || []).length; i++) { var m = d.messages[i]; out.push({ key: 'm:' + m.id, tag: m.kind === 'promo' ? 'Promoção' : 'Aviso', title: m.title, content: m.content || '' }); }
+    return out;
+  }
+  function syncMessageIndex() { // mantém a mensagem em exibição quando o conjunto muda; não reinicia a rotação em sincronização sem alteração
+    var list = items(), i;
+    S.msgIdx = 0;
+    for (i = 0; i < list.length; i++) if (list[i].key === S.msgKey) { S.msgIdx = i; break; }
+    S.msgKey = list.length ? list[S.msgIdx].key : '';
+  }
+  function currentMessage() { var l = items(); return l.length ? l[S.msgIdx % l.length] : null; }
+  function ensureMessageTimer() {
+    var l = items();
+    if (l.length < 2 || S.paused || document.hidden || S.fatal || S.stopped) { clearT('msg'); return; }
+    if (T.msg) return;
+    var cur = l[S.msgIdx % l.length], ms = Math.max(10000, Math.min(15000, 9000 + (cur.title.length + cur.content.length) * 60)); // 10–15 s conforme o tamanho
+    setT('msg', function () { var n = items().length; if (n > 1) { S.msgIdx = (S.msgIdx + 1) % n; S.msgKey = items()[S.msgIdx].key; renderAll(); } ensureMessageTimer(); }, ms);
+  }
+  function pagesTick() {
+    if (!document.hidden && !S.paused && !S.fatal && view.pageCount() > 1) view.rotatePages();
+    if (!S.stopped) setT('pages', pagesTick, PAGES_MS);
+  }
+
+  /* ---------- renderização ---------- */
+  function renderSync() { view.update({ data: S.data, now: nowModel(), sync: syncModel(), message: S.fatal ? null : currentMessage(), hidePrivate: hidePrivate(), notice: noticeFor() }); }
+  function hidePrivate() { return !!(S.data && S.lastOkAt && age() > policy().hide); }
+  function noticeFor() {
+    if (S.fatal) return { title: 'Acesso à TV indisponível', text: 'O link foi revogado ou é inválido. Peça um novo link ao profissional.' };
+    return S.data ? null : { title: 'Carregando agenda…', text: '' };
+  }
+  function renderAll() {
+    renderSync();
+    var renders = view.stats().renders;
+    if (renders !== S.lastRenders) { S.lastRenders = renders; view.layout(); } // reposiciona só quando algum componente mudou
+    rootEl.setAttribute('data-state', S.fatal ? 'revoked' : (S.data ? S.data.state.kind : 'loading'));
+    renderControls(); maybeChime(); ensureMessageTimer();
+  }
+
+  function renderControls() {
+    var d = S.data, wantSound = !!(d && d.display && d.display.sound), c = view.controls;
+    if (wantSound && !S.soundBtn) {
+      S.soundBtn = document.createElement('button'); S.soundBtn.className = 'tv-btn'; S.soundBtn.type = 'button'; S.soundBtn.textContent = 'Ativar som';
+      S.soundBtn.onclick = enableSound; c.appendChild(S.soundBtn);
+    }
+    if (S.soundBtn) S.soundBtn.hidden = !(wantSound && !S.audio);
+    var multi = items().length > 1 || view.pageCount() > 1;
+    if (multi && !S.pauseBtn) {
+      S.pauseBtn = document.createElement('button'); S.pauseBtn.className = 'tv-btn'; S.pauseBtn.type = 'button';
+      S.pauseBtn.onclick = function () { S.paused = !S.paused; clearT('msg'); renderAll(); };
+      c.appendChild(S.pauseBtn);
+    }
+    if (S.pauseBtn) { S.pauseBtn.hidden = !multi; S.pauseBtn.textContent = S.paused ? 'Retomar rotação' : 'Pausar rotação'; S.pauseBtn.setAttribute('aria-pressed', S.paused ? 'true' : 'false'); }
+    var canFs = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+    if (canFs && !S.fsBtn) {
+      S.fsBtn = document.createElement('button'); S.fsBtn.className = 'tv-btn'; S.fsBtn.type = 'button'; S.fsBtn.textContent = 'Tela cheia';
+      S.fsBtn.onclick = function () { var e = document.documentElement; try { (e.requestFullscreen || e.webkitRequestFullscreen).call(e); } catch (_) {} };
+      c.appendChild(S.fsBtn);
+    }
+    if (S.fsBtn) S.fsBtn.hidden = !!(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+
+  /* ---------- som (opcional, ativado por interação) ---------- */
+  function enableSound() {
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return;
+      S.audio = new Ctx(); if (S.audio.resume) S.audio.resume();
+      beep(660, 0, 0.15);
+    } catch (_) { S.audio = null; }
+    renderControls();
+  }
+  function beep(freq, at, len) {
+    var a = S.audio, o = a.createOscillator(), g = a.createGain(), t = a.currentTime + at;
+    o.type = 'sine'; o.frequency.value = freq; g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.3, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+    o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + len + 0.05);
+  }
+  function maybeChime() {
+    var d = S.data; if (!S.audio || !d || !d.display || !d.display.sound || !d.current) return;
+    var m = /^(\d{1,2}):(\d{2})$/.exec(d.current.start_time); if (!m) return;
+    var delay = nowModel().min - (Number(m[1]) * 60 + Number(m[2]));
+    if (delay < 0 || delay > 2) return; // só no horário (ou até 2 min depois), nunca para reservas antigas
+    var key = d.date + '|' + d.current.start_time + '|' + d.current.name;
+    if (S.played[key]) return;
+    S.played[key] = true;
+    try { beep(880, 0, 0.25); beep(660, 0.3, 0.35); } catch (_) {}
+  }
+
+  /* ---------- relógio local e fronteiras de estado ---------- */
+  function minuteTick() {
+    if (S.stopped) return;
+    var n = nowModel();
+    rootEl.setAttribute('data-shift', String(Math.floor((Date.now() + S.offsetMs) / 300000) % 4)); // evita desgaste de tela
+    if (S.data && S.clockKnown) {
+      var d = S.data, boundary = d.next_change_time, dateChanged = n.date !== d.date, tag = d.date + '|' + boundary + '|' + dateChanged;
+      if ((dateChanged || (boundary && n.hhmm >= boundary)) && S.boundaryDone !== tag) { S.boundaryDone = tag; poll(true); }
+    }
+    renderAll();
+    setT('minute', minuteTick, Math.max(1000, 60000 - (Date.now() + S.offsetMs) % 60000 + 250));
+  }
+
+  /* ---------- partida ---------- */
+  var fitNow = function () { view.fit(); };
+  function init() {
+    window.__TV_DIAG__ = function () { var t = 0, k; for (k in T) if (T.hasOwnProperty(k) && T[k]) t++; return { timers: t, listeners: L.length, polls: S.pollCount, inflight: S.inflight, failures: S.failures, view: view.stats(), paused: S.paused, keySource: S.keySource, limited: S.limited }; };
+    window.__TV_STOP__ = stop;
+    on(document, 'visibilitychange', function () {
+      if (document.hidden) { clearT('poll'); clearT('soon'); clearT('msg'); return; }
+      pollSoon(); ensureMessageTimer(); renderAll();
+    });
+    on(window, 'focus', pollSoon);
+    on(window, 'pageshow', pollSoon);
+    on(window, 'online', function () { S.offline = false; S.failures = 0; pollSoon(); renderAll(); });
+    on(window, 'offline', function () { S.offline = true; renderAll(); });
+    on(window, 'resize', function () { setT('fit', function () { fitNow(); }, 150); });
+    on(document, 'fullscreenchange', function () { renderControls(); setT('fit', fitNow, 150); });
+    view.fit(); renderAll();
+    readKey().then(function (key) {
+      S.key = key;
+      if (!key) { S.fatal = true; renderAll(); return; }
+      poll(true); minuteTick(); setT('pages', pagesTick, PAGES_MS);
+    });
+  }
+  init();
+})();
+</script>

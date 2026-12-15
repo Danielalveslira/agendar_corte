@@ -1,0 +1,22 @@
+# Backups, logs e pacotes locais
+*.zip
+*.log
+notas-databricks-waves-arquivo.txt
+node_modules/
+# Credenciais do clasp nunca são versionadas
+.clasp.json
+.clasprc.json
+# Capturas geradas pelos testes de navegador
+tests/browser/evidence/
+# Cloudflare / PWA: artefatos gerados e segredos locais
+dist/
+.wrangler/
+.wrangler-dry-run/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+backups/
+dist-meta/
+dist-test/
+# Pacotes gerados (npm run pacote:apps-script / pacote:transferencia)
+pacotes/

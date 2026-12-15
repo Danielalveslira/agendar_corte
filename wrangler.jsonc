@@ -1,0 +1,24 @@
+{
+  // Worker "agenda-de-cortes": gateway da API (BFF) + arquivos estáticos da PWA (Workers Static Assets). Plano gratuito, URL workers.dev.
+  // Segredos (GAS_API_URL, GAS_API_SIGNING_SECRET, GAS_API_KEY_ID) NÃO ficam aqui: ficam num arquivo privado FORA do projeto (npm run segredos) e vão junto da publicação com `wrangler deploy --secrets-file` (docs/GUIA_PUBLICACAO_PRODUCAO.md). Não use `wrangler secret put`.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agenda-de-cortes",
+  "account_id": "733c31e5582c7e0ac268943d2c5a7a5b",
+  "main": "worker/index.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // Só a API passa pelo Worker antes dos arquivos estáticos; /api/* inexistente responde JSON 404, nunca o HTML do app.
+    "run_worker_first": ["/api", "/api/*"]
+  },
+  // Logs: desligado por padrão (sem custo/cota a acompanhar). Diagnóstico em tempo real: npx wrangler tail agenda-de-cortes.
+  "observability": { "enabled": false },
+  "vars": {
+    "APP_ENVIRONMENT": "producao",
+    "APP_VERSION": "pwa-1"
+  }
+}

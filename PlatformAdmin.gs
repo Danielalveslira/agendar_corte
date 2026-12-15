@@ -1,0 +1,448 @@
+/** Read-only administration, professional notices and controlled activation. */
+const PlatformAdmin = (()=>{
+  const publicBefore=user=>user.role==='professional'&&user.status==='active'&&!!user.slug&&String(user.booking_visible||'').toLowerCase()!=='false';
+  function commercialSettings(context){
+    const settings=PlatformCommerce.settings(),beneficiaries=new Set();
+    const map=context?.contracts;
+    if(map&&typeof map.values==='function'){
+      for(const rows of map.values())for(const row of rows)if(row.kind==='promotion')beneficiaries.add(row.user_id);
+    }
+    settings.promotion_slots_available=beneficiaries.size<settings.promo_limit;
+    return settings;
+  }
+  const safeUser=(user,status,context,settings)=>{
+    const contracts=(context?.contracts&&typeof context.contracts.get==='function'?context.contracts.get(user.user_id):null)||[];
+    const offer=contracts.find(row=>row.kind==='promotion'&&row.status==='reserved');
+    const promoMonths=offer?Number(String(offer.plan||'').split(':')[1]):0;
+    const paidPromoMonths=offer?contracts.filter(row=>row.kind==='paid'&&String(row.plan||'').startsWith('promo:'+offer.id+':')&&row.status!=='reversed').length:0;
+    const expectedAmount=offer&&paidPromoMonths<promoMonths?Number(offer.amount_cents):(settings?.regular_amount_cents??null);
+    const hasPaidContract=contracts.some(row=>row.kind==='paid'&&['confirmed','ended','suspended'].includes(row.status));
+    const missing=user.role==='professional'&&typeof CommercialPolicy.missingProfileItems==='function'
+      ?CommercialPolicy.missingProfileItems(user,context):[];
+    return {user_id:user.user_id,name:user.name,email:user.email,phone:user.phone||'',role:user.role,
+    photo_url:user.photo_url||'',specialty:user.specialty||'',city:user.city||'',state:user.state||'',created_at:user.created_at||'',
+    platform_role:user.platform_role||'',
+    account_status:user.status||'active',
+    approval_status:user.approval_status||'pending',
+    approval_note:user.approval_note||'',
+    approval_at:user.approval_at||'',
+    payment_status:status.payment_state||(status.financial==='confirmed'?'confirmed':'pending'),
+    financial_status:status.financial,
+    commercial_cohort:user.commercial_cohort||'legacy',
+    booking_visible:String(user.booking_visible||'').toLowerCase()!=='false',
+    published:status.published,
+    publication_reason:status.reason,
+    profile_ready:user.role==='professional'?(status.profile_ready??CommercialPolicy.profileReady(user,context)):false,
+    missing_requirements:missing,
+    has_paid_contract:hasPaidContract,
+    has_trial:contracts.some(row=>row.kind==='trial'),has_promotion:contracts.some(row=>row.kind==='promotion'),
+    can_confirm_payment:expectedAmount!=null,
+    expected_amount_cents:expectedAmount,
+    suggested_end_date:context?.today&&typeof Utils?.addDays==='function'?Utils.addDays(context.today,29):'',
+    promotion_enabled:settings?.promo_enabled===true&&settings.promotion_slots_available===true};
+  };
+  /** Current contract ends inside the warning window and no continuous renewal is already scheduled. */
+  function expiringSoon_(userId,context,warningEnd){
+    const exp=CommercialPolicy.expiry((context.contracts&&context.contracts.get(userId))||[],context);
+    return !!exp.current&&!exp.renewed&&exp.end>=context.today&&exp.end<=warningEnd;
+  }
+  function page(items,number,size){
+    const limit=Math.min(50,Math.max(1,Number(size)||20)),current=Math.max(1,Number(number)||1);
+    return {items:items.slice((current-1)*limit,current*limit),page:current,total:items.length,pages:Math.max(1,Math.ceil(items.length/limit))};
+  }
+  function people(filters){
+    const f=filters&&typeof filters==='object'?filters:{};
+    const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+    const users=DB.readAll('USERS'),context=CommercialPolicy.context(users,true),settings=commercialSettings(context);
+    const query=String(f.query||'').trim().toLowerCase().slice(0,100);
+    const stateFilter=String(f.state||'').trim().toUpperCase().slice(0,2);
+    const cityFilter=norm(f.city).slice(0,80);
+    const queue=String(f.queue||'').trim();
+    const warningEnd=f.financial_status==='expiring'?Utils.addDays(context.today,PlatformCommerce.settings().warning_days):'';
+    const mapped=users.map(user=>safeUser(user,CommercialPolicy.status(user,context),context,settings));
+    const proQueueBase=mapped.filter(u=>u.role==='professional'&&u.account_status!=='archived');
+    const queueCounts={
+      pending:proQueueBase.filter(u=>u.approval_status==='pending').length,
+      payment_pending:proQueueBase.filter(u=>u.account_status==='active'&&!['confirmed','trial','exempt'].includes(u.financial_status)&&u.approval_status!=='rejected').length,
+      correction_requested:proQueueBase.filter(u=>u.approval_status==='correction_requested').length,
+      resubmitted:proQueueBase.filter(u=>u.approval_status==='resubmitted').length
+    };
+    const list=mapped
+      .filter(user=>!query||[user.name,user.email,user.phone,user.city].some(value=>String(value||'').toLowerCase().includes(query)))
+      .filter(user=>!f.role||user.role===f.role)
+      .filter(user=>!stateFilter||String(user.state||'').toUpperCase()===stateFilter)
+      .filter(user=>!cityFilter||norm(user.city).includes(cityFilter))
+      .filter(user=>!f.account_status||user.account_status===f.account_status)
+      .filter(user=>{
+        if(queue==='pending')return user.role==='professional'&&user.account_status!=='archived'&&user.approval_status==='pending';
+        if(queue==='payment_pending')return user.role==='professional'&&user.account_status==='active'&&!['confirmed','trial','exempt'].includes(user.financial_status)&&user.approval_status!=='rejected';
+        if(queue==='correction_requested')return user.role==='professional'&&user.account_status!=='archived'&&user.approval_status==='correction_requested';
+        if(queue==='resubmitted')return user.role==='professional'&&user.account_status!=='archived'&&user.approval_status==='resubmitted';
+        return !f.approval_status||user.approval_status===f.approval_status;
+      })
+      .filter(user=>{
+        if(f.financial_status==='expiring')return expiringSoon_(user.user_id,context,warningEnd);
+        return !f.financial_status||user.financial_status===f.financial_status;
+      })
+      .filter(user=>!f.start||user.created_at.slice(0,10)>=f.start)
+      .filter(user=>!f.end||user.created_at.slice(0,10)<=f.end);
+    const order=f.order==='oldest'?1:-1;
+    list.sort((a,b)=>order*a.created_at.localeCompare(b.created_at)||a.name.localeCompare(b.name,'pt-BR'));
+    return Object.assign(page(list,f.page,f.limit),{queue_counts:queueCounts});
+  }
+  function overview(compact){
+    const users=DB.readAll('USERS'),context=CommercialPolicy.context(users,true),today=context.today;
+    const pros=users.filter(user=>user.role==='professional'),clients=users.filter(user=>user.role==='client');
+    const rows=pros.map(user=>CommercialPolicy.status(user,context));
+    if(compact===true)return {clients:clients.length,professionals:pros.length,
+      published:rows.filter(row=>row.published).length,paying:rows.filter(row=>row.financial==='confirmed').length,
+      pending_approvals:pros.filter(user=>['pending','resubmitted'].includes(user.approval_status)).length,
+      expired:rows.filter(row=>row.financial==='expired').length};
+    const warningEnd=Utils.addDays(today,PlatformCommerce.settings().warning_days);
+    const soon=pros.filter(user=>expiringSoon_(user.user_id,context,warningEnd)).length;
+    const payments=DB.readAll('PLATFORM_PAYMENTS');
+    const month=today.slice(0,7),validAmount=row=>Number.isSafeInteger(Number(row.amount_cents))?Number(row.amount_cents):0;
+    const sum=(list,kind)=>list.filter(row=>row.kind===kind).reduce((total,row)=>total+validAmount(row),0);
+    const monthlyPayments=payments.filter(row=>String(row.paid_date||'').slice(0,7)===month);
+    const receipts=sum(payments,'receipt'),reversals=sum(payments,'reversal');
+    const monthlyReceipts=sum(monthlyPayments,'receipt'),monthlyReversals=sum(monthlyPayments,'reversal');
+    const adMonthly=monthlyPayments.filter(row=>row.product_type==='advertising');
+    const adMonthlyReceipts=sum(adMonthly,'receipt'),adMonthlyReversals=sum(adMonthly,'reversal');
+    const campaigns=DB.readColumns('AD_CAMPAIGNS',['status','payment_status']);
+    const reviews=DB.readColumns('REVIEWS',['comment_status']);
+    const operations=DB.readColumns('ADMIN_OPERATIONS',['status']);
+    const pending=pros.filter(user=>['pending','resubmitted'].includes(user.approval_status)).length;
+    const correctionRequested=pros.filter(user=>user.approval_status==='correction_requested').length;
+    const pendingPayments=campaigns.filter(row=>row.status==='payment_pending'&&row.payment_status==='pending').length;
+    const pendingCampaigns=campaigns.filter(row=>row.status==='approval_pending').length;
+    const pendingReviews=reviews.filter(row=>row.comment_status==='reported').length;
+    const failedOperations=operations.filter(row=>row.status==='pending').length;
+    const months=new Map();
+    const addMonth=(value)=>{const key=String(value||'').slice(0,7);if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(key))return null;
+      if(!months.has(key))months.set(key,{month:key,clients:0,professionals:0,bookings:0,subscription_cents:0,advertising_cents:0});return months.get(key);};
+    users.forEach(user=>{const m=addMonth(user.created_at);if(m){if(user.role==='client')m.clients++;if(user.role==='professional')m.professionals++;}});
+    DB.readColumns('APPOINTMENTS',['created_at']).forEach(appointment=>{const m=addMonth(appointment.created_at);if(m)m.bookings++;});
+    payments.forEach(payment=>{const m=addMonth(payment.paid_date);if(!m)return;
+      const field=payment.product_type==='advertising'?'advertising_cents':'subscription_cents';
+      m[field]+=(payment.kind==='reversal'?-1:payment.kind==='receipt'?1:0)*validAmount(payment);});
+    const pendingActions=[
+      {kind:'approvals',label:'Cadastros para analisar',count:pending,tab:'approvals',filter:'pending'},
+      {kind:'corrections',label:'Correções aguardando profissional',count:correctionRequested,tab:'approvals',filter:'correction_requested'},
+      {kind:'payments',label:'Pagamentos de publicidade pendentes',count:pendingPayments,tab:'advertising',filter:'payment_pending'},
+      {kind:'campaigns',label:'Campanhas para aprovar',count:pendingCampaigns,tab:'advertising',filter:'approval_pending'},
+      {kind:'reviews',label:'Comentários denunciados',count:pendingReviews,tab:'reviews',filter:'reported'},
+      {kind:'expiring',label:'Contratações próximas do vencimento',count:soon,tab:'accounts',filter:'expiring'},
+      {kind:'operations',label:'Operações para reconciliar',count:failedOperations,tab:'audit',filter:'pending'}
+    ];
+    return {clients:clients.length,professionals:pros.length,published:rows.filter(row=>row.published).length,
+      paying:rows.filter(row=>row.financial==='confirmed').length,pending_approvals:pending,
+      suspended:pros.filter(user=>user.approval_status==='suspended').length,
+      blocked:users.filter(user=>user.status==='blocked').length,
+      expired:rows.filter(row=>row.financial==='expired').length,expiring_soon:soon,
+      trial:rows.filter(row=>row.financial==='trial').length,exempt:rows.filter(row=>row.financial==='exempt').length,
+      pending_payments:pendingPayments,pending_campaigns:pendingCampaigns,pending_reviews:pendingReviews,pending_operations:failedOperations,
+      received_cents:receipts,net_cents:receipts-reversals,
+      monthly_received_cents:monthlyReceipts,monthly_net_cents:monthlyReceipts-monthlyReversals,
+      monthly_subscription_cents:monthlyReceipts-monthlyReversals-adMonthlyReceipts+adMonthlyReversals,
+      monthly_ad_cents:adMonthlyReceipts-adMonthlyReversals,accumulated_received_cents:receipts,
+      pending_actions:pendingActions,monthly:[...months.values()].sort((a,b)=>a.month.localeCompare(b.month)).slice(-12),
+      ad_received_cents:payments.filter(row=>row.product_type==='advertising'&&row.kind==='receipt').reduce((sum,row)=>sum+Number(row.amount_cents||0),0),
+      ad_reversed_cents:payments.filter(row=>row.product_type==='advertising'&&row.kind==='reversal').reduce((sum,row)=>sum+Number(row.amount_cents||0),0)};
+  }
+  function detail(id){
+    const user=Users.findById(id,true);if(!user)Utils.throwError('Conta não encontrada.','NOT_FOUND');
+    const context=CommercialPolicy.context([user],true);
+    const contracts=DB.readAll('PLATFORM_CONTRACTS').filter(row=>row.user_id===id).sort((a,b)=>b.created_at.localeCompare(a.created_at));
+    const payments=DB.readAll('PLATFORM_PAYMENTS').filter(row=>row.user_id===id).sort((a,b)=>b.created_at.localeCompare(a.created_at));
+    const future=DB.readColumns('APPOINTMENTS',['user_id','appointment_date','status']).filter(row=>row.user_id===id&&row.appointment_date>=context.today&&['scheduled','confirmed'].includes(row.status)).length;
+    let history=[];
+    try{
+      if(typeof DB.readTailPage==='function'){
+        history=DB.readTailPage('ADMIN_AUDIT',1,80).items.filter(r=>r.target_id===id).slice(0,15)
+          .map(r=>({id:r.id,action:r.action,reason:r.reason,result:r.result,created_at:r.created_at}));
+      }
+    }catch(_){}
+    return {user:safeUser(user,CommercialPolicy.status(user,context),context,commercialSettings(context)),contracts,payments,history,future_bookings:future,
+      profile_ready:user.role==='professional'?CommercialPolicy.profileReady(user,context):null};
+  }
+  function finance(filters){
+    const f=filters&&typeof filters==='object'&&!Array.isArray(filters)?filters:{};
+    const start=f.start?Validation.validateDateStr(f.start,'Início'):'';
+    const end=f.end?Validation.validateDateStr(f.end,'Fim'):'';
+    if(start&&end&&end<start)Utils.throwError('Período inválido.','INVALID_DATE');
+    const product=String(f.product_type||''),status=String(f.kind||f.status||''),method=String(f.method||'');
+    if(product&&!['subscription','advertising'].includes(product)||status&&!['receipt','reversal'].includes(status)||
+      method&&!['pix','cash','transfer','card','other'].includes(method))Utils.throwError('Filtro financeiro inválido.','INVALID_INPUT');
+    const users=new Map(DB.readColumns('USERS',['user_id','name']).map(user=>[user.user_id,user.name]));
+    const query=String(f.query||'').trim().toLocaleLowerCase('pt-BR').slice(0,100);
+    const list=DB.readAll('PLATFORM_PAYMENTS').filter(row=>(!start||row.paid_date>=start)&&(!end||row.paid_date<=end))
+      .filter(row=>!product||(row.product_type||'subscription')===product)
+      .filter(row=>!status||row.kind===status).filter(row=>!method||row.method===method)
+      .filter(row=>!f.user_id||row.user_id===f.user_id)
+      .filter(row=>!query||String(users.get(row.user_id)||'').toLocaleLowerCase('pt-BR').includes(query))
+      .map(row=>Object.assign({},row,{professional_name:users.get(row.user_id)||'Conta removida'}))
+      .sort((a,b)=>b.created_at.localeCompare(a.created_at));
+    const amount=row=>{const n=Number(row.amount_cents);return Number.isSafeInteger(n)&&n>=0?n:0;};
+    const total=(rows,kind)=>rows.filter(row=>row.kind===kind).reduce((sum,row)=>sum+amount(row),0);
+    const received=total(list,'receipt'),reversed=total(list,'reversal');
+    const ads=list.filter(row=>row.product_type==='advertising');
+    const adNet=total(ads,'receipt')-total(ads,'reversal');
+    const campaigns=DB.readColumns('AD_CAMPAIGNS',['id','user_id','plan_name','price_cents','status','payment_status','created_at','start_date','end_date']);
+    const campaignsById=new Map(campaigns.map(row=>[row.id,row]));
+    const contractsById=new Map(DB.readColumns('PLATFORM_CONTRACTS',['id','plan','start_date','end_date'])
+      .map(row=>[row.id,row]));
+    const pending=campaigns.filter(row=>row.payment_status==='pending'&&row.status==='payment_pending')
+      .filter(row=>(!start||row.created_at.slice(0,10)>=start)&&(!end||row.created_at.slice(0,10)<=end))
+      .filter(row=>!product||product==='advertising').filter(row=>!f.user_id||row.user_id===f.user_id)
+      .filter(row=>!query||String(users.get(row.user_id)||'').toLocaleLowerCase('pt-BR').includes(query));
+    const result=page(list,f.page,f.limit);
+    result.items=result.items.map(row=>{
+      const product=row.product_type==='advertising'?campaignsById.get(row.product_id):contractsById.get(row.contract_id);
+      return {...row,product_name:product?.plan_name||product?.plan||'',period_start:product?.start_date||'',period_end:product?.end_date||''};
+    });
+    return Object.assign(result,{summary:{received_cents:received,net_cents:received-reversed,
+      subscription_cents:received-reversed-adNet,advertising_cents:adNet,reversed_cents:reversed,
+      pending_count:pending.length,receipt_count:list.filter(row=>row.kind==='receipt').length,
+      reversal_count:list.filter(row=>row.kind==='reversal').length},
+      pending_items:pending.slice(0,20).map(row=>({id:row.id,professional_name:users.get(row.user_id)||'Conta removida',
+        product_name:row.plan_name,amount_cents:Number(row.price_cents)||0,created_at:row.created_at,status:row.status}))});
+  }
+  function migration(){
+    const users=DB.readAll('USERS').filter(user=>user.role==='professional'&&user.commercial_cohort!=='new');
+    const future=DB.readColumns('APPOINTMENTS',['user_id','appointment_date','status']);
+    const today=Utils.todayStr(),counts=new Map();
+    future.filter(row=>row.appointment_date>=today&&['scheduled','confirmed'].includes(row.status))
+      .forEach(row=>counts.set(row.user_id,(counts.get(row.user_id)||0)+1));
+    return {active:CommercialPolicy.active(),total:users.length,unreviewed:users.filter(user=>user.commercial_cohort!=='reviewed'&&user.status==='active').length,
+      items:users.map(user=>({user_id:user.user_id,name:user.name,email:user.email,currently_public:publicBefore(user),
+        review_status:user.commercial_cohort||'unreviewed',approval_status:user.approval_status||'',future_bookings:counts.get(user.user_id)||0}))};
+  }
+  const cents_=value=>{const n=Number(value);return Number.isSafeInteger(n)&&n>0?n:null;};
+  const daysBetween_=(from,to)=>Math.round((Date.parse(to+'T00:00:00Z')-Date.parse(from+'T00:00:00Z'))/86400000);
+  /** Promotion slots already granted (distinct professionals holding a promotion contract). */
+  function promotionSlots_(context,settings){
+    const owners=new Set();
+    if(context&&context.contracts&&typeof context.contracts.values==='function')
+      for(const rows of context.contracts.values())for(const row of rows)if(row.kind==='promotion')owners.add(row.user_id);
+    const limit=Number(settings.promo_limit)||0;
+    return {granted:owners.size,limit,available:Math.max(0,limit-owners.size)};
+  }
+  function promotionOf_(contracts,context,settings,slots,regularOk){
+    const offer=contracts.find(row=>row.kind==='promotion'&&row.status==='reserved');
+    if(offer){
+      const total=Number(String(offer.plan||'').split(':')[1])||0,price=cents_(offer.amount_cents);
+      const used=contracts.filter(row=>row.kind==='paid'&&String(row.plan||'').startsWith('promo:'+offer.id+':')&&row.status!=='reversed').length;
+      const remaining=Math.max(0,total-used);
+      return {status:remaining>0?'granted':'completed',monthlyPriceCents:price,totalInstallments:total,usedInstallments:Math.min(used,total),
+        remainingInstallments:remaining,grantedAt:String(offer.created_at||'').slice(0,10),offerId:offer.id};
+    }
+    const promoPrice=cents_(settings.promo_price_cents),months=Number(settings.promo_months)||0;
+    if(settings.promo_enabled&&slots.available>0&&promoPrice&&months>0&&regularOk)
+      return {status:'available',monthlyPriceCents:promoPrice,totalInstallments:months,usedInstallments:0,remainingInstallments:months,limit:slots.limit};
+    if(settings.promo_enabled&&slots.available<=0)return {status:'sold_out'};
+    return {status:'unavailable'};
+  }
+  function trialOf_(contracts,context,settings){
+    const row=contracts.find(item=>item.kind==='trial');
+    if(row){
+      const today=context.today,start=row.start_date||'',end=row.end_date||'';
+      let status='ended';
+      if(['suspended'].includes(row.status))status='suspended';
+      else if(row.status==='trial'&&start&&end)status=today<start?'scheduled':today<=end?'active':'ended';
+      return {status,durationDays:start&&end?daysBetween_(start,end)+1:null,startsAt:start,endsAt:end,
+        remainingDays:status==='active'?daysBetween_(today,end)+1:null};
+    }
+    const days=Number(settings.trial_days)||0;
+    return settings.trial_enabled&&days>0?{status:'available',durationDays:days,startsAt:'',endsAt:'',remainingDays:null}:{status:'unavailable'};
+  }
+  /**
+   * The one commercial picture of a professional (every screen, e-mail and the superadmin read from here): registration, publication,
+   * subscription, payment, promotion, trial and onboarding are independent dimensions. Money is integer cents; time-based states are
+   * computed from official dates at read time (configured timezone), so they stay correct without any write happening.
+   */
+  function commercialSummary_(user,context,status,settings,exp){
+    const contracts=(context.contracts&&typeof context.contracts.get==='function'?context.contracts.get(user.user_id):null)||[];
+    const legacy=!context.enabled&&user.commercial_cohort!=='new';
+    const slots=promotionSlots_(context,settings),regular=cents_(settings.regular_amount_cents),today=context.today;
+    const promotion=promotionOf_(contracts,context,settings,slots,!!regular),trial=trialOf_(contracts,context,settings);
+    const financial=status.financial;
+    const approval=user.approval_status||'pending',accountActive=(user.status||'active')==='active';
+    const paidCount=contracts.filter(row=>row.kind==='paid'&&row.status!=='reversed').length;
+    const promoRunning=promotion.status==='granted';
+    const expected=promoRunning?promotion.monthlyPriceCents:regular;
+    const expiring=!!exp.end&&!exp.renewed&&exp.end>=today&&exp.end<=Utils.addDays(today,Number(settings.warning_days)||0);
+    const payable=!legacy&&accountActive&&!['rejected','suspended'].includes(approval)&&!['trial','exempt','suspended','scheduled','reversed'].includes(financial);
+    const dueReason=payable&&['pending','expired'].includes(financial)?(financial==='expired'?'expired':'first'):payable&&financial==='confirmed'&&expiring?'renewal':'';
+    const isDue=!!dueReason;
+    const amountDue=isDue?expected:null;
+    const installment=promoRunning?promotion.usedInstallments+1:0;
+    const label=promoRunning?installment+'ª mensalidade promocional ('+installment+'/'+promotion.totalInstallments+')':'Mensalidade regular';
+    const pixKey=String(settings.pix_key||'').trim();
+    let pricingType='regular',current=regular;
+    if(financial==='exempt'){pricingType='exempt';current=null;}
+    else if(promoRunning){pricingType='promotional';current=promotion.monthlyPriceCents;}
+    else if(financial==='trial'&&!paidCount)pricingType='trial';
+    let nextDue=null;
+    if(financial==='confirmed'&&exp.end)nextDue=Utils.addDays(exp.end,1);
+    else if(financial==='trial'&&trial.endsAt)nextDue=Utils.addDays(trial.endsAt,1);
+    else if(financial==='expired'&&exp.end)nextDue=Utils.addDays(exp.end,1);
+    const nextPaymentCents=!legacy&&['confirmed','trial'].includes(financial)?expected:null;
+    const business=[{key:'profile',label:'Informações profissionais',done:!!(user.name&&user.phone&&user.city&&user.state&&user.slug),target:'profile'},
+      {key:'services',label:'Serviços cadastrados',done:!!(context.services&&context.services.has(user.user_id)),target:'services'},
+      {key:'hours',label:'Horário de funcionamento',done:!!(context.hours&&context.hours.has(user.user_id)),target:'hours'}];
+    const regularized=legacy||['confirmed','trial','exempt'].includes(financial);
+    const steps={account:accountActive&&user.email_verified!=='pending',business:legacy||business.every(item=>item.done),
+      approval:legacy||approval==='approved',commercial:regularized};
+    const done=Object.values(steps).filter(Boolean).length;
+    // Fase da conta: "activation" = ativação inicial ainda pendente (nunca foi regularizada); "renewal" = já operava (cadastro aprovado, negócio pronto) e agora tem renovação/regularização pendente
+    // — recebe orientação comercial, nunca reinicia o onboarding; "regular" = tudo em dia; "legacy" = política comercial desligada para conta anterior a ela.
+    const hadContract=['expired','suspended','reversed'].includes(financial);
+    const phase=legacy?'legacy':done===4?'regular':(steps.account&&steps.business&&steps.approval&&hadContract)?'renewal':'activation';
+    let next='none';
+    if(!steps.account)next=user.email_verified==='pending'?'verify_email':'account_attention';
+    else if(!steps.business)next='configure_'+business.find(item=>!item.done).key;
+    else if(isDue&&amountDue)next='pay';
+    else if(!steps.approval)next=['correction_requested','rejected'].includes(approval)?'fix_registration':'await_approval';
+    else if(!steps.commercial)next='view_subscription';
+    return {
+      registration:{status:approval,account:user.status||'active'},
+      publication:{status:status.published?'published':'not_published',reason:status.reason},
+      subscription:{status:legacy?'unknown':financial,name:'Agenda de Cortes',pricingType,currentMonthlyPriceCents:current,
+        regularMonthlyPriceCents:regular,nextDueOn:nextDue,expiresOn:exp.end||'',expiringSoon:expiring},
+      promotion,trial,
+      offer:{valid:!!regular,slots:{granted:slots.granted,limit:slots.limit}},
+      payment:{isDue,reason:dueReason,status:isDue?(amountDue?'due':'config_incomplete'):'not_due',amountDueCents:amountDue,
+        nextPaymentCents,label:isDue?label:'',reference:isDue?'ASSIN-'+String(user.user_id).replace(/[^A-Za-z0-9]/g,'').slice(-6).toUpperCase()+'-'+(paidCount+1):'',
+        dueOn:isDue?(dueReason==='renewal'?nextDue:null):null,method:isDue&&amountDue&&pixKey?'pix':null,
+        pix:isDue&&amountDue&&pixKey?{key:pixKey,receiver:String(settings.pix_receiver_name||''),instructions:settings.instructions||''}:null,
+        supportWhatsapp:settings.platform_whatsapp||''},
+      onboarding:{completed:done===4,completedSteps:done,totalSteps:4,steps,business,nextAction:next,
+        legacy,phase,approvalState:approval,canResubmit:['correction_requested','rejected'].includes(approval)&&accountActive},
+      generatedOn:today
+    };
+  }
+  function noticeForUser(user){
+    const context=CommercialPolicy.context([user],true),status=CommercialPolicy.status(user,context);
+    const settings=PlatformCommerce.settings();
+    const contracts=(context.contracts&&typeof context.contracts.get==='function'?context.contracts.get(user.user_id):null)||[];
+    // Official dates only: the contract in force decides the expiry; a later (scheduled) one never hides or replaces it.
+    const exp=CommercialPolicy.expiry(contracts,context);
+    const expiresOn=exp.end;
+    const expiringSoon=!!expiresOn&&!exp.renewed&&expiresOn>=context.today&&expiresOn<=Utils.addDays(context.today,settings.warning_days);
+    const futureStarts=contracts.filter(row=>['confirmed','exempt','trial'].includes(row.status)&&row.start_date&&row.start_date>context.today)
+      .map(row=>row.start_date).sort();
+    const approval=user.approval_status||'pending';
+    const missing=typeof CommercialPolicy.missingProfileItems==='function'?CommercialPolicy.missingProfileItems(user,context):[];
+    const summary=commercialSummary_(user,context,status,settings,exp);
+    return Object.assign(summary,{
+      published:status.published,
+      reason:status.reason,
+      account_state:status.account_state||(user.status||'active'),
+      approval:approval,
+      registration_state:approval,
+      approval_note:user.approval_note||'',
+      approval_at:user.approval_at||'',
+      payment_state:status.payment_state||(status.financial==='confirmed'?'confirmed':'pending'),
+      financial:status.financial,
+      contract_state:status.financial,
+      profile_ready:!!status.profile_ready,
+      missing_requirements:missing,
+      can_resubmit:['correction_requested','rejected'].includes(approval)&&user.status==='active',
+      message:status.published?'':settings.pending_message,
+      instructions:summary.payment.pix?settings.instructions:'',
+      pix_key:summary.payment.pix?summary.payment.pix.key:'',
+      expires_on:expiresOn,
+      starts_on:futureStarts[0]||'',
+      expiring_soon:expiringSoon
+    });
+  }
+  const PLAN_LABEL_=(plan,offers)=>{
+    const parts=String(plan||'').split(':');
+    if(parts[0]==='promo'){const total=Number(String(offers.get(parts[1])||'').split(':')[1])||0;return 'Mensalidade promocional '+parts[2]+(total?'/'+total:'');}
+    if(parts[0]==='regular')return 'Mensalidade regular';
+    return plan||'Mensalidade';
+  };
+  /** The professional's own subscription payments (never platform advertising, never other accounts). Loaded only when the screen asks. */
+  function subscriptionHistory(token,page){
+    const user=Auth.requireProfessional(token),size=10,current=Math.max(1,Math.min(1000,Math.floor(Number(page)||1)));
+    const payments=DB.readColumns('PLATFORM_PAYMENTS',['id','user_id','contract_id','kind','amount_cents','method','paid_date','reference','related_payment_id','created_at','product_type'])
+      .filter(row=>row.user_id===user.user_id&&(row.product_type||'subscription')==='subscription');
+    const contracts=DB.readColumns('PLATFORM_CONTRACTS',['id','user_id','kind','plan','start_date','end_date']).filter(row=>row.user_id===user.user_id);
+    const byId=new Map(contracts.map(row=>[row.id,row])),offers=new Map(contracts.filter(row=>row.kind==='promotion').map(row=>[row.id,row.plan]));
+    const reversed=new Set(payments.filter(row=>row.kind==='reversal').map(row=>row.related_payment_id));
+    const rows=payments.filter(row=>['receipt','reversal'].includes(row.kind))
+      .sort((a,b)=>String(b.paid_date).localeCompare(String(a.paid_date))||String(b.created_at).localeCompare(String(a.created_at)))
+      .map(row=>{const contract=byId.get(row.contract_id)||byId.get((payments.find(p=>p.id===row.related_payment_id)||{}).contract_id)||{};
+        return {id:row.id,kind:row.kind,status:row.kind==='reversal'?'reversal':reversed.has(row.id)?'reversed':'confirmed',amount_cents:cents_(row.amount_cents)||0,
+          paid_date:row.paid_date,method:row.method,reference:row.reference||'',label:PLAN_LABEL_(contract.plan,offers),
+          period_start:contract.start_date||'',period_end:contract.end_date||''};});
+    return {items:rows.slice((current-1)*size,current*size),page:current,total:rows.length,has_more:current*size<rows.length};
+  }
+  /** What a visitor may know before creating an account: configured conditions only, no individual grant, no commitment. */
+  /** Granted/available promotion slots for the superadmin settings screen (counts only, no personal data). */
+  function promotionSlots(){
+    const owners=new Set(DB.readColumns('PLATFORM_CONTRACTS',['user_id','kind']).filter(row=>row.kind==='promotion').map(row=>row.user_id));
+    const limit=Number(PlatformCommerce.settings().promo_limit)||0;
+    return {granted:owners.size,limit,available:Math.max(0,limit-owners.size)};
+  }
+  function publicOffer(){
+    const settings=PlatformCommerce.settings(),regular=cents_(settings.regular_amount_cents);
+    if(!regular)return {valid:false};
+    const owners=new Set(DB.readColumns('PLATFORM_CONTRACTS',['user_id','kind']).filter(row=>row.kind==='promotion').map(row=>row.user_id));
+    const promoPrice=cents_(settings.promo_price_cents),months=Number(settings.promo_months)||0,limit=Number(settings.promo_limit)||0;
+    let promotion={status:'unavailable'};
+    if(settings.promo_enabled&&promoPrice&&months>0)promotion=owners.size<limit?{status:'available',monthlyPriceCents:promoPrice,months,limit}:{status:'sold_out'};
+    const days=Number(settings.trial_days)||0;
+    return {valid:true,regularMonthlyPriceCents:regular,trial:settings.trial_enabled&&days>0?{days}:null,promotion};
+  }
+  function professionalNotice(token){return noticeForUser(Auth.requireProfessional(token));}
+  function resubmitRegistration(token){
+    const initial=Auth.requireProfessional(token);
+    Security.limit('pro_resubmit',initial.user_id,6,300,500);
+    const lock=LockService.getScriptLock();
+    if(!lock.tryLock(10000))Utils.throwError('Sistema ocupado. Tente novamente.','BUSY');
+    try{
+      const current=Auth.requireProfessional(token);
+      const approval=current.approval_status||'pending';
+      if(!['correction_requested','rejected'].includes(approval)){
+        Utils.throwError('Seu cadastro já está em análise ou aprovado.','INVALID_STATE');
+      }
+      if(!current.name||!current.phone||!current.city||!current.state){
+        Utils.throwError('Preencha nome, telefone comercial, estado (UF) e cidade na aba Perfil antes de reenviar.','INVALID_STATE');
+      }
+      const now=Utils.nowIso();
+      if(!DB.updateRowByKey('USERS','user_id',current.user_id,{approval_status:'resubmitted',updated_at:now})){
+        Utils.throwError('Conta não encontrada.','NOT_FOUND');
+      }
+      AdminAudit.record('registration_resubmitted',current.user_id,current.user_id,
+        {approval:approval},{approval:'resubmitted'},'Cadastro revisado e reenviado pelo profissional','success','');
+      SpreadsheetApp.flush();
+      AppCache.invalidateUserProfile(current.user_id,current.slug,current.slug);
+      if(typeof AppCache.bumpPlatformVersion==='function')AppCache.bumpPlatformVersion(['accounts']);
+      const verified=Users.findById(current.user_id,true)||Object.assign({},current,{approval_status:'resubmitted',updated_at:now});
+      return noticeForUser(verified);
+    }finally{
+      lock.releaseLock();
+    }
+  }
+  function activate_(){
+    DB.ensureInitialized();
+    const lock=LockService.getScriptLock();if(!lock.tryLock(10000))Utils.throwError('Sistema ocupado.','BUSY');
+    try {
+      const properties=PropertiesService.getScriptProperties();
+      if(properties.getProperty('COMMERCIAL_POLICY_ACTIVE')==='true')return {active:true};
+      const id=properties.getProperty('SUPERADMIN_USER_ID'),admin=id&&Users.findById(id,true);
+      if(!admin||admin.platform_role!=='superadmin'||admin.status!=='active'||!properties.getProperty('SUPERADMIN_TOTP_SECRET'))Utils.throwError('Superadmin não configurado.','INVALID_STATE');
+      if(!DB.getSettings().commercial_settings_v1)Utils.throwError('Configuração comercial incompleta.','INVALID_STATE');
+      const report=migration();
+      if(report.unreviewed)Utils.throwError('Revise todos os profissionais legados antes da ativação.','MIGRATION_INCOMPLETE');
+      if(DB.readAll('ADMIN_OPERATIONS').some(row=>row.status!=='committed'))Utils.throwError('Existem operações administrativas pendentes.','MIGRATION_INCOMPLETE');
+      AdminAudit.record('commercial_activation',admin.user_id,'',{}, {active:true},'', 'success');
+      SpreadsheetApp.flush();
+      properties.setProperty('COMMERCIAL_POLICY_ACTIVE','true');
+      AppCache.bumpPlatformVersion();
+      return {active:true,professionals:report.total};
+    }finally{lock.releaseLock();}
+  }
+  return {people,overview,detail,finance,migration,professionalNotice,subscriptionHistory,publicOffer,promotionSlots,resubmitRegistration,noticeForUser,activate_,page};
+})();

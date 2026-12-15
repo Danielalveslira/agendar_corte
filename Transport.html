@@ -1,0 +1,148 @@
+<script>
+/**
+ * Transport.html — ÚNICO ponto de saída para o backend. Duas implementações com o mesmo contrato:
+ *   • "gas"  (padrão, versão legada dentro do Apps Script): google.script.run;
+ *   • "http" (PWA no Cloudflare Worker): fetch same-origin para /api/v1 (cookie de sessão HttpOnly + token CSRF).
+ * O modo HTTP só liga quando window.__AGENDA_CONFIG__.transport === 'http' (definido pelo build da PWA). Não há fallback automático
+ * de um modo para o outro: um erro de segurança do modo HTTP nunca é contornado chamando o Apps Script direto.
+ *
+ * AgendaTransport.invoke(nome, [args]) → Promise do envelope do backend: {ok:true,data} | {ok:false,error:{code,message,correlation_id}}.
+ *   Rejeita (Error com .code = 'NETWORK'|'TIMEOUT'|'ENV') só quando NÃO houve resposta utilizável (sem internet, tempo esgotado).
+ * Sessão (modo HTTP): o token real vive em cookie HttpOnly; aqui só existe um "marcador" público e sem valor de acesso (@cookie.<8 hex>),
+ *   usado pelo app para detectar troca de conta. Várias abas: BroadcastChannel avisa login/logout/troca.
+ */
+(function () {
+  'use strict';
+  var cfg = window.__AGENDA_CONFIG__ || null;
+  var http = !!(cfg && cfg.transport === 'http');
+  var API = (cfg && cfg.apiBase) || '/api/v1';
+  var TIMEOUT_MS = 35000;
+  var S = { csrf: '', marker: '', adminMarker: '', ready: null };
+  var foreign = [];
+  var channel = null;
+
+  function fail(code, message) { var e = new Error(message); e.code = code; return e; }
+
+  /* ---------- modo legado ---------- */
+  function gasInvoke(name, args) {
+    return new Promise(function (resolve, reject) {
+      if (!window.google || !google.script || !google.script.run) { reject(fail('ENV', 'Ambiente Google Apps Script indisponível.')); return; }
+      var runner = google.script.run.withSuccessHandler(resolve).withFailureHandler(function () { reject(fail('NETWORK', 'Falha de conexão. Verifique sua internet e tente novamente.')); });
+      runner[name].apply(runner, args);
+    });
+  }
+
+  /* ---------- modo HTTP ---------- */
+  function applySession(info) {
+    if (!info) return;
+    var before = S.marker;
+    if ('marker' in info) S.marker = info.marker || '';
+    if ('adminMarker' in info) S.adminMarker = info.adminMarker || '';
+    if (channel && before !== S.marker) { try { channel.postMessage({ t: 'session', m: S.marker }); } catch (_) {} }
+  }
+  function timedFetch(url, init) {
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = controller ? setTimeout(function () { controller.abort(); }, TIMEOUT_MS) : 0;
+    if (controller) init.signal = controller.signal;
+    return fetch(url, init).then(function (r) { clearTimeout(timer); return r; }, function (e) {
+      clearTimeout(timer);
+      throw (e && e.name === 'AbortError') ? fail('TIMEOUT', 'O servidor demorou para responder. Tente novamente.') : fail('NETWORK', 'Falha de conexão. Verifique sua internet e tente novamente.');
+    });
+  }
+  function readJson(response) {
+    return response.json().then(function (b) { return { status: response.status, body: b, csrf: response.headers.get('X-CSRF-Token') || '' }; },
+      function () { throw fail('NETWORK', 'Resposta inesperada do servidor. Tente novamente.'); });
+  }
+  /** Garante o token CSRF (cookie legível + valor devolvido). Uma única consulta em andamento. */
+  function ensureCsrf(force) {
+    if (S.csrf && !force) return Promise.resolve();
+    if (S.ready && !force) return S.ready;
+    S.ready = timedFetch(API + '/session', { method: 'GET', credentials: 'same-origin', headers: { Accept: 'application/json' } }).then(readJson).then(function (r) {
+      S.ready = null;
+      if (r.body && r.body.ok && r.body.data) { S.csrf = r.body.data.csrfToken || ''; applySession(r.body.data.session); }
+    }, function (e) { S.ready = null; throw e; });
+    return S.ready;
+  }
+  function post(name, args, attempt) {
+    return timedFetch(API + '/rpc/' + encodeURIComponent(name), {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': S.csrf, Accept: 'application/json' },
+      body: JSON.stringify({ args: args })
+    }).then(readJson).then(function (r) {
+      var error = r.body && r.body.error;
+      if (r.status === 403 && error && error.code === 'CSRF_INVALID' && !attempt) {
+        // Pedido barrado ANTES de chegar ao backend (nada foi executado): renova o token e repete uma única vez.
+        S.csrf = r.csrf || ''; return ensureCsrf(!S.csrf).then(function () { return post(name, args, 1); });
+      }
+      if (r.csrf) S.csrf = r.csrf; else if (r.body && r.body.csrfToken) S.csrf = r.body.csrfToken;
+      if (r.body && r.body.session) applySession(r.body.session);
+      if (!r.body || typeof r.body.ok !== 'boolean') throw fail('NETWORK', 'Resposta inesperada do servidor. Tente novamente.');
+      return r.body.ok ? { ok: true, data: r.body.data, correlation_id: r.body.correlation_id }
+        : { ok: false, error: { code: error && error.code || 'INTERNAL_ERROR', message: error && error.message || 'Falha na operação.', correlation_id: error && error.correlation_id || '', status: r.status } };
+    });
+  }
+  function httpInvoke(name, args) { return ensureCsrf(false).then(function () { return post(name, args, 0); }); }
+
+  /** Abertura do app (modo HTTP): uma chamada com a página + estado de sessão. Usado pelo loader antes dos scripts do app. */
+  function bootstrap(query) {
+    return timedFetch(API + '/bootstrap' + (query || ''), { method: 'GET', credentials: 'same-origin', headers: { Accept: 'application/json' } }).then(readJson).then(function (r) {
+      if (r.body && r.body.data) { if (r.body.data.csrfToken) S.csrf = r.body.data.csrfToken; applySession(r.body.data.session); }
+      if (!r.body || r.body.ok !== true) { var e = fail((r.body && r.body.error && r.body.error.code) || 'NETWORK', (r.body && r.body.error && r.body.error.message) || 'Não foi possível abrir o aplicativo.'); e.status = r.status; throw e; }
+      return r.body.data;
+    });
+  }
+
+  /* ---------- várias abas ---------- */
+  if (http && typeof BroadcastChannel === 'function') {
+    try {
+      channel = new BroadcastChannel('agenda-session');
+      channel.onmessage = function (ev) {
+        var next = ev && ev.data && ev.data.t === 'session' ? String(ev.data.m || '') : null;
+        if (next === null || next === S.marker) return;
+        var hadSession = !!S.marker;
+        S.marker = next; S.csrf = '';
+        if (hadSession) foreign.forEach(function (fn) { try { fn(next); } catch (_) {} });   // só quem estava logado precisa reagir (logout/troca de conta)
+      };
+    } catch (_) { channel = null; }
+  }
+
+  /* ---------- pacotes sob demanda (só PWA) ----------
+   * AgendaLazy.ensure('pro') garante que o pacote do painel profissional esteja carregado (arquivos listados pelo build em
+   * __AGENDA_CONFIG__.chunks). No Apps Script (modo legado) tudo já vem no HTML: resolve na hora. Falha de rede rejeita e
+   * permite nova tentativa (a promessa em cache é descartada). Só carrega arquivos do próprio site listados pelo build. */
+  var chunkState = {};
+  window.AgendaLazy = {
+    loaded: function (name) { return !http || !!(chunkState[name] && chunkState[name].done); },
+    ensure: function (name) {
+      var list = http && cfg.chunks && cfg.chunks[name];
+      if (!list) return Promise.resolve();
+      var st = chunkState[name];
+      if (st) return st.promise;
+      st = chunkState[name] = { done: false };
+      st.promise = new Promise(function (resolve, reject) {
+        var pending = list.length, failed = false;
+        list.forEach(function (src) {
+          var s = document.createElement('script');
+          s.src = src; s.async = false;   // baixa em paralelo, executa na ordem em que foram inseridos
+          s.onload = function () { if (--pending === 0 && !failed) { st.done = true; resolve(); } };
+          s.onerror = function () { if (failed) return; failed = true; delete chunkState[name]; reject(fail('NETWORK', 'Não foi possível carregar esta parte do aplicativo. Verifique sua internet e tente novamente.')); };
+          document.head.appendChild(s);
+        });
+      });
+      return st.promise;
+    }
+  };
+
+  window.AgendaTransport = {
+    mode: http ? 'http' : 'gas',
+    invoke: function (name, args) { return http ? httpInvoke(String(name), args || []) : gasInvoke(String(name), args || []); },
+    bootstrap: bootstrap,
+    marker: function () { return http ? S.marker : ''; },
+    adminMarker: function () { return http ? S.adminMarker : ''; },
+    /** Chamado quando OUTRA aba encerra a sessão ou troca de conta. */
+    onForeignSessionChange: function (fn) { if (typeof fn === 'function') foreign.push(fn); },
+    forgetSession: function () { if (http) applySession({ marker: '', adminMarker: '' }); },
+    seedSession: function (info) { applySession(info); }
+  };
+})();
+</script>

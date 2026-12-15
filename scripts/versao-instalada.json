@@ -1,0 +1,290 @@
+{
+ "descricao": "Versão instalada de referência: pacote c5e555faf2 + os 8 arquivos da atualização \"Minhas avaliações\" (supõe que você os colou; se não, use o pacote completo).",
+ "conjunto": "c5e555faf2+avaliacoes",
+ "arquivos": {
+  "AdEvents.gs": {
+   "conteudo": "e997d56d75",
+   "carimbo": "c5e555faf2"
+  },
+  "AddressService.gs": {
+   "conteudo": "acd621442d",
+   "carimbo": "c5e555faf2"
+  },
+  "AdminAudit.gs": {
+   "conteudo": "d989bcb024",
+   "carimbo": "c5e555faf2"
+  },
+  "AdminAuth.gs": {
+   "conteudo": "1245c36bfb",
+   "carimbo": "c5e555faf2"
+  },
+  "Advertising.gs": {
+   "conteudo": "d583541ba8",
+   "carimbo": "c5e555faf2"
+  },
+  "AiAssistent.gs": {
+   "conteudo": "8e2aa42c4d",
+   "carimbo": "c5e555faf2"
+  },
+  "AiOperations.gs": {
+   "conteudo": "72a14e5fd8",
+   "carimbo": "c5e555faf2"
+  },
+  "AiTools.gs": {
+   "conteudo": "0ecb016b7c",
+   "carimbo": "c5e555faf2"
+  },
+  "Analytic.html": {
+   "conteudo": "93625df34b",
+   "carimbo": "c5e555faf2"
+  },
+  "Analytics.gs": {
+   "conteudo": "fe42f5356c",
+   "carimbo": "c5e555faf2"
+  },
+  "AnalyticsAI.gs": {
+   "conteudo": "5a66aadc4c",
+   "carimbo": "c5e555faf2"
+  },
+  "Announcements.gs": {
+   "conteudo": "bf1635c49e",
+   "carimbo": "c5e555faf2"
+  },
+  "ApiGateway.gs": {
+   "conteudo": "8261a40ec1",
+   "carimbo": "c5e555faf2"
+  },
+  "ApiOperations.gs": {
+   "conteudo": "5e0029c7e6",
+   "carimbo": "5e0029c7e6"
+  },
+  "AppointmentLifecycle.gs": {
+   "conteudo": "2ecc9af38c",
+   "carimbo": "c5e555faf2"
+  },
+  "Appointments.gs": {
+   "conteudo": "85405c782a",
+   "carimbo": "c5e555faf2"
+  },
+  "Auth.gs": {
+   "conteudo": "eb69e1171b",
+   "carimbo": "c5e555faf2"
+  },
+  "Availability.gs": {
+   "conteudo": "c230ba4973",
+   "carimbo": "c5e555faf2"
+  },
+  "BackupInventario.gs": {
+   "conteudo": "2e29be76d4",
+   "carimbo": "c5e555faf2"
+  },
+  "Cache.gs": {
+   "conteudo": "a47d3b9a6d",
+   "carimbo": "c5e555faf2"
+  },
+  "ClientServices.html": {
+   "conteudo": "89ace56161",
+   "carimbo": "89ace56161"
+  },
+  "Code.gs": {
+   "conteudo": "cc9fda67bb",
+   "carimbo": "cc9fda67bb"
+  },
+  "CommercialPolicy.gs": {
+   "conteudo": "4706619bb6",
+   "carimbo": "c5e555faf2"
+  },
+  "Components.html": {
+   "conteudo": "b1db024c0e",
+   "carimbo": "b1db024c0e"
+  },
+  "Conversation.gs": {
+   "conteudo": "9b0901e9c6",
+   "carimbo": "c5e555faf2"
+  },
+  "ConversationState.gs": {
+   "conteudo": "bbca0f5f1d",
+   "carimbo": "c5e555faf2"
+  },
+  "Database.gs": {
+   "conteudo": "3c5d11c1e7",
+   "carimbo": "c5e555faf2"
+  },
+  "EmailService.gs": {
+   "conteudo": "051124c226",
+   "carimbo": "c5e555faf2"
+  },
+  "EmailTemplates.gs": {
+   "conteudo": "9e37151644",
+   "carimbo": "c5e555faf2"
+  },
+  "Establishments.gs": {
+   "conteudo": "4a20329092",
+   "carimbo": "c5e555faf2"
+  },
+  "Homologacao.gs": {
+   "conteudo": "9b6c5e12c2",
+   "carimbo": "c5e555faf2"
+  },
+  "Index.html": {
+   "conteudo": "4b9be56fe6",
+   "carimbo": "c5e555faf2"
+  },
+  "Intro.html": {
+   "conteudo": "2dfb4eddca",
+   "carimbo": "c5e555faf2"
+  },
+  "MarkdownRenderer.html": {
+   "conteudo": "b1807b373b",
+   "carimbo": "c5e555faf2"
+  },
+  "MarkdownVendor.html": {
+   "conteudo": "4507b1f31a",
+   "carimbo": "c5e555faf2"
+  },
+  "NotificationQueue.gs": {
+   "conteudo": "eb19233143",
+   "carimbo": "c5e555faf2"
+  },
+  "Notifications.gs": {
+   "conteudo": "59b0a44ad1",
+   "carimbo": "c5e555faf2"
+  },
+  "OperationalIntegrity.gs": {
+   "conteudo": "916b2befc7",
+   "carimbo": "c5e555faf2"
+  },
+  "Password.gs": {
+   "conteudo": "fd8d918967",
+   "carimbo": "c5e555faf2"
+  },
+  "Payments.gs": {
+   "conteudo": "d69f8068b5",
+   "carimbo": "c5e555faf2"
+  },
+  "PlatformAI.gs": {
+   "conteudo": "f7ce133525",
+   "carimbo": "c5e555faf2"
+  },
+  "PlatformAdmin.gs": {
+   "conteudo": "f9ad9fe619",
+   "carimbo": "c5e555faf2"
+  },
+  "PlatformAnalytics.gs": {
+   "conteudo": "c4abbc7572",
+   "carimbo": "c5e555faf2"
+  },
+  "PlatformCommerce.gs": {
+   "conteudo": "b8d3bb912c",
+   "carimbo": "c5e555faf2"
+  },
+  "PlatformDiagnostics.gs": {
+   "conteudo": "e29c4e5dd7",
+   "carimbo": "c5e555faf2"
+  },
+  "PlatformMaintenance.gs": {
+   "conteudo": "310fe9e504",
+   "carimbo": "c5e555faf2"
+  },
+  "ProPanel.html": {
+   "conteudo": "a338735087",
+   "carimbo": "a338735087"
+  },
+  "ProfileService.gs": {
+   "conteudo": "05c322dbf9",
+   "carimbo": "c5e555faf2"
+  },
+  "ProfileUI.html": {
+   "conteudo": "0d707029a3",
+   "carimbo": "c5e555faf2"
+  },
+  "Recommendations.gs": {
+   "conteudo": "77a4535640",
+   "carimbo": "c5e555faf2"
+  },
+  "Reputation.gs": {
+   "conteudo": "5b7db140d5",
+   "carimbo": "c5e555faf2"
+  },
+  "Reviews.gs": {
+   "conteudo": "80ba158203",
+   "carimbo": "80ba158203"
+  },
+  "Rules.gs": {
+   "conteudo": "883625087d",
+   "carimbo": "c5e555faf2"
+  },
+  "Schedule.gs": {
+   "conteudo": "11e8c97644",
+   "carimbo": "c5e555faf2"
+  },
+  "Scripts.html": {
+   "conteudo": "a638a1aa81",
+   "carimbo": "a638a1aa81"
+  },
+  "Security.gs": {
+   "conteudo": "e2e0537457",
+   "carimbo": "c5e555faf2"
+  },
+  "ServiceAudience.gs": {
+   "conteudo": "e4bb4997f6",
+   "carimbo": "c5e555faf2"
+  },
+  "Styles.html": {
+   "conteudo": "8196e7f8f7",
+   "carimbo": "8196e7f8f7"
+  },
+  "SuperadminClient.html": {
+   "conteudo": "268daece77",
+   "carimbo": "c5e555faf2"
+  },
+  "SuperadminIndex.html": {
+   "conteudo": "3c1f7fc018",
+   "carimbo": "c5e555faf2"
+  },
+  "SuperadminStyles.html": {
+   "conteudo": "4cba613e29",
+   "carimbo": "c5e555faf2"
+  },
+  "Transport.html": {
+   "conteudo": "c4f4179dc2",
+   "carimbo": "c5e555faf2"
+  },
+  "TvBoard.gs": {
+   "conteudo": "f6761c8c7b",
+   "carimbo": "c5e555faf2"
+  },
+  "TvClient.html": {
+   "conteudo": "c1261d3d20",
+   "carimbo": "c5e555faf2"
+  },
+  "TvIndex.html": {
+   "conteudo": "f40898e0b6",
+   "carimbo": "c5e555faf2"
+  },
+  "TvQr.html": {
+   "conteudo": "8f0168a8f8",
+   "carimbo": "c5e555faf2"
+  },
+  "TvStyles.html": {
+   "conteudo": "dbb19b6ddd",
+   "carimbo": "c5e555faf2"
+  },
+  "TvView.html": {
+   "conteudo": "df03b74745",
+   "carimbo": "c5e555faf2"
+  },
+  "Users.gs": {
+   "conteudo": "114cc8842a",
+   "carimbo": "c5e555faf2"
+  },
+  "Utils.gs": {
+   "conteudo": "fb98945c3b",
+   "carimbo": "c5e555faf2"
+  },
+  "Validation.gs": {
+   "conteudo": "a7f05c0c0e",
+   "carimbo": "c5e555faf2"
+  }
+ }
+}

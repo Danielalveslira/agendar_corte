@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Agenda de Cortes</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --icon: #8fa0f6;
+    --text: #ffffff;
+    --track: #1e2531;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: var(--bg); overflow: hidden; }
+
+  /* ===== SPLASH ===== */
+  #splash {
+    position: fixed; inset: 0; z-index: 9999;
+    display: grid; place-items: center;
+    background: radial-gradient(ellipse at 50% 45%, #141b26 0%, var(--bg) 60%);
+    font-family: "Inter", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+    transition: opacity .7s ease, visibility .7s ease;
+  }
+  #splash.hide { opacity: 0; visibility: hidden; }
+
+  .logo { position: relative; display: flex; align-items: center; gap: 18px; padding: 0 6px 30px; }
+
+  /* Tesoura */
+  .sc-wrap { position: relative; z-index: 3; width: 64px; height: 64px; flex: none; will-change: transform; }
+  .scissors { width: 100%; height: 100%; overflow: visible; animation: pop .55s cubic-bezier(.2,1.4,.4,1) both; }
+  .scissors * { fill: none; stroke: var(--icon); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: draw .7s ease-out forwards; }
+  .d2 { animation-delay: .12s; } .d3 { animation-delay: .24s; } .d4 { animation-delay: .32s; }
+  .bladeA, .bladeB { transform-origin: 12px 12px; transform-box: view-box; }
+  .scissors.glow { animation: glow 1.3s ease-out both; }
+
+  /* Texto */
+  .title { position: relative; z-index: 2; color: var(--text); font-weight: 700; font-size: 40px;
+    letter-spacing: -.5px; white-space: nowrap; }
+
+  /* Barra de carregamento */
+  .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: var(--track); }
+  .bar-fill { position: absolute; inset: 0; border-radius: inherit; transform-origin: left; transform: scaleX(0);
+    background: linear-gradient(90deg, rgba(143,160,246,.35), var(--icon));
+    box-shadow: 0 0 8px rgba(143,160,246,.55); }
+
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  @keyframes pop  { from { transform: scale(.6) rotate(-25deg); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes glow { 0% { filter: drop-shadow(0 0 0 transparent); }
+                    40% { filter: drop-shadow(0 0 12px rgba(143,160,246,.85)); }
+                    100% { filter: drop-shadow(0 0 3px rgba(143,160,246,.3)); } }
+
+  @media (max-width: 480px) {
+    .sc-wrap { width: 46px; height: 46px; }
+    .title { font-size: 28px; }
+    .logo { gap: 12px; padding-bottom: 24px; }
+  }
+
+  /* Botão só para pré-visualização — remova no app */
+  #replay { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%);
+    background: transparent; color: var(--icon); border: 1px solid var(--track); border-radius: 999px;
+    padding: 8px 16px; font: 500 14px system-ui, sans-serif; cursor: pointer; display: none; }
+</style>
+</head>
+<body>
+
+<div id="splash" aria-label="Agenda de Cortes" role="img">
+  <div class="logo">
+    <div class="sc-wrap">
+      <svg class="scissors" viewBox="0 0 24 24" aria-hidden="true">
+        <g class="bladeA">
+          <circle class="draw" pathLength="1" cx="6" cy="18" r="3"/>
+          <path   class="draw d2" pathLength="1" d="M20 4 8.12 15.88"/>
+        </g>
+        <g class="bladeB">
+          <circle class="draw d3" pathLength="1" cx="6" cy="6" r="3"/>
+          <path   class="draw d4" pathLength="1" d="M8.12 8.12 12 12"/>
+          <path   class="draw d4" pathLength="1" d="M14.47 14.48 20 20"/>
+        </g>
+      </svg>
+    </div>
+    <div class="title" id="title">Agenda de Cortes</div>
+    <div class="bar"><div class="bar-fill"></div></div>
+  </div>
+</div>
+
+<button id="replay">↻ Rever animação</button>
+
+<script>
+(function () {
+  const CONFIG = {
+    toBar:      0.8,   // s: quando a tesoura desce até a barra
+    toBarDur:   0.45,  // s: duração da descida
+    cutDur:     2.8,   // s: duração do corte / barra de carregamento (aumente para mais lenta)
+    snipEvery:  0.32,  // s: velocidade do abre-e-fecha das lâminas
+    returnDur:  0.75,  // s: volta da tesoura ao lugar
+    hold:       0.9,   // s: logo parado antes de sumir
+    barScale:   0.55,  // tamanho da tesoura enquanto corta
+    autoHide:   true   // false = mantém o logo na tela
+  };
+
+  const $ = s => document.querySelector(s);
+  const splash = $('#splash'), logo = $('.logo'), wrap = $('.sc-wrap'), svg = $('.scissors');
+  const bar = $('.bar'), fill = $('.bar-fill');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function finish() {
+    if (CONFIG.autoHide) splash.classList.add('hide');
+    window.dispatchEvent(new CustomEvent('intro:done'));
+    try { window.parent.postMessage({ type: 'intro:done' }, '*'); } catch (e) {}
+    try { window.ReactNativeWebView && window.ReactNativeWebView.postMessage('intro:done'); } catch (e) {}
+    $('#replay').style.display = 'block'; // só pré-visualização
+  }
+
+  if (reduce) {
+    fill.style.transform = 'scaleX(1)';
+    setTimeout(finish, 1200);
+    return;
+  }
+
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(run);
+
+  function run() {
+    const ms = s => s * 1000;
+    const S = wrap.getBoundingClientRect();
+    const B = bar.getBoundingClientRect();
+
+    const sc = CONFIG.barScale;
+    const tipOff = (S.width * sc) * (8 / 24);           // distância do centro até a ponta da lâmina
+    const scx = S.left + S.width / 2, scy = S.top + S.height / 2;
+    const by = B.top + B.height / 2;
+    const startX = B.left, endX = B.right;
+
+    const tf = (tipX, y, s, r) => `translate(${tipX - tipOff - scx}px, ${y - scy}px) scale(${s}) rotate(${r}deg)`;
+    const HOME = 'translate(0px, 0px) scale(1) rotate(0deg)';
+
+    const T1 = CONFIG.toBar + CONFIG.toBarDur;           // início do corte
+    const T2 = T1 + CONFIG.cutDur;                       // fim do corte
+    const T3 = T2 + CONFIG.returnDur;                    // tesoura de volta
+
+    // 1) Desce até o início da barra
+    wrap.animate([{ transform: HOME }, { transform: tf(startX, by, sc, 0) }],
+      { delay: ms(CONFIG.toBar), duration: ms(CONFIG.toBarDur), easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' });
+
+    // 2) Percorre a barra cortando
+    wrap.animate([{ transform: tf(startX, by, sc, 0) }, { transform: tf(endX, by, sc, 0) }],
+      { delay: ms(T1), duration: ms(CONFIG.cutDur), easing: 'linear', fill: 'forwards' });
+
+    const snips = Math.max(1, Math.round(CONFIG.cutDur / CONFIG.snipEvery));
+    const snip = deg => [{ transform: 'rotate(0deg)' }, { transform: `rotate(${deg}deg)`, offset: .45 }, { transform: 'rotate(0deg)' }];
+    $('.bladeA').animate(snip(-18), { delay: ms(T1), duration: ms(CONFIG.snipEvery), iterations: snips, easing: 'ease-in-out' });
+    $('.bladeB').animate(snip(18),  { delay: ms(T1), duration: ms(CONFIG.snipEvery), iterations: snips, easing: 'ease-in-out' });
+
+    // Barra acompanha a ponta da tesoura
+    fill.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }],
+      { delay: ms(T1), duration: ms(CONFIG.cutDur), easing: 'linear', fill: 'forwards' });
+
+    // 3) Tesoura volta ao lugar girando
+    const endT = tf(endX, by, sc, 0);
+    const m = endT.match(/translate\(([-\d.]+)px, ([-\d.]+)px\)/);
+    const midT = `translate(${m[1] / 2}px, ${-70}px) scale(.85) rotate(-200deg)`;
+    wrap.animate([{ transform: endT }, { transform: midT, offset: .5 }, { transform: 'translate(0px, 0px) scale(1) rotate(-360deg)' }],
+      { delay: ms(T2), duration: ms(CONFIG.returnDur), easing: 'cubic-bezier(.45,0,.2,1)', fill: 'forwards' });
+
+    setTimeout(() => { svg.classList.add('glow'); }, ms(T3));
+    setTimeout(finish, ms(T3 + CONFIG.hold));
+  }
+
+  $('#replay').onclick = () => location.reload();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,424 @@
+<script>
+  /**
+   * ClientServices.html — Comunicação com backend, sessão local e cache de leitura.
+   */
+  const Api = (function () {
+    const STORAGE_TOKEN_KEY = 'agenda_corte_auth_token';
+    const STORAGE_THEME_KEY = 'agenda_corte_theme';
+    const STORAGE_VISITOR_KEY = 'agenda_corte_visitor_id';
+    const IBGE_CACHE_PREFIX = 'agenda_ibge_uf_';
+    const IBGE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+    const STATES = [
+      ['AC','Acre'],['AL','Alagoas'],['AM','Amazonas'],['AP','Amapá'],['BA','Bahia'],['CE','Ceará'],
+      ['DF','Distrito Federal'],['ES','Espírito Santo'],['GO','Goiás'],['MA','Maranhão'],['MG','Minas Gerais'],
+      ['MS','Mato Grosso do Sul'],['MT','Mato Grosso'],['PA','Pará'],['PB','Paraíba'],['PE','Pernambuco'],
+      ['PI','Piauí'],['PR','Paraná'],['RJ','Rio de Janeiro'],['RN','Rio Grande do Norte'],['RO','Rondônia'],
+      ['RR','Roraima'],['RS','Rio Grande do Sul'],['SC','Santa Catarina'],['SE','Sergipe'],['SP','São Paulo'],['TO','Tocantins']
+    ];
+    const ibgeMemoryCache = new Map();
+    const ibgeInFlight = new Map();
+    let legacyTokenCleared=false;
+
+    function normalizeSearch(val) {
+      return String(val || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+    }
+
+    function formatBrazilPhone(value) {
+      const raw = String(value || '');
+      const n = raw.replace(/\D/g, '');
+      const international = raw.trim().startsWith('+') || (n.length >= 12 && n.startsWith('55'));
+      if (!/^\+?[0-9 ()-]*$/.test(raw) || (international && !n.startsWith('55'))) return raw;
+      const local = (international ? n.slice(2) : n).slice(0, 11);
+      if (!local) return '';
+      if (local.length <= 2) return '(' + local;
+      const rest = local.slice(2);
+      const split = rest.length > 8 || rest.startsWith('9') ? 5 : 4;
+      if (rest.length <= split) return '(' + local.slice(0, 2) + ') ' + rest;
+      return '(' + local.slice(0, 2) + ') ' + rest.slice(0, split) + '-' + rest.slice(split);
+    }
+
+    function normalizeBrazilPhone(value) {
+      const raw = String(value || '').trim();
+      let n = raw.replace(/\D/g, '');
+      if (raw.startsWith('+') && (!n.startsWith('55') || ![12, 13].includes(n.length))) return '';
+      if (n.startsWith('55') && n.length >= 12) n = n.slice(2);
+      if (!/^\+?[0-9 ()-]+$/.test(raw) || (raw.startsWith('+') && !raw.startsWith('+55'))) return '';
+      if (!/^(?:1[1-9]|2[12478]|3[1-578]|4[1-9]|5[1345]|6[1-9]|7[134579]|8[1-9]|9[1-9])(?:[2-5]\d{7}|9\d{8})$/.test(n)) return '';
+      return '+55' + n;
+    }
+
+    function calculateAge(birthDateStr, refDateStr) {
+      const clean = String(birthDateStr || '').trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return null;
+      const bp = clean.split('-').map(Number);
+      const check = new Date(bp[0], bp[1] - 1, bp[2], 12, 0, 0);
+      if (check.getFullYear() !== bp[0] || check.getMonth() + 1 !== bp[1] || check.getDate() !== bp[2]) return null;
+      const ref = String(refDateStr || new Date().toISOString().slice(0, 10)).slice(0, 10);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(ref) || clean > ref) return null;
+      const rp = ref.split('-').map(Number);
+      let age = rp[0] - bp[0];
+      if (rp[1] < bp[1] || (rp[1] === bp[1] && rp[2] < bp[2])) age--;
+      return age >= 0 && age <= 120 ? age : null;
+    }
+
+    function getCitiesByState(ufInput) {
+      const uf = String(ufInput || '').trim().toUpperCase();
+      if (!STATES.some(function (pair) { return pair[0] === uf; })) {
+        return Promise.resolve({ uf: uf, cities: [], fallback: true });
+      }
+      const mem = ibgeMemoryCache.get(uf);
+      if (mem) return Promise.resolve({ uf: uf, cities: mem, fallback: false });
+      try {
+        const cachedRaw = localStorage.getItem(IBGE_CACHE_PREFIX + uf + '_v1');
+        if (cachedRaw) {
+          const parsed = JSON.parse(cachedRaw);
+          if (parsed && Array.isArray(parsed.cities) && parsed.cities.length > 0 && Date.now() - Number(parsed.at || 0) < IBGE_TTL_MS) {
+            const hydrated = parsed.cities.map(function (c) { return { id: String(c.id), name: String(c.name), norm: normalizeSearch(c.name) }; });
+            ibgeMemoryCache.set(uf, hydrated);
+            return Promise.resolve({ uf: uf, cities: hydrated, fallback: false });
+          }
+        }
+      } catch (_) {}
+
+      if (ibgeInFlight.has(uf)) return ibgeInFlight.get(uf);
+      if (typeof fetch !== 'function') return Promise.resolve({ uf: uf, cities: [], fallback: true });
+
+      const job = new Promise(function (resolve) {
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = setTimeout(function () {
+          if (ctrl) try { ctrl.abort(); } catch (_) {}
+          resolve({ uf: uf, cities: [], fallback: true });
+        }, 4000);
+        fetch('https://servicodados.ibge.gov.br/api/v1/localidades/estados/' + encodeURIComponent(uf) + '/municipios?orderBy=nome',
+          ctrl ? { signal: ctrl.signal } : undefined)
+          .then(function (resp) {
+            if (!resp || !resp.ok) throw new Error('IBGE_HTTP');
+            return resp.json();
+          })
+          .then(function (list) {
+            clearTimeout(timer);
+            if (!Array.isArray(list) || !list.length) {
+              resolve({ uf: uf, cities: [], fallback: true });
+              return;
+            }
+            const cities = list
+              .filter(function (item) { return item && item.id && item.nome; })
+              .map(function (item) {
+                const name = String(item.nome).trim();
+                return { id: String(item.id), name: name, norm: normalizeSearch(name) };
+              });
+            if (!cities.length) {
+              resolve({ uf: uf, cities: [], fallback: true });
+              return;
+            }
+            ibgeMemoryCache.set(uf, cities);
+            try {
+              localStorage.setItem(IBGE_CACHE_PREFIX + uf + '_v1', JSON.stringify({
+                at: Date.now(),
+                cities: cities.map(function (c) { return { id: c.id, name: c.name }; })
+              }));
+            } catch (_) {}
+            resolve({ uf: uf, cities: cities, fallback: false });
+          })
+          .catch(function () {
+            clearTimeout(timer);
+            resolve({ uf: uf, cities: [], fallback: true });
+          });
+      }).finally(function () {
+        ibgeInFlight.delete(uf);
+      });
+
+      ibgeInFlight.set(uf, job);
+      return job;
+    }
+
+    function filterCities(cities, query, limit) {
+      if (!Array.isArray(cities) || !cities.length) return [];
+      const q = normalizeSearch(query);
+      const max = limit || 30;
+      if (!q) return cities.slice(0, max);
+      const starts = [];
+      const contains = [];
+      for (let i = 0; i < cities.length; i++) {
+        const item = cities[i];
+        const norm = item.norm || normalizeSearch(item.name);
+        if (norm.indexOf(q) === 0) starts.push(item);
+        else if (norm.indexOf(q) > 0) contains.push(item);
+      }
+      return starts.concat(contains).slice(0, max);
+    }
+
+    function matchCity(cities, nameInput) {
+      if (!Array.isArray(cities) || !cities.length) return null;
+      const target = normalizeSearch(nameInput);
+      if (!target) return null;
+      for (let i = 0; i < cities.length; i++) {
+        if ((cities[i].norm || normalizeSearch(cities[i].name)) === target) return cities[i];
+      }
+      return null;
+    }
+
+    function generateVisitorKey_() {
+      return (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
+        ? crypto.randomUUID()
+        : (Math.random().toString(16).slice(2) + Date.now().toString(16) + Math.random().toString(16).slice(2)).slice(0, 32);
+    }
+
+    function getVisitorKey() {
+      try {
+        let id = sessionStorage.getItem(STORAGE_VISITOR_KEY) || '';
+        if (!/^[a-f0-9-]{16,64}$/i.test(id)) {
+          id = generateVisitorKey_();
+          sessionStorage.setItem(STORAGE_VISITOR_KEY, id);
+        }
+        return id;
+      } catch (_) { return ''; }
+    }
+
+    function resetVisitorKey() {
+      try {
+        const next = generateVisitorKey_();
+        sessionStorage.setItem(STORAGE_VISITOR_KEY, next);
+        return next;
+      } catch (_) { return ''; }
+    }
+
+    // Server-signed trusted-device token (per e-mail). Lets the account owner's own browser skip the progressive login throttle.
+    function getDevice_(email) {
+      try { const map = JSON.parse(localStorage.getItem('agenda_corte_devices') || '{}'); return String(map[String(email || '').toLowerCase()] || ''); } catch (_) { return ''; }
+    }
+    function setDevice_(email, token) {
+      try {
+        const map = JSON.parse(localStorage.getItem('agenda_corte_devices') || '{}');
+        map[String(email || '').toLowerCase()] = token;
+        const keys = Object.keys(map); if (keys.length > 5) delete map[keys[0]];
+        localStorage.setItem('agenda_corte_devices', JSON.stringify(map));
+      } catch (_) {}
+    }
+
+    /* Modo HTTP (PWA): o token real vive em cookie HttpOnly; aqui só circula o marcador público da sessão. */
+    const httpMode = () => !!(window.AgendaTransport && window.AgendaTransport.mode === 'http');
+    let httpSeen = '';
+
+    function getToken() {
+      if (httpMode()) return window.AgendaTransport.marker();
+      try {
+        if(!legacyTokenCleared){localStorage.removeItem(STORAGE_TOKEN_KEY);legacyTokenCleared=true;}
+        return sessionStorage.getItem(STORAGE_TOKEN_KEY) || '';
+      } catch (_) { return ''; }
+    }
+
+    function setToken(token) {
+      if (httpMode()) {
+        const next = String(token || '');
+        if (!next) { window.AgendaTransport.forgetSession(); if (httpSeen) resetVisitorKey(); }
+        if (httpSeen !== next) { readEpoch++; publicReads.clear(); }
+        httpSeen = next;
+        return;
+      }
+      try {
+        const prev = sessionStorage.getItem(STORAGE_TOKEN_KEY) || '';
+        if (token) sessionStorage.setItem(STORAGE_TOKEN_KEY, token);
+        else {
+          sessionStorage.removeItem(STORAGE_TOKEN_KEY);
+          if (prev) resetVisitorKey();
+        }
+        if (prev !== String(token || '')) { readEpoch++; publicReads.clear(); }
+      } catch (_) {}
+    }
+
+    function getTheme() {
+      try { return localStorage.getItem(STORAGE_THEME_KEY) || 'light'; } catch (_) { return 'light'; }
+    }
+
+    function setTheme(theme) {
+      try { localStorage.setItem(STORAGE_THEME_KEY, theme); } catch (_) {}
+      document.documentElement.setAttribute('data-theme', theme);
+    }
+
+    const inFlight=new Map(), publicReads=new Map();
+    let readEpoch=0;
+    function call(fnName) {
+      const args = Array.prototype.slice.call(arguments, 1);
+      const readOnly=fnName==='apiLookupCep'||/^apiGet/.test(fnName);
+      const contextual=['apiAskAnalytics','apiImproveProfileBio','apiAskAiAssistant','apiSelectProfessional','apiEndConversation',
+        'apiConfirmAdImpression','apiConfirmAdView'].includes(fnName);
+      if(!readOnly&&!contextual) {readEpoch++;publicReads.clear();}
+      const key=readOnly?JSON.stringify([readEpoch,fnName,args]):null;
+      const cacheable=/^apiGet(?:MonthAvailability|PublicDaySlots|PublicCatalog|NextAvailable)$/.test(fnName);
+      const saved=cacheable&&publicReads.get(key);
+      if(saved&&Date.now()-saved.at<15000) return Promise.resolve(saved.data);
+      if(key&&inFlight.has(key)) return inFlight.get(key);
+      const started=performance.now();
+      const metrics=window.__AGENDA_PERF__;if(metrics)metrics.rpcCalls++;
+      const promise=window.AgendaTransport.invoke(fnName, args).then(function (res) {
+        if (res && res.ok) return res.data;
+        const err = new Error((res && res.error && res.error.message) || 'Erro na operação.');
+        err.code = (res && res.error && res.error.code) || 'ERROR';
+        if (err.code === 'UNAUTHORIZED' && args[0] && args[0]===getToken()) {
+          setToken('');
+        }
+        throw err;
+      }, function (failure) {
+        const err = new Error((failure && failure.message) || 'Falha de conexão. Verifique sua internet e tente novamente.');
+        err.code = (failure && failure.code) || 'NETWORK';
+        throw err;
+      });
+      if(key) inFlight.set(key,promise);
+      const finish=outcome=>{if(key&&inFlight.get(key)===promise) inFlight.delete(key);
+        const elapsed=Math.round(performance.now()-started);if(metrics){metrics.rpcLatencyMs+=elapsed;if(outcome==='error')metrics.rpcFailures++;}
+        console.debug('[agenda rpc]',fnName,outcome,elapsed+'ms');};
+      const epoch=readEpoch;
+      promise.then(data=>{if(fnName==='apiAskAiAssistant'&&data?.changed){readEpoch++;publicReads.clear();}
+        if(cacheable&&epoch===readEpoch){if(publicReads.size>=32)publicReads.delete(publicReads.keys().next().value);publicReads.set(key,{data,at:Date.now()});}finish('success');},()=>finish('error'));
+      return promise;
+    }
+
+    function withButtonLoading(btn, busyLabel, taskFn) {
+      if (typeof taskFn !== 'function') return Promise.resolve();
+      if (!btn) return Promise.resolve().then(taskFn);
+      if (btn.dataset && btn.dataset.btnBusy === '1') return Promise.resolve();
+      const prevDisabled = !!btn.disabled;
+      const prevText = btn.textContent;
+      const prevMinWidth = btn.style ? btn.style.minWidth : '';
+      const width = typeof btn.getBoundingClientRect === 'function' ? Math.ceil(btn.getBoundingClientRect().width) : 0;
+      if (btn.dataset) btn.dataset.btnBusy = '1';
+      btn.disabled = true;
+      if (typeof btn.setAttribute === 'function') btn.setAttribute('aria-busy', 'true');
+      if (btn.classList) btn.classList.add('is-processing');
+      if (btn.style && width > 0) btn.style.minWidth = width + 'px';
+      if (busyLabel) btn.textContent = busyLabel;
+      return Promise.resolve()
+        .then(taskFn)
+        .finally(function () {
+          if (btn.dataset) delete btn.dataset.btnBusy;
+          btn.disabled = prevDisabled;
+          if (typeof btn.removeAttribute === 'function') btn.removeAttribute('aria-busy');
+          if (btn.classList) btn.classList.remove('is-processing');
+          if (btn.style) btn.style.minWidth = prevMinWidth;
+          if (busyLabel && btn.isConnected !== false) btn.textContent = prevText;
+        });
+    }
+
+    // PWA (várias abas): outra aba entrou, saiu ou trocou de conta → recarrega para nunca exibir dados da conta anterior.
+    if (httpMode()) window.AgendaTransport.onForeignSessionChange(function () { try { location.reload(); } catch (_) {} });
+
+    return {
+      STATES: STATES,
+      normalizeSearch: normalizeSearch,
+      formatBrazilPhone: formatBrazilPhone,
+      normalizeBrazilPhone: normalizeBrazilPhone,
+      calculateAge: calculateAge,
+      getCitiesByState: getCitiesByState,
+      filterCities: filterCities,
+      matchCity: matchCity,
+      getToken: getToken,
+      setToken: setToken,
+      getTheme: getTheme,
+      setTheme: setTheme,
+
+      getVisitorKey: getVisitorKey,
+      resetVisitorKey: resetVisitorKey,
+      withButtonLoading: withButtonLoading,
+      // Inicialização, Calendário Mensal, Agendamento e IA
+      getAppBoot: function (slug, dateStr, serviceId, includeCalendar, originSlug) {
+        return call('apiGetAppBoot', getToken(), slug || '', dateStr || '', serviceId || '', !!includeCalendar, originSlug||'', getVisitorKey());
+      },
+      getMonthAvailability: function (slug, monthKey, serviceId) {
+        return call('apiGetMonthAvailability', slug || '', monthKey, serviceId || '');
+      },
+      getPublicDaySlots: function (slug, dateStr, serviceId) {
+        return call('apiGetPublicDaySlots', slug || '', dateStr, serviceId || '');
+      },
+      getNextAvailable:function(slug,serviceId){return call('apiGetNextAvailable',slug||'',serviceId||'');},
+      createAppointment: function (payload) {
+        return call('apiCreateAppointment', getToken(), payload);
+      },
+      getMyReviewOverview:function(){return call('apiGetMyReviewOverview',getToken());},
+      getMyReviews: function(kind,page){return call('apiGetMyReviews',getToken(),kind,page||1);},
+      getMyReviewDetail:function(appointmentId){return call('apiGetMyReviewDetail',getToken(),appointmentId);},
+      saveReview: function(appointmentId,payload){return call('apiSaveReview',getToken(),appointmentId,payload);},
+      getPublicReputation: function(slug){return call('apiGetPublicReputation',slug);},
+      getPublicReviews: function(slug,sort,page){return call('apiGetPublicReviews',slug,sort||'recent',page||1);},
+      withdrawReviewConsent: function(appointmentId){return call('apiWithdrawReviewConsent',getToken(),appointmentId);},
+      reportReview:function(id,reason){return call('apiReportReview',getToken(),id,reason);},
+      getAdvertising:function(){return call('apiGetAdvertising',getToken());},
+      getPlatformRevisions:function(){return call('apiGetPlatformRevisions');},
+      confirmAdImpression:function(exposureToken){return call('apiConfirmAdImpression',exposureToken,getToken());},
+      confirmAdView:function(exposureToken){return call('apiConfirmAdView',exposureToken,getToken());},
+      cancelMyAppointment: function (appointmentId, payload) {
+        return call('apiCancelMyAppointment', getToken(), appointmentId, payload);
+      },
+      // Remarcação direta: mesma reserva, sem cancelar e recriar. Leituras excluem apenas a própria reserva (validado no servidor).
+      rescheduleMyAppointment: function (appointmentId, payload) {
+        return call('apiRescheduleMyAppointment', getToken(), appointmentId, payload);
+      },
+      getRescheduleMonth: function (appointmentId, monthKey) {
+        return call('apiGetRescheduleMonth', getToken(), appointmentId, monthKey);
+      },
+      getRescheduleDaySlots: function (appointmentId, dateStr) {
+        return call('apiGetRescheduleDaySlots', getToken(), appointmentId, dateStr);
+      },
+      getSessionBoot: function(originSlug) {return call('apiGetSessionBoot',getToken(),originSlug||'',getVisitorKey());},
+      getPublicCatalog: function(originSlug) {return call('apiGetPublicCatalog',originSlug||'',getToken(),getVisitorKey());},
+      invalidatePublicReads: function() {readEpoch++;publicReads.clear();},
+      selectProfessional: function(payload) {return call('apiSelectProfessional',getToken(),Object.assign({visitor_key:getVisitorKey()},payload||{}));},
+      askAiAssistant: function (payload) {
+        return call('apiAskAiAssistant', getToken(), Object.assign({visitor_key:getVisitorKey()},payload||{}));
+      },
+      endConversation: function (id) {return call('apiEndConversation',getToken(),id);},
+      getTvSettings: function () {return call('apiGetTvSettings', getToken());},
+      saveTvSettings: function (input) {return call('apiSaveTvSettings', getToken(), input);},
+      rotateTvKey:function(revoke){return call('apiRotateTvKey',getToken(),revoke===true);},
+
+      // Autenticação
+      register: function (payload) { return call('apiRegister', payload); },
+      login: async function (payload) {
+        const body = Object.assign({}, payload, { device: getDevice_(payload && payload.email) });
+        const res = await call('apiLogin', body);
+        if (res && res.device) { setDevice_(payload.email, res.device); delete res.device; }
+        return res;
+      },
+      verifyEmail: function (payload) { return call('apiVerifyEmail', payload); },
+      resendVerification: function (email) { return call('apiResendVerification', email); },
+      logout: function () { return call('apiLogout', getToken()); },
+      requestPasswordReset: function (email) { return call('apiRequestPasswordReset', email); },
+      confirmPasswordReset: function (payload) { return call('apiConfirmPasswordReset', payload); },
+
+      setBookingVisibility: function (visible) {return call('apiSetBookingVisibility',getToken(),visible);},
+      getEstablishment: function () {return call('apiGetEstablishment',getToken());},
+      inviteProfessional: function (email) {return call('apiInviteProfessional',getToken(),email);},
+      joinEstablishment: function (code) {return call('apiJoinEstablishment',getToken(),code);},
+      // Painel do Profissional
+      getAnalytics: function(filters) {return call('apiGetAnalytics',getToken(),filters);},
+      askAnalytics: function(payload) {return call('apiAskAnalytics',getToken(),payload);},
+      recordPayment: function(payload) {return call('apiRecordPayment',getToken(),payload);},
+      getProfessionalReviews: function(page,filter,sort) {return call('apiGetProfessionalReviews',getToken(),page||1,filter||'all',sort||'recent');},
+      getAdminBoot: function () { return call('apiGetAdminBoot', getToken()); },
+      getCommercialStatus: function () { return call('apiGetCommercialStatus', getToken()); },
+      getSubscriptionHistory: function (page) { return call('apiGetSubscriptionHistory', getToken(), page || 1); },
+      getCommercialOffer: function () { return call('apiGetCommercialOffer'); },
+      resubmitRegistration: function () { return call('apiResubmitProfessionalRegistration', getToken()); },
+      getAdminDayAgenda: function (dateStr) { return call('apiGetAdminDayAgenda', getToken(), dateStr); },
+      updateAppointmentStatus: function (id, status) { return call('apiUpdateAppointmentStatus', getToken(), id, status); },
+      getExpiredAppointments: function(page) {return call('apiGetExpiredAppointments',getToken(),page);},
+      getScheduleConfig: function () { return call('apiGetScheduleConfig', getToken()); },
+      saveRules: function (payload) { return call('apiSaveRules',getToken(),payload); },
+      getAppointmentHistory: function (filter, page) { return call('apiGetAppointmentHistory', getToken(), filter || 'all', page || 1); },
+      getPaymentsToRecord: function (page) { return call('apiGetPaymentsToRecord', getToken(), page || 1); },
+      saveService: function (service) { return call('apiSaveService', getToken(), service); },
+      archiveService: function (id, expectedUpdatedAt) { return call('apiArchiveService', getToken(), id, expectedUpdatedAt); },
+      moveService: function (id, direction) { return call('apiMoveService', getToken(), id, direction); },
+      saveBusinessDays: function (days) { return call('apiSaveBusinessDays', getToken(), days); },
+      getProfessionalAnnouncements: function (filters) { return call('apiGetProfessionalAnnouncements', getToken(), filters || {}); },
+      getProfessionalAnnouncement: function (id) { return call('apiGetProfessionalAnnouncement', getToken(), id); },
+      markAnnouncementRead: function (id) { return call('apiMarkAnnouncementRead', getToken(), id); },
+      addException: function (payload) { return call('apiAddScheduleException', getToken(), payload); },
+      deleteException: function (id) { return call('apiDeleteScheduleException', getToken(), id); },
+      updateProfile: function (payload) { return call('apiUpdateProfile', getToken(), payload); },
+      updateClientProfile: function (payload) { return call('apiUpdateClientProfile', getToken(), payload); },
+      lookupCep: function (cep) {return call('apiLookupCep',getToken(),cep);},
+      improveProfileBio: function (text) {return call('apiImproveProfileBio',getToken(),text);}
+    };
+  })();
+</script>

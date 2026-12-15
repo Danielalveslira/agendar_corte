@@ -1,0 +1,138 @@
+<style>
+  /* Introdução do app (docs/intro-agenda-de-cortes.html). Tudo escopado em #app-intro: nenhuma regra global. */
+  #app-intro {
+    --ai-bg: #0d1117; --ai-icon: #8fa0f6; --ai-text: #ffffff; --ai-track: #1e2531;
+    position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; cursor: pointer;
+    background: radial-gradient(ellipse at 50% 45%, #141b26 0%, var(--ai-bg) 60%);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    transition: opacity .2s ease, visibility .2s ease;
+  }
+  #app-intro[hidden] { display: none; }
+  #app-intro.ai-hide { opacity: 0; visibility: hidden; pointer-events: none; }
+  #app-intro *, #app-intro *::before, #app-intro *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  #app-intro .ai-logo { position: relative; display: flex; align-items: center; gap: 18px; padding: 0 6px 30px; }
+  #app-intro .ai-sc { position: relative; z-index: 3; width: 64px; height: 64px; flex: none; will-change: transform; }
+  #app-intro .ai-scissors { width: 100%; height: 100%; overflow: visible; animation: ai-pop .55s cubic-bezier(.2,1.4,.4,1) both; }
+  #app-intro .ai-scissors * { fill: none; stroke: var(--ai-icon); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #app-intro .ai-draw { stroke-dasharray: 1; stroke-dashoffset: 1; animation: ai-draw .7s ease-out forwards; }
+  #app-intro .ai-d2 { animation-delay: .12s; } #app-intro .ai-d3 { animation-delay: .24s; } #app-intro .ai-d4 { animation-delay: .32s; }
+  #app-intro .ai-bladeA, #app-intro .ai-bladeB { transform-origin: 12px 12px; transform-box: view-box; }
+  #app-intro .ai-scissors.ai-glow { animation: ai-glow 1.3s ease-out both; }
+  #app-intro .ai-title { position: relative; z-index: 2; color: var(--ai-text); font-weight: 700; font-size: 40px; letter-spacing: -.5px; white-space: nowrap; }
+  #app-intro .ai-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: var(--ai-track); }
+  #app-intro .ai-bar-fill { position: absolute; inset: 0; border-radius: inherit; transform-origin: left; transform: scaleX(0);
+    background: linear-gradient(90deg, rgba(143,160,246,.35), var(--ai-icon)); box-shadow: 0 0 8px rgba(143,160,246,.55); }
+  #app-intro .ai-skip { position: absolute; left: 0; right: 0; bottom: max(20px, env(safe-area-inset-bottom)); text-align: center;
+    color: #6b7686; font-size: 13px; }
+  @keyframes ai-draw { to { stroke-dashoffset: 0; } }
+  @keyframes ai-pop  { from { transform: scale(.6) rotate(-25deg); opacity: 0; } to { transform: none; opacity: 1; } }
+  @keyframes ai-glow { 0% { filter: drop-shadow(0 0 0 transparent); } 40% { filter: drop-shadow(0 0 12px rgba(143,160,246,.85)); }
+                       100% { filter: drop-shadow(0 0 3px rgba(143,160,246,.3)); } }
+  @media (max-width: 480px) {
+    #app-intro .ai-sc { width: 46px; height: 46px; }
+    #app-intro .ai-title { font-size: 28px; }
+    #app-intro .ai-logo { gap: 12px; padding-bottom: 24px; }
+  }
+</style>
+
+<div id="app-intro" aria-hidden="true" hidden>
+  <div class="ai-logo">
+    <div class="ai-sc">
+      <svg class="ai-scissors" viewBox="0 0 24 24" aria-hidden="true">
+        <g class="ai-bladeA">
+          <circle class="ai-draw" pathLength="1" cx="6" cy="18" r="3"/>
+          <path class="ai-draw ai-d2" pathLength="1" d="M20 4 8.12 15.88"/>
+        </g>
+        <g class="ai-bladeB">
+          <circle class="ai-draw ai-d3" pathLength="1" cx="6" cy="6" r="3"/>
+          <path class="ai-draw ai-d4" pathLength="1" d="M8.12 8.12 12 12"/>
+          <path class="ai-draw ai-d4" pathLength="1" d="M14.47 14.48 20 20"/>
+        </g>
+      </svg>
+    </div>
+    <div class="ai-title">Agenda de Cortes</div>
+    <div class="ai-bar"><div class="ai-bar-fill"></div></div>
+  </div>
+  <div class="ai-skip" aria-hidden="true">Toque para pular</div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  const root = document.getElementById('app-intro');
+  if (!root) return;
+  const boot = window.__BOOT__ || {};
+  // A introdução (≈1,5 s, pulável) toca a CADA carga ou recarga da página, sem depender de localStorage/cookies (funciona também com armazenamento
+  // bloqueado). Exceção deliberada: nunca ao abrir um link de consulta de agendamento (boot.initialCode), e a Tela de TV é uma página própria
+  // que não carrega a introdução.
+  if (boot.initialCode) { root.remove(); return; }
+  root.hidden = false;
+
+  const CONFIG = {
+    // Duração total ≈ 1,5 s (toBar + toBarDur + cutDur + returnDur + hold = 1,3 s, mais 0,2 s de fade), mesma coreografia da versão longa, em ritmo curto.
+    toBar: 0.05,     // s: quando a tesoura desce até a barra
+    toBarDur: 0.15,  // s: duração da descida
+    cutDur: 0.8,     // s: duração do corte / barra de carregamento
+    snipEvery: 0.16, // s: velocidade do abre-e-fecha das lâminas
+    returnDur: 0.3,  // s: volta da tesoura ao lugar
+    hold: 0,         // s: logo parado antes de sumir (a saída por fade dura 0,2 s)
+    barScale: 0.55   // tamanho da tesoura enquanto corta
+  };
+  const $ = s => root.querySelector(s);
+  const logo = $('.ai-logo'), wrap = $('.ai-sc'), svg = $('.ai-scissors'), bar = $('.ai-bar'), fill = $('.ai-bar-fill');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const timers = [];
+  let done = false;
+
+  function finish() {
+    if (done) return;
+    done = true;
+    timers.forEach(clearTimeout);
+    root.classList.add('ai-hide');
+    root.setAttribute('aria-hidden', 'true');
+    window.dispatchEvent(new CustomEvent('intro:done'));
+    setTimeout(() => root.remove(), 300); // sai da árvore: sem foco, sem clique, sem custo
+  }
+  const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+  // Pular: toque, clique, Esc/Enter/Espaço. A animação nunca atrasa o app, que carrega por baixo.
+  root.addEventListener('click', finish);
+  document.addEventListener('keydown', function onKey(e) {
+    if (done) { document.removeEventListener('keydown', onKey); return; }
+    if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') finish();
+  });
+
+  if (reduce) { fill.style.transform = 'scaleX(1)'; later(finish, 1000); return; }
+  later(finish, 2500); // teto absoluto (animação 1,5 s): se algo travar (fontes, aba em segundo plano), a introdução nunca prende o app
+  (document.fonts ? document.fonts.ready : Promise.resolve()).then(run);
+
+  function run() {
+    if (done) return;
+    const ms = s => s * 1000;
+    const S = wrap.getBoundingClientRect(), B = bar.getBoundingClientRect();
+    const sc = CONFIG.barScale;
+    const tipOff = (S.width * sc) * (8 / 24);
+    const scx = S.left + S.width / 2, scy = S.top + S.height / 2;
+    const by = B.top + B.height / 2, startX = B.left, endX = B.right;
+    const tf = (tipX, y, s, r) => 'translate(' + (tipX - tipOff - scx) + 'px, ' + (y - scy) + 'px) scale(' + s + ') rotate(' + r + 'deg)';
+    const HOME = 'translate(0px, 0px) scale(1) rotate(0deg)';
+    const T1 = CONFIG.toBar + CONFIG.toBarDur, T2 = T1 + CONFIG.cutDur, T3 = T2 + CONFIG.returnDur;
+
+    wrap.animate([{ transform: HOME }, { transform: tf(startX, by, sc, 0) }],
+      { delay: ms(CONFIG.toBar), duration: ms(CONFIG.toBarDur), easing: 'cubic-bezier(.5,0,.3,1)', fill: 'forwards' });
+    wrap.animate([{ transform: tf(startX, by, sc, 0) }, { transform: tf(endX, by, sc, 0) }],
+      { delay: ms(T1), duration: ms(CONFIG.cutDur), easing: 'linear', fill: 'forwards' });
+    const snips = Math.max(1, Math.round(CONFIG.cutDur / CONFIG.snipEvery));
+    const snip = deg => [{ transform: 'rotate(0deg)' }, { transform: 'rotate(' + deg + 'deg)', offset: .45 }, { transform: 'rotate(0deg)' }];
+    $('.ai-bladeA').animate(snip(-18), { delay: ms(T1), duration: ms(CONFIG.snipEvery), iterations: snips, easing: 'ease-in-out' });
+    $('.ai-bladeB').animate(snip(18), { delay: ms(T1), duration: ms(CONFIG.snipEvery), iterations: snips, easing: 'ease-in-out' });
+    fill.animate([{ transform: 'scaleX(0)' }, { transform: 'scaleX(1)' }],
+      { delay: ms(T1), duration: ms(CONFIG.cutDur), easing: 'linear', fill: 'forwards' });
+    const endT = tf(endX, by, sc, 0), m = endT.match(/translate\(([-\d.]+)px, ([-\d.]+)px\)/);
+    const midT = 'translate(' + (m[1] / 2) + 'px, -70px) scale(.85) rotate(-200deg)';
+    wrap.animate([{ transform: endT }, { transform: midT, offset: .5 }, { transform: 'translate(0px, 0px) scale(1) rotate(-360deg)' }],
+      { delay: ms(T2), duration: ms(CONFIG.returnDur), easing: 'cubic-bezier(.45,0,.2,1)', fill: 'forwards' });
+    later(() => svg.classList.add('ai-glow'), ms(T3));
+    later(finish, ms(T3 + CONFIG.hold));
+  }
+})();
+</script>

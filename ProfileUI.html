@@ -1,0 +1,159 @@
+<script>
+/** Local profile editing. No network call until explicit save, CEP lookup or AI review. */
+const ProfileUI = (()=>{
+  const fields=['name','specialty','bio','phone','birth_date','cep','street','address_number','address_complement','neighborhood','city','state','ibge_city_code','maps_url'];
+  const states='AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ').sort();
+  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const digits=v=>String(v||'').replace(/\D/g,'');
+  const safePhoto=v=>MarkdownRenderer.safeImageUrl(v);
+  function formatPhone(value){
+    const raw=String(value||''),n=digits(raw),international=(raw.trim().startsWith('+')||(n.length>=12&&n.startsWith('55')));
+    if(!/^\+?[0-9 ()-]*$/.test(raw)||(international&&!n.startsWith('55')))return raw;
+    const local=international?n.slice(2):n;
+    if(local.length>11)return raw;
+    const prefix=international?'+55 ':'';
+    if(!local)return international?'+55':'';
+    if(local.length<=2)return prefix+'('+local+(local.length===2?')':'');
+    const rest=local.slice(2),split=rest.startsWith('9')?5:4;
+    return prefix+'('+local.slice(0,2)+') '+rest.slice(0,split)+(rest.length>split?'-'+rest.slice(split):'');
+  }
+  function normalizePhone(value){
+    const raw=String(value||'').trim();let n=digits(raw);
+    if(raw.startsWith('+')&&(!n.startsWith('55')||![12,13].includes(n.length)))return '';
+    if(n.startsWith('55')&&n.length>=12)n=n.slice(2);
+    if(!/^\+?[0-9 ()-]+$/.test(raw)||(raw.startsWith('+')&&!raw.startsWith('+55'))||!/^(?:1[1-9]|2[12478]|3[1-578]|4[1-9]|5[1345]|6[1-9]|7[134579]|8[1-9]|9[1-9])(?:[2-5]\d{7}|9\d{8})$/.test(n))return '';
+    return '+55'+n;
+  }
+  function formatCep(value){const d=digits(value);return d.length>5?d.slice(0,5)+'-'+d.slice(5):d;}
+  function mask(input,fn){
+    const old=input.value,pos=input.selectionStart??old.length,numberBefore=digits(old.slice(0,pos)).length;
+    const next=fn(old);if(next===old)return;
+    input.value=next;
+    let i=0,n=0;while(i<next.length&&n<numberBefore){if(/\d/.test(next[i]))n++;i++;}
+    if(pos===old.length)i=next.length;
+    try{input.setSelectionRange(i,i);}catch(_){}
+  }
+  function input(u,name,label,options={}){
+    const val=name==='phone'?formatPhone(u[name]):name==='cep'?formatCep(u[name]):u[name]||'';
+    return `<div class="field"><label for="pf-${name}">${esc(label)}${options.required?' <span aria-hidden="true">*</span>':''}</label><input class="input" id="pf-${name}" name="${name}" value="${esc(val)}" type="${options.type||'text'}" ${options.required?'required':''} ${options.max?`maxlength="${options.max}"`:''} ${options.auto?`autocomplete="${options.auto}"`:''} ${options.mode?`inputmode="${options.mode}"`:''} placeholder="${esc(options.placeholder||'')}"></div>`;
+  }
+  function avatar(u){const url=safePhoto(u.photo_url);return url?`<img src="${esc(url)}" alt="" decoding="async" referrerpolicy="no-referrer">`:`<span>${esc((u.name||'P').trim().split(/\s+/).slice(0,2).map(x=>x[0]||'').join('').toUpperCase())}</span>`;}
+  function render(u){
+    const legacy=u.address&&!['cep','street','address_number','address_complement','neighborhood','city','state'].some(k=>u[k]);
+    return `<section class="card profile-card"><form id="form-profile" data-version="${esc(u.profile_version||'0')}" data-owner="${esc(u.user_id)}">
+      <h2>Identidade profissional</h2>
+      <div class="profile-photo-row"><button type="button" class="profile-avatar" data-profile-action="choose" aria-label="Selecionar foto profissional"><span id="pf-avatar">${avatar(u)}</span><span class="profile-camera" aria-hidden="true"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h4l2-2h4l2 2h4v14H4z"/><circle cx="12" cy="13" r="4"/></svg></span></button><div><strong>Foto profissional</strong><p class="profile-help">Toque na foto para alterar. JPG, PNG ou WebP, até 8 MB.</p><div class="profile-photo-actions"><button type="button" class="btn btn-outline btn-sm" data-profile-action="undo" hidden>Desfazer</button><button type="button" class="btn btn-outline btn-sm" data-profile-action="remove" ${u.photo_url?'':'hidden'}>Remover</button></div></div></div>
+      <input type="file" id="pf-file" accept="image/jpeg,image/png,image/webp" hidden>
+      <div id="pf-crop" hidden><div class="profile-crop-frame"><canvas id="pf-canvas" width="320" height="320" aria-label="Prévia do recorte"></canvas></div><label for="pf-zoom">Zoom</label><input id="pf-zoom" type="range" min="1" max="3" step="0.05" value="1"><label for="pf-x">Posição horizontal</label><input id="pf-x" type="range" min="0" max="100" value="50"><label for="pf-y">Posição vertical</label><input id="pf-y" type="range" min="0" max="100" value="50"><p class="profile-help">Ajuste a imagem. O recorte será salvo junto ao perfil.</p></div>
+      ${input(u,'name','Nome profissional',{required:true,max:80,auto:'name',placeholder:'Como deseja ser chamado'})}
+      ${input(u,'specialty','Especialidade',{max:80,placeholder:'Ex.: Barbeiro, cortes masculinos'})}
+      <div class="field"><label for="pf-birth_date">Data de nascimento (privado)</label><input class="input" id="pf-birth_date" name="birth_date" type="date" value="${esc(u.birth_date||'')}" autocomplete="bday"><p class="profile-help" id="pf-age-info">Informação privada — nunca exibida no perfil público.</p></div>
+      <div class="field"><label for="pf-bio">Apresentação pública</label><p class="profile-help" id="pf-bio-help">Conte um pouco sobre sua experiência, especialidades e diferenciais. Essas informações serão apresentadas aos clientes e utilizadas pela sua assistente virtual.</p><textarea class="input profile-bio" id="pf-bio" name="bio" rows="3" maxlength="600" aria-describedby="pf-bio-help pf-count" placeholder="Ex.: Sou barbeiro especializado em cortes masculinos, degradê e design de barba. Trabalho com atendimento personalizado...">${esc(u.bio||'')}</textarea><div class="profile-bio-tools"><button type="button" class="btn btn-outline btn-sm" data-profile-action="improve">Melhorar com IA</button><small id="pf-count">${String(u.bio||'').length}/600</small></div><div id="pf-ai-review" class="profile-review" hidden><strong>Sugestão da IA — revise antes de aplicar</strong><p id="pf-ai-text"></p><div class="profile-photo-actions"><button type="button" class="btn btn-outline btn-sm" data-profile-action="accept-bio">Usar sugestão</button><button type="button" class="btn btn-outline btn-sm" data-profile-action="reject-bio">Descartar</button></div></div></div>
+      <h2>Contato comercial</h2>${input(u,'phone','Telefone / WhatsApp',{required:true,type:'tel',auto:'tel',max:24,placeholder:'(84) 99999-9999'})}<p class="profile-help" id="pf-phone-error" aria-live="polite"></p>
+      <h2>Localização</h2>${legacy||u.legacy_address?`<p class="profile-legacy">Endereço anterior: ${esc(u.legacy_address||u.address)}<br>Confira os novos campos antes de salvar.</p>`:''}
+      ${input(u,'cep','CEP',{auto:'postal-code',mode:'numeric',max:9,placeholder:'00000-000'})}<p id="pf-cep-status" class="profile-help" aria-live="polite"></p>
+      ${input(u,'street','Logradouro',{max:120,auto:'address-line1',placeholder:'Rua ou avenida'})}<div class="profile-grid">${input(u,'address_number','Número',{max:20,placeholder:'Nº ou S/N'})}${input(u,'address_complement','Complemento (opcional)',{max:100,auto:'address-line2'})}</div>
+      ${input(u,'neighborhood','Bairro',{max:80})}<div class="profile-grid profile-city"><div class="field"><label for="pf-city">Cidade</label><input type="hidden" id="pf-ibge_city_code" name="ibge_city_code" value="${esc(u.ibge_city_code||'')}"><input class="input" id="pf-city" name="city" value="${esc(u.city||'')}" maxlength="80" autocomplete="address-level2" list="pf-city-datalist"><datalist id="pf-city-datalist"></datalist></div><div class="field"><label for="pf-state">UF</label><select class="input" id="pf-state" name="state" autocomplete="address-level1"><option value="">UF</option>${states.map(s=>`<option ${u.state===s?'selected':''}>${s}</option>`).join('')}</select></div></div>
+      ${input(u,'maps_url','Link do Google Maps (opcional)',{type:'url',max:1000,placeholder:'https://maps.app.goo.gl/...'})}<p class="profile-help">Cole o link do estabelecimento. Sem link, utilizaremos uma pesquisa pelo endereço cadastrado.</p><a class="profile-map" id="pf-map" target="_blank" rel="noopener noreferrer" hidden>Visualizar no Google Maps</a>
+      <details class="profile-preview"><summary>Prévia do perfil público <small id="pf-preview-state"></small></summary><div class="profile-preview-body"><div id="pf-preview-avatar" class="profile-avatar-mini">${avatar(u)}</div><strong id="pf-preview-name"></strong><span id="pf-preview-specialty"></span><p id="pf-preview-bio"></p><p id="pf-preview-address"></p><p id="pf-preview-phone"></p></div></details>
+      <p id="pf-status" class="profile-help" role="status" aria-live="polite"></p><button class="btn btn-success btn-block profile-save" type="submit">Salvar perfil</button>
+      </form></section>`;
+  }
+  let model=null;
+  const cepCache=new Map();
+  const cepPending=new Map();
+  function form(){return document.getElementById('form-profile');}
+  function values(f){return Object.fromEntries(fields.map(k=>[k,f.elements[k]?f.elements[k].value:'']));}
+  let pfCities=[],pfCitiesUf='';
+  async function syncPfCities(uf){
+    if(!uf||typeof Api.getCitiesByState!=='function'){pfCities=[];pfCitiesUf='';return;}
+    const res=await Api.getCitiesByState(uf);
+    if(!model||!model.form||!model.form.elements.state||model.form.elements.state.value!==uf)return;
+    pfCities=res.cities||[];pfCitiesUf=uf;
+    const dl=document.getElementById('pf-city-datalist');
+    if(dl)dl.innerHTML=pfCities.map(c=>`<option value="${esc(c.name)}"></option>`).join('');
+    if(model.form.elements.city&&model.form.elements.ibge_city_code&&typeof Api.matchCity==='function'){
+      const matched=Api.matchCity(pfCities,model.form.elements.city.value);
+      model.form.elements.ibge_city_code.value=matched?matched.id:'';
+    }
+  }
+  function mount(f,u){if(!f||!u)return;if(model&&model.form===f)return;
+    reset();model={form:f,owner:u.user_id,base:values(f),user:{...u},photoAction:'keep',photoData:'',image:null,loading:false,decoding:false,cepJob:0,photoJob:0,aiJob:0};
+    if(u.state)syncPfCities(u.state);
+    refresh();}
+  function reset(){if(model){model.cepJob++;model.photoJob++;model.aiJob++;}model=null;}
+  function dirty(){if(!model)return false;const v=values(model.form);return model.photoAction!=='keep'||fields.some(k=>v[k]!==model.base[k]);}
+  function busy(){return !!model&&(model.loading||model.decoding);}
+  function canLeave(discard){if(busy())return false;if(!dirty())return true;return window.confirm(discard?'Existem alterações não salvas. Deseja sair e descartá-las?':'Existem alterações não salvas no perfil. Deseja sair e manter o rascunho?');}
+  function text(id,value){const el=document.getElementById(id);if(el)el.textContent=value;}
+  function status(message){text('pf-status',message);}
+  function address(v,u){const a=[v.street,v.address_number,v.address_complement,v.neighborhood,[v.city,v.state].filter(Boolean).join(' - '),v.cep].filter(Boolean);return a.length?a.join(', '):(['street','city','cep','address_number','address_complement','neighborhood','state'].some(k=>u[k])?'':u.address||'');}
+  function safeMaps(v){try{const u=new URL(v);if(u.protocol!=='https:'||u.username||u.password||u.port||/(?:\/\.{1,2}(?:\/|[?#]|$)|%2e|%5c)/i.test(v.split(/[?#]/)[0]))return '';const h=u.hostname,p=u.pathname;return ((/^(www\.)?google\.com(\.br)?$/.test(h)&&/^\/maps(?:\/|$)/.test(p))||(/^maps\.google\.com(\.br)?$/.test(h)&&(/^\/$/.test(p)||/^\/maps(?:\/|$)/.test(p)))||(h==='maps.app.goo.gl'&&/^\/[\w-]+$/.test(p))||(h==='goo.gl'&&/^\/maps\/[\w-]+$/.test(p)))?u.href:'';}catch(_){return '';}}
+  function refresh(){
+    if(!model||model.form!==form())return;
+    const v=values(model.form),bio=model.form.elements.bio;
+    if(model.bioRendered!==v.bio||model.bioWidth!==bio.clientWidth){
+      bio.style.height='auto';
+      bio.style.height=Math.max(88,bio.scrollHeight+2)+'px';
+      model.bioRendered=v.bio;
+      model.bioWidth=bio.clientWidth;
+    }
+    text('pf-count',v.bio.length+'/600');
+    text('pf-preview-name',v.name);
+    text('pf-preview-specialty',v.specialty);
+    text('pf-preview-bio',v.bio);
+    text('pf-preview-address',address(v,model.user));
+    text('pf-preview-phone',v.phone);
+    text('pf-preview-state',dirty()?'· Alterações não salvas':'');
+    if(v.birth_date&&typeof Api.calculateAge==='function'){
+      const age=Api.calculateAge(v.birth_date);
+      text('pf-age-info',age!==null?`Idade atual: ${age} anos · Informação privada, nunca exibida no perfil público.`:'Data de nascimento inválida.');
+    }else{
+      text('pf-age-info','Informação privada — nunca exibida no perfil público.');
+    }
+    const a=document.getElementById('pf-map');
+    const searchAddress=address(v,model.user);
+    // Keep the slashes escaped: the published script truncated this line at a literal //.
+    const url=v.maps_url
+      ?safeMaps(v.maps_url)
+      :searchAddress
+        ?'https:\u002F\u002Fwww.google.com/maps/search/?api=1&query='+encodeURIComponent(searchAddress+', Brasil')
+        :'';
+    a.hidden=!url;
+    if(url)a.href=url;
+    else a.removeAttribute('href');
+  }
+  function paintPhoto(){if(!model||model.form!==form())return;const u={...model.user,photo_url:model.photoAction==='remove'?'':model.user.photo_url};for(const id of ['pf-avatar','pf-preview-avatar']){const el=document.getElementById(id);if(model.photoAction==='replace'){const img=document.createElement('img');img.src=model.photoData;img.alt='';el.replaceChildren(img);}else el.innerHTML=avatar(u);}
+    model.form.querySelector('[data-profile-action=undo]').hidden=model.photoAction==='keep';model.form.querySelector('[data-profile-action=remove]').hidden=model.photoAction==='remove'||(model.photoAction==='keep'&&!model.user.photo_url);refresh();}
+  function draw(){const m=model;if(!m||!m.image||m.form!==form())return false;const img=m.image,canvas=document.getElementById('pf-canvas'),zoom=Number(document.getElementById('pf-zoom').value),side=Math.min(img.width,img.height)/zoom,x=(img.width-side)*Number(document.getElementById('pf-x').value)/100,y=(img.height-side)*Number(document.getElementById('pf-y').value)/100,ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,320,320);ctx.drawImage(img,x,y,side,side,0,0,320,320);let quality=.82,data=canvas.toDataURL('image/jpeg',quality);while(data.length>136500&&quality>.35){quality-=.1;data=canvas.toDataURL('image/jpeg',quality);}if(data.length>136500){status('Não foi possível comprimir a imagem. Escolha outra.');return false;}m.photoData=data;m.photoAction='replace';paintPhoto();return true;}
+  async function selectPhoto(file){const m=model;if(!m||!file||m.loading)return;const job=++m.photoJob;m.decoding=true;status('Preparando imagem…');try{if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>8*1024*1024)throw new Error('Selecione JPG, PNG ou WebP de até 8 MB.');
+      const header=new Uint8Array(await file.slice(0,12).arrayBuffer());const valid=file.type==='image/jpeg'?header[0]===255&&header[1]===216:file.type==='image/png'?header.slice(0,8).join(',')==='137,80,78,71,13,10,26,10':String.fromCharCode(...header.slice(0,4))==='RIFF'&&String.fromCharCode(...header.slice(8,12))==='WEBP';if(!valid)throw new Error('Conteúdo da imagem inválido.');
+      const url=URL.createObjectURL(file);let img;try{img=await new Promise((resolve,reject)=>{const el=new Image();el.onload=()=>resolve(el);el.onerror=()=>reject(new Error('Não foi possível abrir a imagem.'));el.src=url;});}finally{URL.revokeObjectURL(url);}
+      if(model!==m||job!==m.photoJob)return;if(!img.width||!img.height||img.width*img.height>25000000)throw new Error('Imagem com resolução excessiva. Escolha uma menor.');const prevImg=m.image;m.image=img;for(const [id,v] of [['pf-zoom','1'],['pf-x','50'],['pf-y','50']])document.getElementById(id).value=v;if(!draw()){m.image=prevImg;document.getElementById('pf-crop').hidden=!prevImg;return;}document.getElementById('pf-crop').hidden=false;status('Foto selecionada. Salve o perfil para confirmar.');
+    }catch(e){if(model===m&&job===m.photoJob)status(e.message);}finally{if(model===m&&job===m.photoJob)m.decoding=false;}}
+  async function lookup(){const m=model;if(!m||m.loading)return;const cep=digits(m.form.elements.cep.value),job=++m.cepJob;if(cep.length!==8){text('pf-cep-status','');return;}const initial=values(m.form);text('pf-cep-status','Consultando CEP…');try{let res=cepCache.get(cep);if(!res){let pending=cepPending.get(cep);if(!pending){pending=Api.lookupCep(cep);cepPending.set(cep,pending);}try{res=await pending;if(cepCache.size>=20)cepCache.delete(cepCache.keys().next().value);cepCache.set(cep,res);}finally{if(cepPending.get(cep)===pending)cepPending.delete(cep);}}if(model!==m||job!==m.cepJob||m.form!==form()||digits(m.form.elements.cep.value)!==cep)return;if(!res.found){text('pf-cep-status','CEP não encontrado. Preencha manualmente.');return;}for(const k of ['street','neighborhood','city','state'])if(res[k]&&m.form.elements[k].value===initial[k])m.form.elements[k].value=res[k];text('pf-cep-status','Confira o endereço e informe o número.');refresh();}catch(e){if(model===m&&job===m.cepJob)text('pf-cep-status',e.message||'Consulta indisponível. Preencha manualmente.');}}
+  function onInput(e){if(!model||!model.form.contains(e.target))return;const el=e.target;if(el.name==='phone'){mask(el,formatPhone);text('pf-phone-error','');el.setCustomValidity('');}if(el.name==='cep'){mask(el,formatCep);el.setCustomValidity('');lookup();}if(el.name==='city'&&model.form.elements.ibge_city_code){const matched=typeof Api.matchCity==='function'&&pfCitiesUf===(model.form.elements.state?.value||'')?Api.matchCity(pfCities,el.value):null;model.form.elements.ibge_city_code.value=matched?matched.id:'';}if(el.name==='birth_date')el.setCustomValidity('');if(el.name==='bio'&&model.suggestion){model.suggestion='';const rev=document.getElementById('pf-ai-review');if(rev)rev.hidden=true;}if((el.id==='pf-zoom'||el.id==='pf-x'||el.id==='pf-y')&&!model.decoding&&!model.loading)draw();if(el.name==='maps_url')el.setCustomValidity('');refresh();}
+  function beforeInput(e){const el=e.target;if(!model||!model.form.contains(el)||!['phone','cep'].includes(el.name)||!['deleteContentBackward','deleteContentForward'].includes(e.inputType)||el.selectionStart!==el.selectionEnd)return;
+    let pos=el.selectionStart;if(pos===null)return;const raw=el.value;let idx=e.inputType==='deleteContentBackward'?pos-1:pos;
+    if(idx<0||idx>=raw.length||/\d/.test(raw[idx]))return;
+    const direction=e.inputType==='deleteContentBackward'?-1:1;while(idx>=0&&idx<raw.length&&!/\d/.test(raw[idx]))idx+=direction;
+    if(idx<0||idx>=raw.length)return;e.preventDefault();el.setRangeText('',idx,idx+1,'end');onInput({target:el});
+  }
+  function onChange(e){if(!model||!model.form.contains(e.target))return;if(e.target.id==='pf-file'){const f=e.target.files[0];e.target.value='';selectPhoto(f);}else{if(e.target.name==='state'){if(model.form.elements.ibge_city_code)model.form.elements.ibge_city_code.value='';syncPfCities(e.target.value);}refresh();}}
+  function onBlur(e){if(!model||!model.form.contains(e.target))return;if(e.target.name==='phone'){const ok=normalizePhone(e.target.value);text('pf-phone-error',ok||!e.target.value?'':'Informe um telefone brasileiro válido com DDD.');}}
+  async function onAction(btn){const m=model;if(!m||m.loading||m.decoding)return;const action=btn.dataset.profileAction;
+    if(action==='choose'){document.getElementById('pf-file').click();return;}
+    if(action==='undo'||action==='remove'){if(action==='remove'&&!window.confirm('Remover a foto ao salvar o perfil?'))return;m.photoJob++;m.image=null;m.photoData='';m.photoAction=action==='remove'?'remove':'keep';document.getElementById('pf-crop').hidden=true;paintPhoto();return;}
+    if(action==='improve'){const bio=m.form.elements.bio.value.trim();if(bio.length<10){status('Escreva pelo menos 10 caracteres para solicitar a revisão.');return;}const job=++m.aiJob;
+      const runImprove=async()=>{status('Revisando apresentação…');try{const r=await Api.improveProfileBio(bio);if(model!==m||job!==m.aiJob||m.form!==form())return;if(m.form.elements.bio.value.trim()!==bio){status('O texto foi alterado durante a revisão. Solicite novamente.');return;}m.suggestion=r.bio;text('pf-ai-text',r.bio);document.getElementById('pf-ai-review').hidden=false;status('Revise a sugestão antes de aplicá-la.');}catch(e){if(model===m&&job===m.aiJob)status(e.message);}};
+      if(typeof Api!=='undefined'&&typeof Api.withButtonLoading==='function')await Api.withButtonLoading(btn,'Analisando…',runImprove);
+      else{btn.disabled=true;try{await runImprove();}finally{if(model===m&&!m.loading)btn.disabled=false;}}
+      return;}
+    if(action==='accept-bio'||action==='reject-bio'){if(action==='accept-bio'&&m.suggestion)m.form.elements.bio.value=m.suggestion;m.suggestion='';document.getElementById('pf-ai-review').hidden=true;refresh();}
+  }
+  async function save(f){const m=model;if(!m||m.form!==f||busy())return null;const v=values(f),phone=normalizePhone(v.phone);if(!phone){f.elements.phone.setCustomValidity('Informe um telefone brasileiro válido com DDD.');f.elements.phone.reportValidity();return null;}if(v.birth_date&&typeof Api.calculateAge==='function'&&Api.calculateAge(v.birth_date)===null&&f.elements.birth_date){f.elements.birth_date.setCustomValidity('Informe uma data de nascimento válida (não futura).');f.elements.birth_date.reportValidity();return null;}if(v.cep&&digits(v.cep).length!==8){f.elements.cep.setCustomValidity('Informe um CEP de oito dígitos.');f.elements.cep.reportValidity();return null;}if(v.maps_url&&!safeMaps(v.maps_url)){f.elements.maps_url.setCustomValidity('Cole um link HTTPS oficial do Google Maps.');f.elements.maps_url.reportValidity();return null;}if(!f.reportValidity())return null;
+    const payload={profile_version:f.dataset.version,photo_action:m.photoAction};for(const k of fields)if(v[k]!==m.base[k])payload[k]=k==='phone'?phone:v[k];if(m.photoAction==='replace')payload.photo_data=m.photoData;if(phone!==m.user.phone)payload.phone=phone;if(!dirty()&&phone===m.user.phone){status('Nenhuma alteração para salvar.');return null;}
+    m.loading=true;m.cepJob++;m.aiJob++;const controls=[...f.querySelectorAll('input,select,textarea,button')],disabled=controls.map(el=>el.disabled),button=f.querySelector('[type=submit]');controls.forEach(el=>el.disabled=true);f.setAttribute('aria-busy','true');if(button&&button.classList)button.classList.add('is-processing');button.textContent='Salvando…';status('');try{const result=await Api.updateProfile(payload);if(model!==m)return null;reset();return result;}catch(e){if(model===m)status(e.message||'Não foi possível salvar.');return null;}finally{m.loading=false;controls.forEach((el,i)=>el.disabled=disabled[i]);const improve=f.querySelector('[data-profile-action=improve]');if(improve)improve.disabled=false;if(button&&button.classList)button.classList.remove('is-processing');button.textContent='Salvar perfil';f.removeAttribute('aria-busy');}}
+  return {render,mount,reset,dirty,busy,canLeave,onInput,beforeInput,onChange,onBlur,onAction,save,formatPhone,normalizePhone};
+})();
+</script>

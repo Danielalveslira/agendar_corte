@@ -1,0 +1,1010 @@
+<script>
+/**
+ * ProPanel.html — renderizadores do painel profissional (cinco destinos: Início, Agenda, Serviços, Resultados, Mais).
+ * Só produz HTML (strings escapadas) a partir do estado; eventos e dados ficam em Scripts.html.
+ * Rotas internas (state.adminTab) continuam as mesmas do painel anterior; novas: more, history, subscription,
+ * announcements, announcement, tv.
+ */
+const ProUI = (function () {
+  'use strict';
+  const { esc, icon, formatDateBr, formatDateLong, capitalize, firstName, renderAvatar, WEEKDAYS_FULL, MONTHS } = UI;
+
+  /* ---------- Navegação ---------- */
+  const NAV = [['overview', 'Início', 'home'], ['agenda', 'Agenda', 'calendar'], ['services', 'Serviços', 'scissors'], ['analytics', 'Resultados', 'chart'], ['more', 'Mais', 'menu']];
+  const GROUPS = {
+    overview: ['overview'], agenda: ['agenda', 'review', 'history'], services: ['services'], analytics: ['analytics', 'reviews'],
+    more: ['more', 'hours', 'blocks', 'rules', 'profile', 'tv', 'team', 'advertising', 'subscription', 'announcements', 'announcement']
+  };
+  const PARENT = { reviews: 'analytics', review: 'agenda', history: 'agenda', hours: 'more', blocks: 'hours', rules: 'hours', profile: 'more', tv: 'more', team: 'more', advertising: 'more', subscription: 'more', announcements: 'more', announcement: 'announcements' };
+  const TITLES = { reviews: 'Minhas avaliações', review: 'Atendimentos a revisar', history: 'Histórico', hours: 'Configurar agenda', blocks: 'Folgas e bloqueios', rules: 'Regras avançadas', profile: 'Meu perfil', tv: 'Modo TV', team: 'Minha equipe', advertising: 'Divulgação', subscription: 'Minha assinatura', announcements: 'Comunicados', announcement: 'Comunicado' };
+  const ANN_TYPES = { informative: ['Informativo', 'info'], promotion: ['Promocional', 'gift'], maintenance: ['Manutenção', 'wrench'], important: ['Importante', 'alert'] };
+  const ROUTES = Object.keys(GROUPS).reduce((all, key) => all.concat(GROUPS[key]), []);
+
+  const fromHome = s => s.annFrom === 'overview';
+  function groupOf(tab, s) {
+    if ((tab === 'announcements' || tab === 'announcement') && fromHome(s || {})) return 'overview';
+    return Object.keys(GROUPS).find(key => GROUPS[key].includes(tab)) || 'overview';
+  }
+  function parentOf(tab, s) {
+    if (tab === 'announcements' && fromHome(s || {})) return 'overview';
+    return PARENT[tab] || '';
+  }
+  const isRoute = tab => ROUTES.includes(tab);
+
+  /* ---------- Utilidades ---------- */
+  const todayOf = s => (s.dashboard && s.dashboard.date) || (window.__BOOT__ && window.__BOOT__.today) || new Date().toISOString().slice(0, 10);
+  const brl = cents => (Number(cents) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const priceText = p => (p === null || p === undefined || p === '' || !Number.isFinite(Number(p))) ? 'Valor não informado' : 'R$ ' + Number(p).toFixed(2).replace('.', ',');
+  const priceInput = p => (p === null || p === undefined || p === '' || !Number.isFinite(Number(p))) ? '' : Number(p).toFixed(2).replace('.', ',');
+  function minutesText(m) {
+    const n = Math.max(0, Math.trunc(Number(m) || 0)), h = Math.floor(n / 60), r = n % 60;
+    return n < 60 ? n + ' min' : r ? h + 'h' + String(r).padStart(2, '0') : h + 'h';
+  }
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+  const range = a => esc(a.start_time || '') + (a.end_time ? ' – ' + esc(a.end_time) : '');
+  const shortDay = date => formatDateBr(date).slice(0, 5);
+  const weekdayName = date => capitalize(formatDateLong(date).split(',')[0]);
+  const loadingCard = text => '<section class="pro-card" role="status" aria-live="polite"><div class="pro-skeleton" aria-hidden="true"></div><p class="pro-muted">' + esc(text || 'Carregando…') + '</p></section>';
+  const errorCard = (message, retry) => '<section class="pro-card" role="alert"><p>' + esc(message) + '</p>' + (retry === false ? '' : '<button type="button" class="btn btn-outline btn-sm" data-action="retry-admin">Tentar novamente</button>') + '</section>';
+  const pageHead = (title, tab, s, action) => {
+    const back = parentOf(tab, s);
+    return '<div class="pro-pagehead">' + (back ? '<button type="button" class="pro-back" data-action="admin-back" aria-label="Voltar">' + icon('left', 20) + '<span>Voltar</span></button>' : '') +
+      '<h1 class="pro-title">' + esc(title) + '</h1>' + (action || '') + '</div>';
+  };
+  const row = (action, data, ico, title, sub, aside) => '<button type="button" class="pro-row" data-action="' + action + '"' + (data || '') + '>' +
+    (ico ? '<span class="pro-ico" aria-hidden="true">' + icon(ico, 20) + '</span>' : '') +
+    '<span class="pro-row-main"><strong>' + title + '</strong>' + (sub ? '<small>' + sub + '</small>' : '') + '</span>' +
+    (aside ? '<span class="pro-row-aside">' + aside + '</span>' : '') + '<span class="pro-chev" aria-hidden="true">' + icon('right', 18) + '</span></button>';
+
+  /* ---------- Casca: cabeçalho e navegação ---------- */
+  function renderHeader(s) {
+    const u = s.user || {};
+    return '<button type="button" class="brand-pill" data-action="admin-tab" data-tab="overview">' + icon('scissors', 20) + '<span>Agenda de Cortes</span></button>' +
+      '<div class="topbar-actions"><button type="button" class="pro-top-link" data-action="go-public">Ver site</button>' +
+      '<button type="button" class="cx-account" data-action="admin-tab" data-tab="more" aria-label="Minha conta: ' + esc(u.name || u.email || 'Conta') + '"><span class="cx-avatar-mini">' + icon('user', 18) + '</span></button></div>';
+  }
+  function renderNav(s) {
+    const group = groupOf(s.adminTab, s);
+    const unread = Number(s.announcements && s.announcements.unreadCount) || 0;
+    const review = Number(s.dashboard && s.dashboard.toReviewCount) || 0;
+    const badge = tab => (tab === 'more' && unread) || (tab === 'agenda' && review) ? '<span class="nav-dot" aria-hidden="true"></span><span class="sr-only"> (há itens novos)</span>' : '';
+    return '<div class="bottom-nav-inner pro-nav-inner">' + NAV.map(it => '<button type="button" data-action="admin-tab" data-tab="' + it[0] + '"' + (group === it[0] ? ' aria-current="page"' : '') + '>' + icon(it[2], 22) + '<span>' + it[1] + '</span>' + badge(it[0]) + '</button>').join('') + '</div>';
+  }
+  /* ---------- Ativação e assinatura ----------
+     Tudo vem de UM resumo comercial calculado no servidor (s.commercial). Aqui só se apresenta: nenhum preço, prazo ou quantidade é
+     decidido no navegador. Valores monetários são centavos inteiros; sem valor válido, nada é exibido (nunca "R$ 0,00"). */
+  const cents = v => Number.isSafeInteger(Number(v)) && Number(v) > 0 ? Number(v) : null;
+  const money = v => cents(v) ? brl(cents(v)) : '';
+  const hasSummary = c => !!(c && c.onboarding && c.subscription);
+  const waLink = raw => {
+    const d = String(raw || '').replace(/\D/g, '');
+    const full = /^55\d{10,11}$/.test(d) ? d : /^\d{10,11}$/.test(d) ? '55' + d : '';
+    return full ? 'https://wa.me/' + full : '';
+  };
+  const APPROVAL_STEP = {
+    pending: ['Em análise', 'Nossa equipe está analisando seu cadastro. Você já pode configurar seu negócio enquanto isso. Avisaremos aqui quando houver novidade.'],
+    resubmitted: ['Reenviado para análise', 'Recebemos suas correções. Avisaremos aqui quando a análise terminar.'],
+    approved: ['Aprovado', ''],
+    correction_requested: ['Ajustes necessários', 'Revise as informações indicadas e reenvie seu cadastro para análise.'],
+    rejected: ['Não aprovado', 'Revise seus dados e reenvie seu cadastro para uma nova análise.'],
+    suspended: ['Conta suspensa', 'Entre em contato com a administração para regularizar.']
+  };
+  const BENEFITS = [
+    ['Agenda online', 'Seus clientes escolhem serviço, dia e horário pelo seu link.'],
+    ['Assistente com IA', 'Pergunte sobre seus números e sua agenda.'],
+    ['Controle financeiro', 'Recebimentos e resultados dos atendimentos.'],
+    ['Avaliações', 'Reputação construída com os atendimentos concluídos.'],
+    ['Modo TV', 'A agenda do dia na tela da recepção.'],
+    ['Notificações', 'Avisos por e-mail sobre os agendamentos.']
+  ];
+  const renderBenefits = () => '<section class="pro-card act-ben" aria-labelledby="sub-ben-h"><h2 class="pro-h2" id="sub-ben-h">Benefícios da plataforma</h2><ul class="act-benefits">' +
+    BENEFITS.map(b => '<li>' + icon('check', 16) + '<span><strong>' + esc(b[0]) + '</strong> ' + esc(b[1]) + '</span></li>').join('') + '</ul>' +
+    '<p class="pro-muted act-note">O impulsionamento do perfil é um serviço opcional, contratado à parte, e não faz parte da mensalidade.</p></section>';
+  /** Próxima ação da central: o destino vem de onboarding.nextAction (calculado no servidor). "@etapa" = rolar até a etapa na própria central. */
+  const NEXT = {
+    configure_profile: ['Complete as informações profissionais do seu perfil.', 'Continuar configuração', 'profile'],
+    configure_services: ['Cadastre os serviços que você oferece.', 'Continuar configuração', 'services'],
+    configure_hours: ['Defina o seu horário de funcionamento.', 'Continuar configuração', 'hours'],
+    await_approval: ['Seu cadastro está em análise. Enquanto isso, você pode continuar configurando seu negócio.', 'Ver detalhes da ativação', '@approval'],
+    pay: ['Há um pagamento para ativar a sua assinatura.', 'Consultar pagamento', 'subscription'],
+    view_subscription: ['Confira as condições da sua assinatura.', 'Consultar assinatura', 'subscription'],
+    fix_registration: ['Corrija as informações indicadas e reenvie o cadastro para análise.', 'Corrigir cadastro', 'profile'],
+    verify_email: ['Confirme o seu e-mail para continuar.', '', ''],
+    account_attention: ['Fale com a administração para regularizar a sua conta.', '', '']
+  };
+
+  /** "Depois: R$ x/mês" só quando há preço regular válido. */
+  const afterLine = c => cents(c.subscription && c.subscription.regularMonthlyPriceCents) ? '<p class="act-line">Depois: <strong>' + esc(money(c.subscription.regularMonthlyPriceCents)) + '/mês</strong></p>' : '';
+  /** Texto da condição comercial (promoção/período gratuito/regular). Diferencia o que está DISPONÍVEL do que foi CONCEDIDO. */
+  function conditionParts(c) {
+    const sub = c.subscription || {}, p = c.promotion || {}, t = c.trial || {}, parts = [];
+    if (sub.status === 'exempt') {
+      parts.push(['Isenção', 'is-ok', 'Sua conta está isenta de mensalidade' + (sub.expiresOn ? ' até ' + formatDateBr(sub.expiresOn) : ' durante a vigência') + '.', '']);
+      return parts;
+    }
+    if (t.status === 'active') parts.push(['Período gratuito', 'is-ok', 'Termina em ' + formatDateBr(t.endsAt) + '. Sem cobrança durante o período.', plural(t.remainingDays, 'dia restante', 'dias restantes')]);
+    else if (t.status === 'scheduled') parts.push(['Período gratuito agendado', 'is-info', 'Começa em ' + formatDateBr(t.startsAt) + ' e termina em ' + formatDateBr(t.endsAt) + '.', '']);
+    else if (t.status === 'ended') parts.push(['Período gratuito encerrado', 'is-muted', 'Terminou em ' + formatDateBr(t.endsAt) + '.', '']);
+    else if (t.status === 'available' && cents(t.durationDays || 0) && p.status !== 'granted') parts.push(['Período gratuito', 'is-info', 'Há um período gratuito de ' + plural(t.durationDays, 'dia', 'dias') + ', contado a partir da concessão pela administração. Abrir o painel não o inicia.', '']);
+    if (p.status === 'granted') parts.push(['Condição promocional garantida', 'is-promo', money(p.monthlyPriceCents) + '/mês por ' + plural(p.totalInstallments, 'mês', 'meses') + '.', 'Usadas ' + p.usedInstallments + ' de ' + p.totalInstallments + ' · restam ' + p.remainingInstallments]);
+    else if (p.status === 'completed') parts.push(['Condição promocional concluída', 'is-muted', 'As ' + p.totalInstallments + ' mensalidades promocionais foram usadas.', '']);
+    else if (p.status === 'available') parts.push(['Oferta de lançamento disponível', 'is-promo', money(p.monthlyPriceCents) + '/mês nos primeiros ' + plural(p.totalInstallments, 'mês', 'meses') + ', sujeita à disponibilidade e à concessão após a aprovação do cadastro.', '']);
+    return parts;
+  }
+  /** Valor devido agora / próximo pagamento: só quando existe cobrança exigível ou data oficial; nunca "R$ 0,00". */
+  function dueLines(c) {
+    const pay = c.payment || {}, sub = c.subscription || {};
+    if (pay.isDue && pay.status === 'due' && cents(pay.amountDueCents))
+      return '<p class="act-line">Valor devido agora: <strong>' + esc(money(pay.amountDueCents)) + '</strong>' + (pay.dueOn ? ' · vence em ' + esc(formatDateBr(pay.dueOn)) : '') + '</p>';
+    if (!pay.isDue && cents(pay.nextPaymentCents) && sub.nextDueOn)
+      return '<p class="act-line">Próximo pagamento: <strong>' + esc(money(pay.nextPaymentCents)) + '</strong> em ' + esc(formatDateBr(sub.nextDueOn)) + '</p>';
+    return '';
+  }
+  function renderCondition(c) {
+    const sub = c.subscription || {}, parts = conditionParts(c);
+    const pending = !cents(sub.regularMonthlyPriceCents) && sub.status !== 'exempt';
+    const body = pending
+      ? '<p class="pro-muted">As condições comerciais da sua assinatura estão sendo definidas. Avisaremos quando estiverem disponíveis.</p>'
+      : parts.map(x => '<div class="act-cond-item"><span class="act-badge ' + x[1] + '">' + esc(x[0]) + '</span><p class="act-line">' + esc(x[2]) + '</p>' + (x[3] ? '<p class="act-line"><strong>' + esc(x[3]) + '</strong></p>' : '') + '</div>').join('') +
+        (sub.status !== 'exempt' && !parts.length ? '<p class="act-line">Mensalidade regular: <strong>' + esc(money(sub.regularMonthlyPriceCents)) + '/mês</strong></p>' : afterLine(c));
+    const approval = APPROVAL[c.approval || c.registration_state || (c.onboarding && c.onboarding.approvalState)] || 'Em análise';
+    const facts = '<dl class="pro-facts act-facts">' + fact('Aprovação', esc(approval)) + fact('Publicação', c.published ? 'Perfil publicado' : 'Perfil não publicado') + '</dl>';
+    return '<section class="pro-card act-cond" aria-labelledby="act-cond-h"><h2 class="pro-h2" id="act-cond-h">Sua assinatura</h2>' + body + dueLines(c) + facts +
+      '<div class="pro-actions"><button type="button" class="btn btn-outline" data-action="admin-tab" data-tab="subscription">Consultar assinatura</button></div></section>';
+  }
+
+  function commercialStepText(c) {
+    const sub = c.subscription || {}, pay = c.payment || {}, t = c.trial || {};
+    if (sub.status === 'exempt') return ['Isenção ativa', ''];
+    if (sub.status === 'trial') return ['Período gratuito ativo', t.remainingDays ? plural(t.remainingDays, 'dia restante', 'dias restantes') + '.' : ''];
+    if (sub.status === 'confirmed' && !pay.isDue) return ['Assinatura em dia', ''];
+    if (pay.isDue && pay.status === 'due') return ['Pagamento pendente', 'Valor: ' + money(pay.amountDueCents) + '. Veja como pagar em Minha assinatura.'];
+    if (pay.isDue) return ['Condições em definição', 'As condições comerciais da sua assinatura estão sendo definidas.'];
+    if (sub.status === 'suspended') return ['Assinatura suspensa', 'Fale com a administração para regularizar.'];
+    if (sub.status === 'scheduled') return ['Início agendado', c.starts_on ? 'Começa em ' + formatDateBr(c.starts_on) + '.' : ''];
+    return ['Pendente', 'Disponível depois da aprovação do cadastro.'];
+  }
+  /** Próxima ação necessária (um único botão, com o destino calculado no servidor). */
+  function renderNextAction(c) {
+    const n = NEXT[c.onboarding.nextAction];
+    if (!n) return '';
+    const button = !n[1] ? '' : n[2].charAt(0) === '@'
+      ? '<button type="button" class="btn" data-action="activation-focus" data-step="' + esc(n[2].slice(1)) + '">' + esc(n[1]) + '</button>'
+      : '<button type="button" class="btn" data-action="admin-tab" data-tab="' + esc(n[2]) + '">' + esc(n[1]) + '</button>';
+    const due = c.onboarding.nextAction === 'pay' && cents(c.payment && c.payment.amountDueCents) ? ' Valor: ' + money(c.payment.amountDueCents) + '.' : '';
+    return '<section class="pro-card act-next" aria-labelledby="act-next-h"><h2 class="pro-h2" id="act-next-h">Próxima ação</h2><p class="act-line">' + esc(n[0] + due) + '</p>' + (button ? '<div class="pro-actions">' + button + '</div>' : '') + '</section>';
+  }
+  /** Central de ativação (ativação INICIAL pendente): progresso real, etapas, condição comercial, próxima ação e benefícios. */
+  function renderActivation(s) {
+    const c = s.commercial, o = c.onboarding, st = o.steps, appr = APPROVAL_STEP[o.approvalState] || APPROVAL_STEP.pending;
+    const mark = (ok, n) => '<span class="act-mark" aria-hidden="true">' + (ok ? icon('check', 16) : n) + '</span>';
+    const li = (ok, n, title, state, detail, extra, tone, key) => '<li class="act-step ' + (ok ? 'is-done' : tone || 'is-todo') + '" id="act-step-' + key + '">' + mark(ok, n) + '<div class="act-step-body"><strong>' + esc(title) + '</strong> <span class="act-state">' + esc(state) + '</span>' +
+      (detail ? '<p class="pro-muted">' + esc(detail) + '</p>' : '') + (extra || '') + '</div></li>';
+    const biz = '<ul class="act-sub">' + o.business.map(b => '<li>' + (b.done ? '<span class="act-sub-done">' + icon('check', 14) + ' ' + esc(b.label) + ' <span class="act-state">Concluído</span></span>'
+      : '<button type="button" class="act-sub-go" data-action="admin-tab" data-tab="' + esc(b.target) + '">' + esc(b.label) + ' <span class="act-state">Pendente</span>' + icon('right', 16) + '</button>') + '</li>').join('') + '</ul>';
+    const apprBad = ['correction_requested', 'rejected', 'suspended'].includes(o.approvalState);
+    const note = apprBad && c.approval_note ? c.approval_note : appr[1];
+    const resubmit = o.canResubmit ? '<div class="pro-actions"><button type="button" class="btn btn-outline btn-sm" data-action="resubmit-registration">Reenviar para análise</button></div>' : '';
+    const cs = commercialStepText(c);
+    const steps = '<ol class="act-steps">' +
+      li(st.account, 1, 'Conta criada', st.account ? 'Concluído' : 'Pendente', st.account ? '' : 'Confirme seu e-mail para continuar.', '', '', 'account') +
+      li(st.business, 2, 'Configure seu negócio', st.business ? 'Concluído' : 'Pendente', '', biz, '', 'business') +
+      li(st.approval, 3, 'Aprovação do cadastro', appr[0], note, resubmit, apprBad ? 'is-alert' : 'is-wait', 'approval') +
+      li(st.commercial, 4, 'Ativação da assinatura', cs[0], cs[1], '', o.approvalState === 'suspended' ? 'is-alert' : 'is-todo', 'commercial') + '</ol>';
+    return '<div class="act"><section class="pro-card act-main" aria-labelledby="act-h"><h2 class="pro-h2" id="act-h" tabindex="-1">Ativação da sua conta</h2>' +
+      '<p class="act-progress-text"><strong>' + o.completedSteps + ' de ' + o.totalSteps + '</strong> etapas concluídas</p>' +
+      '<div class="act-bar" role="progressbar" aria-valuemin="0" aria-valuemax="' + o.totalSteps + '" aria-valuenow="' + o.completedSteps + '" aria-label="Progresso da ativação"><span style="width:' + Math.round(o.completedSteps * 100 / o.totalSteps) + '%"></span></div>' +
+      steps + '</section>' + renderCondition(c) + renderNextAction(c) + '</div>' + renderBenefits();
+  }
+
+  /* Estado comercial do painel. O Início e Minha assinatura NUNCA decidem por palpite: sem resumo completo mostram carregando/erro com
+     "Tentar novamente", jamais o painel operacional como atalho. 'incompatible' = o servidor respondeu um resumo sem os campos da central de
+     ativação (ex.: arquivos do Apps Script de versões diferentes). */
+  const commercialProblem = s => {
+    const c = s.commercial;
+    if (!c) return s.sectionErrors && s.sectionErrors.commercial ? 'unavailable' : 'loading';
+    return hasSummary(c) ? '' : 'incompatible';
+  };
+  const commercialCard = kind => kind === 'loading' ? loadingCard('Carregando as condições da sua assinatura…')
+    : '<section class="pro-card" role="alert"><p>' + (kind === 'incompatible'
+      ? 'As informações da sua assinatura chegaram incompletas, por isso não mostramos o painel ainda. Tente novamente. Se continuar assim, avise a administração: o sistema pode estar com uma atualização pela metade.'
+      : 'Não foi possível consultar sua assinatura.') + '</p><button type="button" class="btn btn-outline btn-sm" data-action="retry-commercial">Tentar novamente</button></section>';
+  /** 'activation' (ativação inicial pendente → central) | 'regular' (painel operacional; renovação vira aviso, não onboarding) | problema comercial. */
+  const homeKind = s => commercialProblem(s) || ((s.commercial.onboarding.phase || (s.commercial.onboarding.legacy ? 'legacy' : s.commercial.onboarding.completed ? 'regular' : 'activation')) === 'activation' ? 'activation' : 'regular');
+
+  /** Aviso compacto e único para as demais abas e para o Início de conta já operacional (renovação). Nunca duplica a central nem Minha assinatura. */
+  function commercialNotice(s) {
+    const c = s.commercial;
+    if (!hasSummary(c) || c.onboarding.legacy) return null;
+    const o = c.onboarding, ap = o.approvalState || c.approval || '', pay = c.payment || {}, sub = c.subscription || {};
+    if (ap === 'suspended') return ['danger', 'Seu perfil está suspenso.', 'Ver detalhes', 'subscription'];
+    if (ap === 'correction_requested' || ap === 'rejected') return ['warn', 'Seu cadastro precisa de ajustes.', 'Corrigir cadastro', 'profile'];
+    if (pay.isDue && pay.status === 'due') {
+      const text = pay.reason === 'expired' ? 'Sua assinatura venceu' + (sub.expiresOn ? ' em ' + formatDateBr(sub.expiresOn) : '') + '. Renove para continuar recebendo agendamentos.'
+        : pay.reason === 'renewal' ? 'Sua assinatura vence em ' + formatDateBr(pay.dueOn || sub.expiresOn) + '. Consulte como renovar.'
+        : 'Sua assinatura possui um pagamento pendente.';
+      return ['warn', text, 'Consultar pagamento', 'subscription'];
+    }
+    if (c.expiring_soon && c.expires_on) return ['warn', 'Sua assinatura vence em ' + formatDateBr(c.expires_on) + '.', 'Consultar pagamento', 'subscription'];
+    if (ap === 'pending' || ap === 'resubmitted') return ['info', 'Sua conta está aguardando aprovação.', 'Acompanhar ativação', '@approval'];
+    if (!o.steps.business) { const n = NEXT[o.nextAction]; return ['info', 'Falta concluir a configuração do seu negócio.', 'Continuar configuração', n && n[2].charAt(0) !== '@' ? n[2] : '@business']; }
+    if (pay.isDue) return ['info', 'As condições comerciais da sua assinatura estão sendo definidas.', '', ''];   // sem ação possível: só informa, depois de qualquer pendência acionável
+    return null;
+  }
+  function renderStatusSlot(s) {
+    const tab = s.adminTab;
+    if (tab === 'subscription') return '';
+    if (tab === 'overview' && homeKind(s) !== 'regular') return '';   // central, carregando ou erro já ocupam o Início
+    const n = commercialNotice(s);
+    if (!n) return '';
+    const focus = n[3].charAt(0) === '@';
+    return '<div class="pro-notice tone-' + n[0] + '" role="status"><span>' + esc(n[1]) + '</span>' +
+      (n[2] ? '<button type="button" class="pro-link" data-action="' + (focus ? 'activation-focus" data-step="' + esc(n[3].slice(1)) : 'admin-tab" data-tab="' + esc(n[3])) + '">' + esc(n[2]) + '</button>' : '') + '</div>';
+  }
+  function renderPanel(s) {
+    return '<div id="admin-status-slot">' + renderStatusSlot(s) + '</div><div id="admin-content" class="pro-content" data-route="' + esc(s.adminTab) + '">' + renderContent(s) + '</div>';
+  }
+
+  /* ---------- Início ---------- */
+  function annPill(type) { const t = ANN_TYPES[type] || ANN_TYPES.informative; return '<span class="pro-pill pro-pill-' + esc(ANN_TYPES[type] ? type : 'informative') + '">' + t[0] + '</span>'; }
+  function renderAnnouncementCard(s) {
+    const a = s.announcements, errs = s.sectionErrors || {};
+    if (!a) return errs.announcements ? '' : '';
+    if (!a.featured) return '';
+    const f = a.featured, unread = Number(a.unreadCount) || 0;
+    return '<section class="pro-card pro-announce is-compact" aria-label="Comunicado da plataforma"><span class="pro-ico" aria-hidden="true">' + icon('megaphone', 18) + '</span>' +
+      '<div class="pro-announce-main"><div class="pro-announce-meta"><strong>Comunicado da plataforma</strong>' + (f.published_at ? '<span>' + esc(shortDay(f.published_at)) + '</span>' : '') + (f.read ? '' : '<span class="pro-pill pro-pill-new">Novo</span>') + '</div>' +
+      '<h2 class="pro-announce-title">' + esc(f.title) + '</h2>' + (f.summary ? '<p class="pro-muted pro-announce-sum">' + esc(f.summary) + '</p>' : '') + '</div>' +
+      '<div class="pro-announce-actions"><button type="button" class="pro-link" data-action="ann-open" data-id="' + esc(f.id) + '" data-from="overview">Ler comunicado</button>' +
+      '<button type="button" class="pro-link" data-action="ann-list" data-from="overview">Ver todos' + (unread ? ' (' + unread + ' não lido' + (unread === 1 ? '' : 's') + ')' : '') + '</button></div></section>';
+  }
+  function tile(label, value, sub, tone) {
+    return '<div class="pro-tile' + (tone ? ' tone-' + tone : '') + '"><span class="pro-tile-label">' + esc(label) + '</span><strong class="pro-tile-value">' + esc(value) + '</strong>' + (sub ? '<small>' + esc(sub) + '</small>' : '') + '</div>';
+  }
+  function renderDayTiles(s) {
+    const d = s.dashboard;
+    if (!d) return '<section class="pro-card" role="alert"><p>' + esc((s.sectionErrors && s.sectionErrors.dashboard) || 'Não foi possível carregar o resumo de hoje.') + '</p><button type="button" class="btn btn-outline btn-sm" data-action="retry-admin">Tentar novamente</button></section>';
+    const closed = d.dayState === 'closed';
+    const free = closed ? tile('Tempo livre', '—', d.dayClosedReason || 'Dia fechado') : tile('Tempo livre', d.freeMinutesRemaining > 0 ? minutesText(d.freeMinutesRemaining) : 'Sem tempo livre', d.freeMinutesRemaining > 0 ? 'ainda reservável hoje' : 'para novas reservas hoje');
+    return '<section aria-labelledby="pro-day-h"><h2 class="pro-h2" id="pro-day-h">Seu dia</h2><div class="pro-tiles">' +
+      tile('Agendados', d.bookedTodayCount, 'ativos hoje', 'blue') + tile('Concluídos', d.completedTodayCount, '', 'green') + free +
+      tile('Recebido hoje', brl(d.receivedTodayCents), d.receivedTodayCount ? plural(d.receivedTodayCount, 'recebimento', 'recebimentos') : 'nenhum registrado', 'green') + '</div></section>';
+  }
+  function whenLabel(a, today) { return a.appointment_date === today ? '' : UI.dayWord(a.appointment_date, today) + ' · '; }
+  function renderNextCard(s) {
+    const d = s.dashboard;
+    if (!d) return '';
+    const today = todayOf(s), a = d.nextAppointment || d.nextDayAppointment;
+    if (!a) {
+      const none = d.dayState === 'closed' ? 'Hoje não há atendimento' + (d.dayClosedReason ? ' — ' + d.dayClosedReason.toLowerCase() : '') + '.'
+        : d.completedTodayCount > 0 ? 'Todos os atendimentos de hoje foram concluídos.' : 'Nenhum atendimento marcado para hoje.';
+      return '<section class="pro-card"><h2 class="pro-h2">Próximo atendimento</h2><p class="pro-muted">' + esc(none) + '</p><div class="pro-actions"><button type="button" class="pro-link" data-action="admin-tab" data-tab="agenda">Ver agenda</button></div></section>';
+    }
+    return '<section class="pro-card pro-next"><h2 class="pro-h2">Próximo atendimento</h2><div class="pro-next-top"><strong class="pro-time">' + esc(whenLabel(a, today)) + range(a) + '</strong>' +
+      '<span class="pro-status st-' + esc(a.status) + '">' + esc(UI.STATUS_LABELS[a.status] || a.status) + '</span></div>' +
+      (a.time_elapsed ? '<p class="pro-note">O horário já começou.</p>' : '') +
+      '<p class="pro-person">' + esc(a.customer_name || 'Cliente') + '</p><p class="pro-muted">' + esc(a.service_name || 'Serviço') + ' · ' + esc(priceText(a.service_price)) + '</p>' +
+      '<button type="button" class="btn pro-cta" data-action="home-appt" data-id="' + esc(a.appointment_id) + '" data-date="' + esc(a.appointment_date) + '">Ver atendimento</button></section>';
+  }
+  function renderAttention(s) {
+    const d = s.dashboard;
+    if (!d) return '';
+    const items = [];
+    if (d.toReviewCount > 0) items.push(row('admin-tab', ' data-tab="review"', 'clipboard', plural(d.toReviewCount, 'atendimento', 'atendimentos') + ' a revisar', 'Informe o resultado dos atendimentos.'));
+    if (d.paymentsToRecordCount > 0) items.push(row('admin-tab', ' data-tab="history" data-filter="to_record"', 'wallet', plural(d.paymentsToRecordCount, 'recebimento', 'recebimentos') + ' a registrar', d.paymentsPendingExplicitCount ? plural(d.paymentsPendingExplicitCount, 'marcado como pendente', 'marcados como pendentes') + '.' : 'Atendimentos concluídos sem recebimento registrado.'));
+    return items.length ? '<section aria-labelledby="pro-att-h"><h2 class="pro-h2" id="pro-att-h">Precisa de atenção</h2><div class="pro-list">' + items.join('') + '</div></section>' : '';
+  }
+  function renderShare(s) {
+    const u = s.user || {}, c = s.commercial;
+    if (c && c.published === false) return '<section class="pro-card"><h2 class="pro-h2">Compartilhe sua agenda</h2><p class="pro-muted">Seu perfil ainda não está publicado. O link público só funciona depois da publicação.</p><div class="pro-actions"><button type="button" class="pro-link" data-action="admin-tab" data-tab="subscription">Ver situação da conta</button></div></section>';
+    if (!u.public_url) return '';
+    return '<section class="pro-card"><h2 class="pro-h2">Compartilhe sua agenda</h2><p class="pro-muted">Envie o link para os clientes agendarem.</p><div class="pro-actions pro-actions-split">' +
+      '<button type="button" class="btn btn-outline" data-action="copy-public-link">' + icon('copy', 18) + ' Copiar link</button>' +
+      '<a class="btn btn-outline" href="' + esc(u.public_url) + '" target="_blank" rel="noopener noreferrer">' + icon('external', 18) + ' Ver perfil</a></div></section>';
+  }
+  function renderTodayPreview(s) {
+    const ag = s.todayAgenda;
+    if (!ag || !ag.appointments) return '';
+    const list = ag.appointments.filter(a => !['cancelled', 'no_show'].includes(a.status));
+    return '<section class="pro-card pro-desktop-only" aria-labelledby="pro-prev-h"><h2 class="pro-h2" id="pro-prev-h">Agenda de hoje</h2>' + (list.length ? '<ul class="pro-preview">' + list.map(a =>
+      '<li><button type="button" data-action="home-appt" data-id="' + esc(a.appointment_id) + '" data-date="' + esc(a.appointment_date) + '"><span class="pro-time">' + esc(a.start_time) + '</span><span>' + esc(a.customer_name || 'Cliente') + '</span><span class="pro-status st-' + esc(a.status) + '">' + esc(UI.STATUS_LABELS[a.status] || a.status) + '</span></button></li>').join('') + '</ul>' : '<p class="pro-muted">Nada agendado para hoje.</p>') + '</section>';
+  }
+  function renderHome(s) {
+    const u = s.user || {}, c = s.commercial, today = todayOf(s), kind = homeKind(s), name = esc(firstName(u.name) || 'profissional');
+    if (kind === 'activation')
+      return '<div class="pro-hello"><h1 class="pro-title">Bem-vindo, ' + name + '!</h1><p class="pro-muted">Vamos preparar seu negócio para receber clientes.</p></div>' + renderActivation(s) +
+        '<div class="pro-home-grid pro-home-single"><div class="pro-col">' + renderAnnouncementCard(s) + '</div></div>';
+    const hello = '<div class="pro-hello"><h1 class="pro-title">Olá, ' + name + '!</h1><p class="pro-muted">' + esc(capitalize(formatDateLong(today))) + '</p>' +
+      (kind === 'regular' ? '<p class="pro-status-line ' + (c.published ? 'is-ok' : 'is-off') + '"><span aria-hidden="true">●</span> ' + (c.published ? 'Perfil publicado' : 'Perfil não publicado') + '</p>' : '') + '</div>';
+    if (kind !== 'regular') return hello + commercialCard(kind);
+    return hello + renderDayTiles(s) +
+      '<div class="pro-home-grid"><div class="pro-col">' + renderNextCard(s) + renderTodayPreview(s) + '</div><div class="pro-col">' + renderAttention(s) + renderAnnouncementCard(s) + renderShare(s) + '</div></div>';
+  }
+
+  /* ---------- Agenda ---------- */
+  const weekStart = date => UI.addDays(date, -((new Date(date + 'T12:00:00Z').getUTCDay() + 6) % 7));
+  const DAY_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  function monthGrid(monthKey, selected, today) {
+    const first = monthKey + '-01', pad = (new Date(first + 'T12:00:00Z').getUTCDay() + 6) % 7;
+    const days = new Date(Date.UTC(Number(monthKey.slice(0, 4)), Number(monthKey.slice(5, 7)), 0)).getUTCDate();
+    let cells = '<div class="pro-month-names" aria-hidden="true">' + ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'].map(n => '<span>' + n + '</span>').join('') + '</div><div class="pro-month-grid">';
+    for (let i = 0; i < pad; i++) cells += '<span></span>';
+    for (let n = 1; n <= days; n++) {
+      const date = monthKey + '-' + String(n).padStart(2, '0');
+      cells += '<button type="button" data-action="select-day" data-date="' + date + '"' + (date === selected ? ' aria-pressed="true"' : ' aria-pressed="false"') + (date === today ? ' class="is-today"' : '') + ' aria-label="' + esc(capitalize(formatDateLong(date))) + '">' + n + '</button>';
+    }
+    return cells + '</div>';
+  }
+  function renderWeek(s) {
+    const date = s.agenda.date, today = todayOf(s), start = weekStart(date), ui = s.agendaUi || {};
+    const a = new Date(start + 'T12:00:00Z'), b = new Date(UI.addDays(start, 6) + 'T12:00:00Z');
+    const monthTitle = a.getUTCMonth() === b.getUTCMonth() ? capitalize(MONTHS[a.getUTCMonth()]) + ' de ' + a.getUTCFullYear() : capitalize(MONTHS[a.getUTCMonth()]).slice(0, 3) + '/' + capitalize(MONTHS[b.getUTCMonth()]).slice(0, 3) + ' de ' + b.getUTCFullYear();
+    let days = '';
+    for (let i = 0; i < 7; i++) {
+      const day = UI.addDays(start, i), dt = new Date(day + 'T12:00:00Z');
+      days += '<button type="button" class="pro-day' + (day === today ? ' is-today' : '') + '" data-action="select-day" data-date="' + day + '" aria-pressed="' + (day === date) + '" aria-label="' + esc(capitalize(formatDateLong(day)) + (day === today ? ', hoje' : '')) + '"><small>' + DAY_SHORT[dt.getUTCDay()] + '</small><b>' + dt.getUTCDate() + '</b></button>';
+    }
+    const monthKey = ui.monthKey || date.slice(0, 7);
+    const monthPanel = ui.month ? '<div class="pro-card pro-month"><div class="pro-month-head"><button type="button" class="pro-iconbtn" data-action="agenda-month-nav" data-delta="-1" aria-label="Mês anterior">' + icon('left', 18) + '</button><strong>' + esc(capitalize(MONTHS[Number(monthKey.slice(5, 7)) - 1]) + ' de ' + monthKey.slice(0, 4)) + '</strong><button type="button" class="pro-iconbtn" data-action="agenda-month-nav" data-delta="1" aria-label="Próximo mês">' + icon('right', 18) + '</button></div>' + monthGrid(monthKey, date, today) +
+      '<label class="pro-field pro-jump">Ir para a data<input class="input" type="date" id="admin-agenda-date" value="' + esc(date) + '"></label></div>' : '';
+    return '<div class="pro-weekbar"><button type="button" class="pro-iconbtn" data-action="agenda-week" data-delta="-7" aria-label="Semana anterior">' + icon('left', 20) + '</button><strong class="pro-weeklabel">' + esc(monthTitle) + '</strong><button type="button" class="pro-iconbtn" data-action="agenda-week" data-delta="7" aria-label="Próxima semana">' + icon('right', 20) + '</button></div>' +
+      '<div class="pro-week" role="group" aria-label="Dias da semana">' + days + '</div>' + monthPanel;
+  }
+  const ACTIVE = ['scheduled', 'confirmed'];
+  const FILTERS = { all: 'Todos', scheduled: 'Agendados', completed: 'Concluídos', cancelled: 'Cancelados', no_show: 'Ausências' };
+  function matchesFilter(a, f) {
+    if (f === 'scheduled') return ACTIVE.includes(a.status) || a.needs_result;
+    if (f === 'completed') return a.status === 'completed';
+    if (f === 'cancelled') return a.status === 'cancelled';
+    if (f === 'no_show') return a.status === 'no_show';
+    return true;
+  }
+  function paymentLine(a) {
+    if (a.status !== 'completed') return '';
+    if (a.payment) return ' · ' + esc('R$ ' + String(a.payment.amount).replace('.', ',')) + ' recebido';
+    return a.payment_state === 'pending' ? ' · recebimento pendente' : ' · recebimento não registrado';
+  }
+  function apptCard(a) {
+    const label = a.needs_result ? 'A revisar' : (UI.STATUS_LABELS[a.status] || a.status);
+    const kind = a.needs_result ? 'review' : a.status;
+    return '<button type="button" class="pro-appt st-' + esc(kind) + '" data-action="appt-open" data-id="' + esc(a.appointment_id) + '"><span class="pro-appt-main"><strong>' + esc(a.customer_name || 'Cliente') + '</strong>' +
+      '<span class="pro-muted">' + esc(a.service_name || 'Serviço') + (a.service_price != null && a.service_price !== '' ? ' · ' + esc(priceText(a.service_price)) : '') + '</span>' +
+      '<span class="pro-appt-state">' + esc(label) + paymentLine(a) + '</span></span><span class="pro-chev" aria-hidden="true">' + icon('right', 18) + '</span></button>';
+  }
+  function timelineItems(ag, filter) {
+    const items = (ag.appointments || []).filter(a => matchesFilter(a, filter)).map(a => ({ kind: 'appt', start: a.start_time, end: a.end_time, a }));
+    const plan = ag.plan || {};
+    if (filter === 'all' && plan.state === 'open') {
+      (plan.freeRanges || []).forEach(r => items.push({ kind: 'free', start: r.start_time, end: r.end_time, minutes: r.minutes }));
+      if (plan.breakStart) items.push({ kind: 'break', start: plan.breakStart, end: plan.breakEnd });
+      (plan.blocks || []).forEach(b => items.push({ kind: 'block', start: b.start_time, end: b.end_time, reason: b.reason }));
+    }
+    return items.sort((x, y) => String(x.start).localeCompare(String(y.start)) || (x.kind === 'appt' ? -1 : 1));
+  }
+  function renderTimelineItem(it) {
+    const time = '<span class="pro-tl-time">' + esc(it.start) + (it.end ? ' – ' + esc(it.end) : '') + '</span>';
+    if (it.kind === 'appt') return '<li class="pro-tl pro-tl-appt">' + time + apptCard(it.a) + '</li>';
+    if (it.kind === 'free') return '<li class="pro-tl pro-tl-free">' + time + '<span class="pro-free">Livre · ' + esc(minutesText(it.minutes)) + '</span></li>';
+    if (it.kind === 'break') return '<li class="pro-tl pro-tl-break">' + time + '<span class="pro-break">' + icon('coffee', 16) + ' Intervalo</span></li>';
+    return '<li class="pro-tl pro-tl-block">' + time + '<span class="pro-break">' + icon('ban', 16) + ' Bloqueado' + (it.reason ? ' · ' + esc(it.reason) : '') + '</span></li>';
+  }
+  function renderAgenda(s) {
+    const ag = s.agenda, ui = s.agendaUi || {}, today = todayOf(s), date = ag.date, filter = ui.filter || 'all';
+    const live = (ag.appointments || []).filter(a => !['cancelled', 'no_show'].includes(a.status));
+    const head = '<div class="pro-pagehead"><h1 class="pro-title">Minha agenda</h1><button type="button" class="pro-iconlink" data-action="agenda-month-toggle" aria-pressed="' + !!ui.month + '">' + icon('calendar', 18) + '<span>Calendário</span></button></div>';
+    let body;
+    if (s.adminLoading && !s.adminHasData) body = loadingCard('Carregando agenda…');
+    else if (s.adminError && !s.adminHasData) body = errorCard(s.adminError);
+    else {
+      const chips = ['all', 'scheduled', 'completed'].concat(ui.moreFilters ? ['cancelled', 'no_show'] : []);
+      const plan = ag.plan || {};
+      const items = timelineItems(ag, filter);
+      let list;
+      if (plan.state === 'closed' && !items.length) list = '<p class="pro-empty">' + icon('calendar', 20) + '<span>' + esc(plan.closedReason || 'Sem atendimento neste dia') + '.</span></p>';
+      else if (!items.length) list = '<p class="pro-empty"><span>' + (filter === 'all' ? 'Nenhum horário para este dia.' : 'Nenhum atendimento neste filtro.') + '</span></p>';
+      else list = '<ol class="pro-timeline" aria-label="Linha do tempo do dia">' + items.map(renderTimelineItem).join('') + '</ol>';
+      body = '<p class="pro-daysum" role="status"><strong>' + esc(UI.dayWord(date, today)) + '</strong> · ' + plural(live.length, 'atendimento', 'atendimentos') + (plan.state === 'closed' && plan.closedReason ? ' · ' + esc(plan.closedReason) : '') + '</p>' +
+        '<div class="pro-chips" role="group" aria-label="Filtrar atendimentos">' + chips.map(f => '<button type="button" class="pro-chip" data-action="agenda-filter" data-filter="' + f + '" aria-pressed="' + (filter === f) + '">' + FILTERS[f] + '</button>').join('') +
+        '<button type="button" class="pro-chip" data-action="agenda-more-filters" aria-pressed="' + !!ui.moreFilters + '">' + (ui.moreFilters ? 'Menos filtros' : 'Mais filtros') + '</button></div>' + list;
+    }
+    const d = s.dashboard || {};
+    const review = Number(d.toReviewCount) || 0, torecord = Number(d.paymentsToRecordCount) || 0;
+    const foot = '<div class="pro-list pro-agenda-foot">' + row('admin-tab', ' data-tab="review"', 'clipboard', 'Atendimentos a revisar' + (review ? ' (' + review + ')' : ''), '') +
+      row('admin-tab', ' data-tab="history"', 'clock', 'Histórico e recebimentos' + (torecord ? ' · ' + torecord + ' a registrar' : ''), '') + '</div>';
+    return head + renderWeek(s) + body + foot;
+  }
+
+  /* ---------- Revisão e histórico ---------- */
+  function pager(action, page, total, extra) {
+    if (total <= 1) return '';
+    return '<div class="pro-pager"><button type="button" class="btn btn-outline btn-sm" data-action="' + action + '" data-page="' + (page - 1) + '"' + (extra || '') + (page <= 1 ? ' disabled' : '') + '>Anterior</button><span class="pro-muted">' + page + ' / ' + total + '</span><button type="button" class="btn btn-outline btn-sm" data-action="' + action + '" data-page="' + (page + 1) + '"' + (extra || '') + (page >= total ? ' disabled' : '') + '>Próxima</button></div>';
+  }
+  function dated(items) {
+    let last = '';
+    return items.map(a => { const h = a.appointment_date !== last ? '<h3 class="pro-date">' + esc(capitalize(formatDateLong(a.appointment_date))) + '</h3>' : ''; last = a.appointment_date; return h + '<div class="pro-tl-solo"><span class="pro-tl-time">' + range(a) + '</span>' + apptCard(Object.assign({}, a, { needs_result: a.status === 'expired' })) + '</div>'; }).join('');
+  }
+  function renderReview(s) {
+    const data = s.review || {}, items = data.items || [];
+    const page = Math.max(1, Math.trunc(Number(data.page)) || 1), total = Math.max(1, Math.trunc(Number(data.totalPages)) || 1);
+    const body = s.adminLoading && !s.adminHasData ? loadingCard() : s.adminError && !s.adminHasData ? errorCard(s.adminError)
+      : '<p class="pro-muted">Informe se o cliente compareceu. O sistema nunca presume o resultado.</p>' + (items.length ? dated(items) : '<p class="pro-empty">Nenhum atendimento aguardando revisão.</p>') + pager('review-page', page, total);
+    return pageHead(TITLES.review, 'review', s) + body;
+  }
+  const HISTORY_FILTERS = { all: 'Todos', completed: 'Concluídos', cancelled: 'Cancelados', no_show: 'Ausências', to_record: 'Sem recebimento' };
+  function renderHistory(s) {
+    const data = s.history || {}, filter = s.historyFilter || 'all', items = data.items || [];
+    const page = Math.max(1, Math.trunc(Number(data.page)) || 1), total = Math.max(1, Math.trunc(Number(data.totalPages)) || 1);
+    const chips = '<div class="pro-chips" role="group" aria-label="Filtrar histórico">' + Object.keys(HISTORY_FILTERS).map(f => '<button type="button" class="pro-chip" data-action="history-filter" data-filter="' + f + '" aria-pressed="' + (filter === f) + '">' + HISTORY_FILTERS[f] + '</button>').join('') + '</div>';
+    const body = s.adminLoading && !s.adminHasData ? loadingCard() : s.adminError && !s.adminHasData ? errorCard(s.adminError)
+      : (filter === 'to_record' ? '<p class="pro-muted">Atendimentos concluídos ainda sem recebimento confirmado (últimos 60 dias e os marcados como pendentes).</p>' : '') +
+        (items.length ? dated(items) : '<p class="pro-empty">Nada por aqui.</p>') + pager('history-page', page, total);
+    return pageHead(TITLES.history, 'history', s) + chips + body;
+  }
+
+  /* ---------- Minhas avaliações (somente leitura) ---------- */
+  const REVIEW_CATEGORIES = [['technical', 'Qualidade do corte'], ['expectation', 'Resultado esperado'], ['service', 'Atendimento'], ['environment', 'Ambiente'],
+    ['hygiene', 'Higiene'], ['punctuality', 'Pontualidade'], ['value', 'Custo-benefício']];
+  const decimal = n => Number(n).toFixed(1).replace('.', ',');
+  /** Estrelas proporcionais (3,7 preenche 74%): o mesmo componente da página pública; o valor vai no rótulo acessível. */
+  const stars = (n, size) => { const v = Math.max(0, Math.min(5, Number(n) || 0));
+    return '<span class="cx-starmeter' + (size === 'lg' ? ' cx-starmeter-lg' : '') + '" role="img" aria-label="Nota ' + esc(decimal(n)) + ' de 5" style="--pct:' + (v / 5 * 100).toFixed(1) + '%"></span>'; };
+  const reviewDate = d => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d || '')); return m ? m[3] + '/' + m[2] + '/' + m[1] : ''; };
+  const REVIEW_FILTERS = [['all', 'Todas'], ['public', 'Públicas'], ['private', 'Privadas']];
+  const REVIEW_SORTS = [['recent', 'Mais recentes'], ['high', 'Maior nota'], ['low', 'Menor nota']];
+  /** Abaixo disso os indicadores de ponto forte/oportunidade são apresentados como preliminares (amostra pequena não conclui nada). */
+  const REVIEW_MIN_RELIABLE = 10;
+  /**
+   * UMA regra de faixa para todas as barras e notas da tela (e o único lugar a alterar se a escala mudar):
+   * 4,0–5,0 verde · 3,0–3,9 amarelo · abaixo de 3,0 vermelho · sem dado cinza. Usa a nota JÁ arredondada a uma casa (a que aparece na tela).
+   * A cor nunca é o único sinal: o número está sempre escrito ao lado.
+   */
+  const scoreTone = v => { if (typeof v !== 'number' || !isFinite(v)) return 'none'; const r = Math.round(v * 10) / 10; return r >= 4 ? 'good' : r >= 3 ? 'fair' : 'low'; };
+  /** Faixas 5→1 com quantidade e percentual sobre o total de avaliações válidas. A faixa de cada avaliação vem do backend (Reputation: média da avaliação arredondada). */
+  function reviewDistribution(dist) {
+    const rows = [5, 4, 3, 2, 1].map(n => ({ stars: n, count: Math.max(0, Math.floor(Number(dist && dist[n]) || 0)) }));
+    const total = rows.reduce((a, r) => a + r.count, 0);
+    rows.forEach(r => { r.pct = total ? Math.round(r.count / total * 100) : 0; });
+    return { rows, total };
+  }
+  /** Ponto forte e oportunidade, deterministicamente, só com médias reais (nunca IA). Empates listam todas as categorias empatadas. */
+  function reviewInsights(categories, count) {
+    const list = REVIEW_CATEGORIES.map(c => { const x = categories && categories[c[0]]; return { key: c[0], label: c[1], value: x && Number(x.count) > 0 && x.average != null && isFinite(Number(x.average)) ? Number(x.average) : null }; }).filter(c => c.value != null);
+    const preliminary = (Number(count) || 0) < REVIEW_MIN_RELIABLE;
+    if (!list.length) return { kind: 'none', preliminary };
+    const max = Math.max(...list.map(c => c.value)), min = Math.min(...list.map(c => c.value));
+    if (list.length < 2 || max === min) return { kind: 'flat', preliminary, single: list.length < 2, value: max, labels: list.map(c => c.label) };
+    return { kind: 'ok', preliminary, best: { value: max, labels: list.filter(c => c.value === max).map(c => c.label) }, worst: { value: min, labels: list.filter(c => c.value === min).map(c => c.label) } };
+  }
+  const joinLabels = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' e ' + a[a.length - 1];
+  /** Estado real do comentário (consentimento + moderação): pendente e denunciado nunca aparecem como "privado". Sem comentário não há estado a mostrar. */
+  const VISIBILITY = { public: ['globe', 'Comentário público', 'is-public'], pending: ['clock', 'Público · aguardando moderação', 'is-pending'], reported: ['flag', 'Público · em análise', 'is-pending'],
+    private: ['lock', 'Feedback privado', 'is-private'], removed: ['ban', 'Comentário removido pela moderação', 'is-removed'] };
+  const SCORE_NA = 'Não se aplica', SCORE_UNAVAILABLE = 'Indisponível';
+  /** Linha de uma categoria dentro da avaliação: nota real; null = o cliente não avaliou esta categoria; qualquer outra coisa = o dado não veio (nunca zero, nunca média). */
+  function scoreCell(scores, key) {
+    if (!scores || typeof scores !== 'object' || !(key in scores)) return ['none', SCORE_UNAVAILABLE];
+    const v = scores[key];
+    if (v === null) return ['none', SCORE_NA];
+    const n = Number(v);
+    return Number.isInteger(n) && n >= 1 && n <= 5 && typeof v !== 'boolean' && v !== '' ? [scoreTone(n), decimal(n)] : ['none', SCORE_UNAVAILABLE];
+  }
+  const reviewBar = (value, label) => '<div class="rv-bar" role="img" aria-label="' + esc(label) + '"><span style="width:' + Math.max(0, Math.min(100, value)) + '%"></span></div>';
+  function renderReviewCard(r, open) {
+    const v = VISIBILITY[r.visibility], id = String(r.id || ''), panel = 'rv-sc-' + id.replace(/[^A-Za-z0-9_-]/g, '');
+    const avg = typeof r.average === 'number' && isFinite(r.average) ? r.average : null, hasScores = r.scores && typeof r.scores === 'object';
+    const rows = REVIEW_CATEGORIES.map(c => { const cell = scoreCell(r.scores, c[0]);
+      return '<div class="rv-score-row is-' + cell[0] + '"><span>' + esc(c[1]) + '</span><span class="sr-only">: </span><strong>' + esc(cell[1]) + '</strong></div>'; }).join('');
+    return '<li class="pro-rev-item rv-card" data-review="' + esc(id) + '"><div class="rv-card-head"><span class="rv-avatar" aria-hidden="true">' + icon('user', 18) + '</span>' +
+      '<div class="rv-who"><strong>Cliente verificado</strong><span class="rv-date">' + esc(reviewDate(r.date)) + '</span></div>' +
+      (avg == null ? '' : '<span class="rv-score is-' + scoreTone(avg) + '" role="img" aria-label="Nota ' + esc(decimal(avg)) + ' de 5"><span class="rv-score-star" aria-hidden="true">★</span><strong>' + esc(decimal(avg)) + '</strong></span>') + '</div>' +
+      (r.comment ? '<p class="pro-rev-comment rv-comment">' + esc(r.comment) + '</p>' : r.visibility === 'removed' ? '' : '<p class="rv-nocomment">Nenhum comentário enviado.</p>') +
+      (v ? '<p class="rv-vis ' + v[2] + '"><span class="rv-vis-ico" aria-hidden="true">' + icon(v[0], 16) + '</span><span class="rv-vis-lbl">Visibilidade:</span> <strong>' + esc(v[1]) + '</strong></p>' : '') +
+      '<div class="pro-rev-details rv-more"><button type="button" class="rv-toggle" data-action="review-toggle" data-id="' + esc(id) + '" aria-expanded="' + !!open + '" aria-controls="' + esc(panel) + '">' +
+      '<span class="rv-toggle-lbl">' + (open ? 'Ocultar notas por categoria' : 'Ver notas por categoria') + '</span><span class="rv-chev" aria-hidden="true">' + icon('down', 18) + '</span></button>' +
+      '<div class="pro-rev-scores rv-scores" id="' + esc(panel) + '" role="group" aria-label="Notas por categoria"' + (open ? '' : ' hidden') + '>' + rows +
+      (hasScores ? '' : '<p class="rv-note">O servidor não enviou as notas desta avaliação. Atualize a página; se continuar, o Apps Script precisa ser atualizado.</p>') + '</div></div></li>';
+  }
+  function renderReviews(s) {
+    const head = pageHead(TITLES.reviews, 'reviews', s), data = s.proReviews;
+    const intro = '<p class="pro-muted rv-intro">Acompanhe a qualidade dos seus atendimentos.</p>';
+    if (!data) return head + intro + (s.adminError && !s.adminHasData ? errorCard(s.adminError) : loadingCard('Carregando avaliações…'));
+    const sum = data.summary || {}, count = Number(sum.count) || 0, items = data.items || [], filters = sum.filters || {};
+    if (!count && !items.length && !(filters.all > 0)) return head + intro + '<section class="pro-card pro-empty-state"><h2 class="pro-h2">Você ainda não recebeu avaliações.</h2><p class="pro-muted">As avaliações dos seus atendimentos aparecerão aqui.</p></section>';
+    const open = s.proReviewsOpen instanceof Set ? s.proReviewsOpen : new Set();
+    /* 1. Resumo da reputação */
+    const hero = '<section class="rv-stats pro-rev-hero" aria-label="Resumo da reputação">' +
+      '<div class="rv-stat"><p class="rv-eyebrow">Nota geral</p><p class="rv-big-row"><strong class="rv-big pro-rev-avg">' + (sum.average == null ? '—' : esc(decimal(sum.average))) + '</strong>' + (sum.average == null ? '' : '<span class="rv-of">de 5</span>') + '</p>' + (sum.average == null ? '' : '<p class="rv-stars">' + stars(sum.average, 'lg') + '</p>') + '</div>' +
+      '<div class="rv-stat"><p class="rv-eyebrow"><span class="rv-eyebrow-ico" aria-hidden="true">' + icon('shield', 16) + '</span>Avaliações verificadas</p><p class="rv-big-row"><strong class="rv-big pro-rev-avg">' + esc(count) + '</strong></p><p class="rv-sub">' + (count === 1 ? 'Cliente que concluiu o atendimento' : 'Clientes que concluíram o atendimento') + '</p></div></section>';
+    /* 2. Análise de desempenho */
+    const catRows = REVIEW_CATEGORIES.map(c => { const x = sum.categories && sum.categories[c[0]], has = x && Number(x.count) > 0 && x.average != null, v = has ? Number(x.average) : null, tone = scoreTone(v);
+      return '<li class="rv-cat is-' + tone + '"><div class="rv-cat-head"><span class="rv-cat-name">' + esc(c[1]) + '</span><span class="sr-only">: </span><strong class="rv-cat-val">' + (has ? esc(decimal(v)) : '<span class="rv-nodata">Sem dados</span>') + '</strong></div>' +
+        reviewBar(has ? Math.round(v / 5 * 100) : 0, c[1] + ': ' + (has ? decimal(v) + ' de 5' : 'sem dados')) + '</li>'; }).join('');
+    const catBlock = '<section class="pro-card rv-panel rv-cats-panel" aria-labelledby="rv-cats-h"><h2 class="pro-h2" id="rv-cats-h">Desempenho por categoria</h2><ul class="rv-cats" role="list">' + catRows + '</ul></section>';
+    const dd = reviewDistribution(sum.distribution);
+    const distBlock = '<section class="pro-card rv-panel rv-dist-panel" aria-labelledby="rv-dist-h"><h2 class="pro-h2" id="rv-dist-h">Distribuição das notas</h2><ul class="rv-dist" role="list">' + dd.rows.map(r =>
+      '<li class="rv-dist-row"><span class="rv-dist-star">' + r.stars + ' <span aria-hidden="true">★</span><span class="sr-only"> estrelas</span></span>' + reviewBar(r.pct, r.stars + ' estrelas: ' + r.count + (r.count === 1 ? ' avaliação' : ' avaliações') + ', ' + r.pct + '%') +
+      '<span class="rv-dist-meta"><strong>' + r.count + '</strong> ' + (r.count === 1 ? 'avaliação' : 'avaliações') + ' <span class="rv-pct">' + r.pct + '%</span></span></li>').join('') + '</ul>' +
+      '<p class="rv-foot-note">Cada avaliação entra na faixa da sua nota média, arredondada para o inteiro mais próximo.</p></section>';
+    const ins = reviewInsights(sum.categories, count);
+    const insCard = (cls, ico, label, body) => '<div class="rv-insight ' + cls + '"><span class="rv-insight-ico" aria-hidden="true">' + icon(ico, 20) + '</span><div><p class="rv-eyebrow">' + label + '</p>' + body + '</div></div>';
+    const insBlock = ins.kind === 'ok'
+      ? insCard('is-best', 'trophy', 'Ponto forte', '<p class="rv-insight-main"><strong>' + esc(joinLabels(ins.best.labels)) + '</strong> <span>— ' + esc(decimal(ins.best.value)) + '</span></p>') +
+        insCard('is-worst', 'target', 'Oportunidade de melhoria', '<p class="rv-insight-main"><strong>' + esc(joinLabels(ins.worst.labels)) + '</strong> <span>— ' + esc(decimal(ins.worst.value)) + '</span></p>')
+      : insCard('is-flat', 'info', 'Ponto forte e oportunidade', '<p class="rv-insight-main">' + (ins.kind === 'none' ? 'Ainda não há notas por categoria.' : ins.single ? 'Apenas uma categoria foi avaliada até agora.' : 'Todas as categorias têm a mesma média (' + esc(decimal(ins.value)) + ').') + '</p>');
+    const insWrap = '<section class="rv-insights" aria-label="Pontos fortes e oportunidades">' + insBlock + (ins.preliminary ? '<p class="rv-prelim" role="note">Indicadores preliminares: baseados em ' + esc(count) + (count === 1 ? ' avaliação' : ' avaliações') + '. Com mais avaliações a análise fica mais confiável.</p>' : '') + '</section>';
+    /* 3. Feedbacks dos clientes */
+    const pend = data.pending || null, activeFilter = (pend && pend.filter) || data.filter || 'all', activeSort = (pend && pend.sort) || data.sort || 'recent';
+    const bar = '<div class="rv-seg pro-rev-filters" role="group" aria-label="Filtrar avaliações por visibilidade">' + REVIEW_FILTERS.map(f => '<button type="button" class="rv-seg-btn pro-rev-filter" data-action="reviews-filter" data-filter="' + f[0] + '" aria-pressed="' + (activeFilter === f[0]) + '">' +
+      esc(f[1]) + (filters[f[0]] != null ? ' <span class="rv-seg-n">' + esc(filters[f[0]]) + '</span>' : '') + '</button>').join('') + '</div>';
+    const sortBox = '<div class="rv-sort"><label for="rv-sort" class="rv-sort-lbl">Ordenar por</label><span class="rv-select-wrap"><select id="rv-sort" class="rv-select" data-action="reviews-sort">' +
+      REVIEW_SORTS.map(o => '<option value="' + o[0] + '"' + (activeSort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select><span class="rv-chev" aria-hidden="true">' + icon('down', 18) + '</span></span></div>';
+    const list = items.map(r => renderReviewCard(r, open.has(String(r.id)))).join('');
+    const total = Number(data.total);
+    const more = data.has_more ? '<div class="rv-more-box"><button type="button" class="btn btn-outline pro-block-btn" data-action="reviews-more"' + (data.loadingMore ? ' disabled aria-busy="true"' : '') + '>' + (data.loadingMore ? 'Carregando…' : 'Carregar mais') + '</button>' +
+      (data.moreError ? '<p class="pro-note" role="alert">' + esc(data.moreError) + '</p>' : '') + '</div>' : (items.length > 3 ? '<p class="pro-muted pro-center">Você chegou ao fim das avaliações.</p>' : '');
+    const emptyText = activeFilter === 'private' ? 'Nenhum feedback privado até agora.' : activeFilter === 'public' ? 'Nenhum comentário público até agora.' : 'Nenhuma avaliação nesta página.';
+    const feed = '<section class="rv-feed" aria-labelledby="pro-rev-h"><h2 class="pro-h2" id="pro-rev-h">Feedbacks dos clientes</h2><div class="rv-toolbar">' + bar + sortBox + '</div>' +
+      '<div class="rv-results' + (pend ? ' is-busy' : '') + '" aria-live="polite" aria-busy="' + !!pend + '">' + (list ? '<ul class="pro-rev-list rv-list" role="list">' + list + '</ul>' : '<p class="pro-empty">' + emptyText + '</p>') +
+      (items.length && isFinite(total) && total > 0 ? '<p class="rv-shown">Exibindo ' + items.length + ' de ' + total + (total === 1 ? ' avaliação' : ' avaliações') + '</p>' : '') + '</div>' + more + (data.switchError ? '<p class="pro-note" role="alert">' + esc(data.switchError) + '</p>' : '') + '</section>';
+    return head + intro + '<div class="rv">' + hero + '<div class="rv-analysis">' + catBlock + distBlock + '</div>' + insWrap + feed + '</div>';
+  }
+
+  /* ---------- Serviços ---------- */
+  const AUDIENCE = [['male', 'Masculino'], ['female', 'Feminino'], ['kids', 'Infantil'], ['all', 'Todos os públicos']];
+  function renderAudience(svc, draft) {
+    const stored = svc.audience || '', value = draft ? draft.audience.join(',') : (stored || svc.audience_suggested || '');
+    const picked = value === 'all' ? ['male', 'female', 'kids', 'all'] : value.split(',');
+    return '<fieldset class="audience-field"><legend>Público atendido</legend><div class="audience-options">' + AUDIENCE.map(o => '<label class="audience-chip"><input type="checkbox" name="service-audience" value="' + o[0] + '"' + (picked.includes(o[0]) ? ' checked' : '') + '><span>' + o[1] + '</span></label>').join('') + '</div>' +
+      (!stored && svc.audience_suggested && !draft ? '<p class="field-hint">Sugerido pelo nome do serviço. Confirme e salve.</p>' : '') + '</fieldset>';
+  }
+  function renderServices(s) {
+    const all = (s.scheduleConfig && s.scheduleConfig.services) || [], filter = (s.agendaUi && s.agendaUi.svcFilter) || 'all';
+    const shown = all.filter(x => filter === 'all' || (filter === 'active' ? x.enabled !== false : x.enabled === false));
+    const pending = all.filter(x => x.enabled !== false && !x.audience && !x.audience_suggested).length;
+    const head = '<div class="pro-pagehead"><h1 class="pro-title">Meus serviços</h1><button type="button" class="btn btn-sm pro-newbtn" data-action="svc-new">' + icon('plus', 16) + ' Novo</button></div><p class="pro-muted">Gerencie seus preços e duração.</p>';
+    if (!all.length) return head + '<section class="pro-card"><h2 class="pro-h2">Nenhum serviço cadastrado</h2><p class="pro-muted">Sem catálogo, os clientes agendam com a duração semanal do corte. Cadastre seus serviços para definir preço e duração de cada um.</p><button type="button" class="btn pro-cta" data-action="svc-new">Criar primeiro serviço</button></section>';
+    const chips = '<div class="pro-chips" role="group" aria-label="Filtrar serviços">' + [['all', 'Todos'], ['active', 'Ativos'], ['off', 'Desativados']].map(f => '<button type="button" class="pro-chip" data-action="svc-filter" data-filter="' + f[0] + '" aria-pressed="' + (filter === f[0]) + '">' + f[1] + '</button>').join('') + '</div>';
+    return head + (pending ? '<p class="service-notice" role="status">' + (pending === 1 ? '1 serviço está sem público atendido.' : pending + ' serviços estão sem público atendido.') + ' Eles continuam disponíveis para agendar, mas não entram em recomendações por público.</p>' : '') + chips +
+      '<div class="pro-list" role="list">' + (shown.length ? shown.map(x => row('svc-open', ' data-id="' + esc(x.id) + '"', 'scissors', esc(x.name), esc(x.duration) + ' min · ' + (x.enabled === false ? 'Desativado' : 'Ativo'), esc(priceText(x.price).replace('Valor não informado', 'Sem preço')))).join('') : '<p class="pro-empty">Nenhum serviço neste filtro.</p>') + '</div>';
+  }
+
+  /* ---------- Mais ---------- */
+  function renderMore(s) {
+    const u = s.user || {}, c = s.commercial, unread = Number(s.announcements && s.announcements.unreadCount) || 0;
+    const profile = '<button type="button" class="pro-row pro-profile-row" data-action="admin-tab" data-tab="profile"><span class="pro-avatar" aria-hidden="true">' + renderAvatar(u, 'pro-avatar-img') + '</span><span class="pro-row-main"><strong>' + esc(u.name || 'Meu perfil') + '</strong><small class="' + (c && c.published ? 'is-ok' : '') + '">' + (c ? (c.published ? 'Perfil publicado' : 'Perfil não publicado') : 'Ver perfil') + '</small></span><span class="pro-chev" aria-hidden="true">' + icon('right', 18) + '</span></button>';
+    const business = [row('admin-tab', ' data-tab="profile"', 'user', 'Meu perfil', 'Foto, apresentação e endereço'), row('admin-tab', ' data-tab="hours"', 'clock', 'Configurar agenda', 'Expediente, folgas e regras'), row('admin-tab', ' data-tab="team"', 'users', 'Minha equipe', 'Profissionais vinculados'), row('admin-tab', ' data-tab="advertising"', 'rocket', 'Divulgação', 'Impulsionar meu perfil'), row('admin-tab', ' data-tab="subscription"', 'card', 'Minha assinatura', 'Situação e vencimento')].join('');
+    const theme = s.theme === 'dark';
+    const tools = (u.public_url ? '<a class="pro-row" href="' + esc(u.public_url) + '" target="_blank" rel="noopener noreferrer"><span class="pro-ico" aria-hidden="true">' + icon('external', 20) + '</span><span class="pro-row-main"><strong>Ver meu perfil público</strong></span><span class="pro-chev" aria-hidden="true">' + icon('right', 18) + '</span></a>' : '') +
+      row('admin-tab', ' data-tab="tv"', 'monitor', 'Modo TV', 'Agenda ao vivo, mensagens e link de acesso') +
+      row('ann-list', ' data-from="more"', 'megaphone', 'Comunicados', unread ? plural(unread, 'não lido', 'não lidos') : '', '') +
+      row('toggle-theme', '', theme ? 'moon' : 'sun', 'Aparência', theme ? 'Tema escuro' : 'Tema claro') +
+      (window.AgendaPwa && window.AgendaPwa.showMenuEntry() ? row('pwa-install', '', 'download', 'Instalar aplicativo', 'Acesso rápido pela tela inicial') : '') +
+      (s.support && /^https:\/\/wa\.me\//.test(String(s.support.whatsapp_url || '')) ? '<a class="pro-row" href="' + esc(s.support.whatsapp_url) + '" target="_blank" rel="noopener noreferrer"><span class="pro-ico" aria-hidden="true">' + icon('headphones', 20) + '</span><span class="pro-row-main"><strong>Suporte</strong><small>Falar com a plataforma</small></span><span class="pro-chev" aria-hidden="true">' + icon('external', 18) + '</span></a>' : '');
+    return '<h1 class="pro-title">Mais</h1><div class="pro-list">' + profile + '</div><h2 class="pro-h2">Meu negócio</h2><div class="pro-list">' + business + '</div><h2 class="pro-h2">Preferências e ferramentas</h2><div class="pro-list">' + tools + '</div>' +
+      '<button type="button" class="pro-logout" data-action="logout">' + icon('logout', 18) + ' Sair da conta</button>';
+  }
+
+  /* ---------- Configurar agenda ---------- */
+  const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+  function hoursByDay(s) {
+    const list = (s.scheduleConfig && s.scheduleConfig.businessHours) || [], byDay = {};
+    (Array.isArray(list) ? list : Object.keys(list).map(k => list[k])).forEach(r => { if (r) byDay[Number(r.weekday !== undefined ? r.weekday : r.day)] = r; });
+    return byDay;
+  }
+  const isOpen = r => !!r && String(r.enabled) === 'true';
+  const daySummary = r => !r || !isOpen(r) ? 'Fechado' : (r.start_time || '') + ' – ' + (r.end_time || '') + (r.break_start && r.break_end ? ' · intervalo ' + r.break_start + '–' + r.break_end : '');
+  function renderHours(s) {
+    const byDay = hoursByDay(s);
+    if (s.adminLoading && !s.adminHasData) return pageHead(TITLES.hours, 'hours', s) + loadingCard();
+    return pageHead(TITLES.hours, 'hours', s) + '<h2 class="pro-h2">Horário de funcionamento</h2><div class="pro-list">' + DAY_ORDER.map(d => {
+      const r = byDay[d], open = isOpen(r), name = WEEKDAYS_FULL[d] + (d >= 1 && d <= 5 ? '-feira' : '');
+      return '<div class="pro-row pro-row-switch"><button type="button" class="pro-row-hit" data-action="day-open" data-weekday="' + d + '"><span class="pro-row-main"><strong>' + esc(name) + '</strong><small>' + esc(daySummary(r)) + '</small></span><span class="pro-chev" aria-hidden="true">' + icon('right', 18) + '</span></button>' +
+        '<label class="pro-switch"><input type="checkbox" data-pro-day-toggle="' + d + '"' + (open ? ' checked' : '') + ' aria-label="Atendimento na ' + esc(name.toLowerCase()) + '"><span aria-hidden="true"></span></label></div>';
+    }).join('') + '</div>' +
+      '<button type="button" class="btn btn-outline pro-block-btn" data-action="hours-copy">Aplicar mesmo horário a vários dias</button>' +
+      '<div class="pro-list">' + row('admin-tab', ' data-tab="blocks"', 'calendar', 'Folgas e bloqueios', 'Configure dias sem atendimento.') + row('admin-tab', ' data-tab="rules"', 'sliders', 'Regras avançadas', 'Cancelamentos, intervalos e antecedência.') + '</div>';
+  }
+  const EXC_TYPES = { closed_day: 'Dia inteiro', blocked_period: 'Período bloqueado', custom_hours: 'Horário especial' };
+  function renderBlocks(s) {
+    if (s.adminLoading && !s.adminHasData) return pageHead(TITLES.blocks, 'blocks', s) + loadingCard();
+    const list = (s.scheduleConfig && s.scheduleConfig.exceptions) || [];
+    return pageHead(TITLES.blocks, 'blocks', s, '<button type="button" class="btn btn-sm pro-newbtn" data-action="block-new">' + icon('plus', 16) + ' Novo</button>') +
+      '<p class="pro-muted">Próximos dias sem atendimento ou com horário diferente.</p>' +
+      (list.length ? '<div class="pro-list">' + list.map(ex => {
+        const id = ex.id || ex.exception_id || '', start = ex.start_time || '', end = ex.end_time || '', reason = ex.description || ex.reason || '';
+        return '<div class="pro-row pro-row-static"><span class="pro-row-main"><strong>' + esc(weekdayName(ex.date)) + ', ' + esc(formatDateBr(ex.date)) + '</strong><small>' + esc(EXC_TYPES[ex.type] || 'Bloqueio') + (start ? ' · ' + esc(start) + (end ? '–' + esc(end) : '') : '') + (reason ? ' · ' + esc(reason) : '') + '</small></span>' +
+          '<button type="button" class="btn btn-outline btn-sm" data-action="block-del-ask" data-id="' + esc(id) + '">Remover</button></div>';
+      }).join('') + '</div>' : '<p class="pro-empty">Nenhum bloqueio futuro.</p>');
+  }
+  function humanMinutes(n) {
+    const v = Number(n);
+    if (!Number.isFinite(v)) return '';
+    if (v === 0) return 'sem prazo mínimo';
+    return v % 1440 === 0 ? plural(v / 1440, 'dia', 'dias') : minutesText(v);
+  }
+  function renderRules(s) {
+    if (s.adminLoading && !s.adminHasData) return pageHead(TITLES.rules, 'rules', s) + loadingCard();
+    const rules = (s.scheduleConfig && s.scheduleConfig.rules) || {};
+    const fields = [['min_advance_minutes', 'Antecedência mínima', 'minutos', 'Quanto tempo antes do horário o cliente ainda pode reservar.'], ['max_advance_days', 'Janela de agendamento', 'dias', 'Até quantos dias à frente a agenda fica aberta (1 a 180).'], ['cancel_min_minutes', 'Prazo para cancelar', 'minutos', 'Antecedência mínima para o cliente cancelar sozinho.'], ['reschedule_min_minutes', 'Prazo para remarcar', 'minutos', 'Antecedência mínima para o cliente remarcar sozinho.']];
+    return pageHead(TITLES.rules, 'rules', s) + '<form id="form-rules" class="pro-card pro-form">' + fields.map(f => '<div class="field"><label for="rule-' + f[0] + '">' + esc(f[1]) + ' <span class="pro-muted">(' + f[2] + ')</span></label><input id="rule-' + f[0] + '" class="input" type="number" inputmode="numeric" required name="' + f[0] + '" min="' + (f[0] === 'max_advance_days' ? 1 : 0) + '" max="' + (f[0] === 'max_advance_days' ? 180 : 10080) + '" value="' + esc(rules[f[0]] === undefined ? '' : rules[f[0]]) + '"><small class="field-hint">' + esc(f[3]) + (f[0] !== 'max_advance_days' && rules[f[0]] !== undefined ? ' Hoje: ' + esc(humanMinutes(rules[f[0]])) + '.' : '') + '</small></div>').join('') +
+      '<p class="pro-muted">A duração de cada atendimento é definida no serviço, não aqui.</p><button type="submit" class="btn pro-cta">Salvar regras</button></form>';
+  }
+
+  /* ---------- Equipe, divulgação, assinatura, perfil, TV ---------- */
+  function renderTeam(s) {
+    const team = s.team || {};
+    if (s.adminLoading && !s.adminHasData) return pageHead(TITLES.team, 'team', s) + loadingCard();
+    return pageHead(TITLES.team, 'team', s) + '<section class="pro-card"><p class="pro-muted">Profissionais vinculados ao mesmo estabelecimento compartilham o link da equipe.</p>' +
+      ((team.members || []).length ? '<div class="team-members-list">' + team.members.map(p => '<div class="professional-option">' + renderAvatar(p, 'professional-avatar') + '<span>' + esc(p.name) + (p.owner ? ' · Proprietário' : '') + (p.visible === false ? ' · Oculto' : '') + '</span></div>').join('') + '</div>' : '') +
+      (typeof team.visible === 'boolean' ? '<div class="panel-divider"><h3>Visibilidade da agenda</h3><p class="muted">' + (team.visible ? 'Seu perfil aparece para novos agendamentos públicos.' : 'Seu perfil está oculto de novos agendamentos públicos.') + '</p><button class="btn btn-outline btn-sm" type="button" data-action="set-booking-visibility" data-visible="' + (!team.visible) + '">' + (team.visible ? 'Ocultar minha agenda' : 'Exibir minha agenda') + '</button></div>' : '') +
+      (team.legacyGroup ? '<p class="muted panel-divider">Este estabelecimento possui vínculo legado sem proprietário definido. Solicite ao administrador do sistema a definição na planilha.</p>' : '') +
+      (team.canInvite ? '<div class="panel-divider"><h3>Convidar profissional</h3><p class="muted">Informe o e-mail cadastrado do profissional (convite válido por 24 horas).</p><form id="form-team-invite"><div class="field"><label for="team-email">E-mail do profissional</label><input class="input" id="team-email" type="email" name="email" required></div><button type="submit" class="btn btn-outline btn-block">Gerar convite</button></form>' +
+        (s.inviteCode ? '<div class="field" style="margin-top:10px;"><label>Código do convite</label><div class="actions-inline"><input class="input" style="flex:1;" readonly value="' + esc(s.inviteCode) + '"><button type="button" class="btn btn-outline btn-sm" data-action="copy-invite">Copiar</button></div></div>' : '') + '</div>' : '') +
+      (team.canJoin ? '<div class="panel-divider"><h3>Aceitar convite</h3><form id="form-team-join"><div class="field"><label for="team-code">Código recebido</label><input id="team-code" class="input" name="code" maxlength="64" required autocomplete="off"></div><button type="submit" class="btn btn-outline btn-block">Vincular minha conta</button></form></div>' : '') + '</section>';
+  }
+  function renderAdvertising(s) {
+    const data = s.advertising;
+    if (!data) return pageHead(TITLES.advertising, 'advertising', s) + '<section class="card boost-card"><p class="muted" role="status">Carregando informações…</p></section>';
+    const status = data.state || 'none', campaign = data.campaign || null;
+    const stat = (label, value) => '<div><span class="muted">' + esc(label) + '</span><strong>' + value + '</strong></div>';
+    const summary = (title, note, facts) => '<div class="boost-summary" role="status"><h3>' + esc(title) + '</h3><p class="muted">' + esc(note) + '</p>' + (facts ? '<div class="boost-facts">' + facts + '</div>' : '') + '</div>';
+    let body;
+    if (status === 'active' && campaign) { const days = Math.max(1, Math.trunc(Number(campaign.days_remaining) || 1)); body = summary('Impulsionamento ativo', 'Seu perfil está elegível para divulgação patrocinada.', stat('Tempo restante', esc(days + (days === 1 ? ' dia' : ' dias'))) + stat('Encerramento', esc(formatDateBr(campaign.end_date)))); }
+    else if (status === 'scheduled' && campaign) body = summary('Impulsionamento programado', 'A divulgação começa na data de início.', stat('Início', esc(formatDateBr(campaign.start_date))) + stat('Encerramento', esc(formatDateBr(campaign.end_date))));
+    else if (status === 'unavailable') body = summary('Seu impulsionamento está temporariamente indisponível.', 'Se precisar de ajuda, entre em contato com a administração.', '');
+    else if (status === 'suspended') body = summary('Impulsionamento temporariamente suspenso.', 'Se precisar de ajuda, entre em contato com a administração.', '');
+    else {
+      const url = data.can_contract && typeof data.whatsapp_url === 'string' && /^https:\/\/wa\.me\/55\d{10,11}\?text=/.test(data.whatsapp_url) ? data.whatsapp_url : '';
+      body = '<p class="muted">Aumente sua visibilidade nas recomendações patrocinadas da plataforma.</p>' + (url ? '<div class="boost-actions"><a class="btn btn-success boost-cta" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">Impulsionar meu perfil</a></div>' : '<p class="muted boost-note">A contratação não está disponível no momento.</p>');
+    }
+    return pageHead(TITLES.advertising, 'advertising', s) + '<section class="card boost-card"><h2>Impulsione seu perfil</h2>' + body + '</section>';
+  }
+  const APPROVAL = { approved: 'Aprovado', pending: 'Em análise', resubmitted: 'Reenviado para análise', correction_requested: 'Correção necessária', rejected: 'Reprovado', suspended: 'Suspenso' };
+  const CONTRACT = { confirmed: 'Pagamento confirmado', trial: 'Período gratuito', exempt: 'Isenção', pending: 'Pagamento pendente', expired: 'Vencida', suspended: 'Suspensa', reversed: 'Estornada' };
+  const METHOD = { pix: 'Pix' };
+  const PAY_STATUS = { confirmed: ['Confirmado', 'st-confirmed'], reversed: ['Estornado', 'st-cancelled'], reversal: ['Estorno', 'st-cancelled'] };
+  const fact = (k, v) => '<div class="pro-fact"><dt>' + esc(k) + '</dt><dd>' + v + '</dd></div>';
+  const SUB_STATE = { confirmed: 'Em dia', trial: 'Período gratuito', exempt: 'Isenta', pending: 'Pagamento pendente', expired: 'Vencida', suspended: 'Suspensa', reversed: 'Estornada', scheduled: 'Início agendado', unknown: 'Em dia' };
+  function renderSubPlan(c) {
+    const sub = c.subscription, p = c.promotion || {}, kind = sub.pricingType;
+    const cond = { promotional: 'Condição promocional', regular: 'Mensalidade regular', trial: 'Período gratuito', exempt: 'Isenção' }[kind] || 'Mensalidade regular';
+    const price = cents(sub.currentMonthlyPriceCents), reg = cents(sub.regularMonthlyPriceCents);
+    let body = '';
+    if (kind === 'exempt') body = '<p class="act-line">Sua conta está isenta de mensalidade' + (sub.expiresOn ? ' até <strong>' + esc(formatDateBr(sub.expiresOn)) + '</strong>' : '') + '.</p>';
+    else if (!price && !reg) body = '<p class="pro-muted">As condições comerciais da sua assinatura estão sendo definidas. Avisaremos quando estiverem disponíveis.</p>';
+    else {
+      body = (price ? '<p class="sub-price"><strong>' + esc(money(price)) + '</strong><span>/mês</span></p>' : (reg ? '<p class="sub-price"><strong>' + esc(money(reg)) + '</strong><span>/mês</span></p>' : ''));
+      if (kind === 'promotional') body += '<p class="act-line">Mensalidades promocionais: <strong>' + p.usedInstallments + ' de ' + p.totalInstallments + '</strong> usadas · restam ' + p.remainingInstallments + '.</p>' + afterLine(c).replace('Depois:', 'Depois da promoção:');
+      else if (kind === 'trial') body += '<p class="act-line">Valor da mensalidade após o período gratuito.</p>';
+      if (p.status === 'completed') body += '<p class="act-line">Sua condição promocional foi concluída. A mensalidade é a regular.</p>';
+      if (p.status === 'available' && kind !== 'promotional') body += '<p class="act-line">Oferta de lançamento: ' + esc(money(p.monthlyPriceCents)) + '/mês por ' + plural(p.totalInstallments, 'mês', 'meses') + ', sujeita à disponibilidade e à concessão após a aprovação.</p>';
+      if (sub.expiresOn) body += '<p class="act-line">Vigência até <strong>' + esc(formatDateBr(sub.expiresOn)) + '</strong>.</p>';
+    }
+    return '<section class="pro-card" aria-labelledby="sub-plan-h"><h2 class="pro-h2" id="sub-plan-h">Seu plano</h2><p class="sub-plan-name"><strong>' + esc(sub.name || 'Agenda de Cortes') + '</strong> <span class="act-badge ' + (kind === 'promotional' ? 'is-promo' : 'is-info') + '">' + esc(cond) + '</span></p>' + body + '</section>';
+  }
+  function renderSubTrial(c) {
+    const t = c.trial || {};
+    if (!['active', 'scheduled', 'ended', 'suspended'].includes(t.status)) return '';
+    const state = { active: plural(t.remainingDays, 'dia restante', 'dias restantes'), scheduled: 'Agendado', ended: 'Encerrado', suspended: 'Suspenso' }[t.status];
+    return '<section class="pro-card" aria-labelledby="sub-trial-h"><h2 class="pro-h2" id="sub-trial-h">Período gratuito</h2><p class="act-line"><span class="act-badge ' + (t.status === 'active' ? 'is-ok' : 'is-muted') + '">' + esc(state) + '</span></p><dl class="pro-facts">' +
+      fact('Início', esc(formatDateBr(t.startsAt))) + fact('Término', esc(formatDateBr(t.endsAt))) + '</dl>' +
+      (t.status === 'active' ? '<p class="pro-muted">Sem cobrança durante o período gratuito.</p>' : '') + '</section>';
+  }
+  function renderSubPayment(c) {
+    const pay = c.payment || {}, sub = c.subscription || {};
+    if (pay.isDue && pay.status === 'config_incomplete')
+      return '<section class="pro-card" aria-labelledby="sub-pay-h"><h2 class="pro-h2" id="sub-pay-h">Pagamento</h2><p class="pro-muted">As condições comerciais da sua assinatura estão sendo definidas. Você será avisado quando o pagamento estiver disponível.</p></section>';
+    if (pay.isDue) {
+      const px = pay.pix, wa = waLink(pay.supportWhatsapp);
+      return '<section class="pro-card sub-pay" aria-labelledby="sub-pay-h"><h2 class="pro-h2" id="sub-pay-h">' + (pay.reason === 'renewal' ? 'Próximo pagamento' : 'Pagamento pendente') + '</h2>' +
+        '<p class="sub-due"><span>' + esc(pay.label) + '</span><strong>' + esc(money(pay.amountDueCents)) + '</strong></p><dl class="pro-facts">' +
+        (pay.dueOn ? fact('Vencimento', esc(formatDateBr(pay.dueOn))) : '') + fact('Referência', '<span class="sub-ref">' + esc(pay.reference) + '</span>') + (px ? fact('Forma de pagamento', 'Pix') : '') + '</dl>' +
+        (px ? '<div class="sub-pix"><h3 class="pro-h3">Pagar com Pix</h3><dl class="pro-facts">' + fact('Chave Pix', '<code id="sub-pix-key" class="sub-pix-key">' + esc(px.key) + '</code>') + (px.receiver ? fact('Recebedor', esc(px.receiver)) : '') + '</dl>' +
+          '<div class="pro-actions"><button type="button" class="btn" data-action="sub-pix-copy">' + icon('copy', 18) + ' Copiar chave Pix</button></div><p id="sub-copy-note" class="pro-muted" role="status"></p>' +
+          (px.instructions ? '<p class="pro-muted">' + esc(px.instructions) + '</p>' : '') + '<p class="pro-muted">Informe a referência <strong>' + esc(pay.reference) + '</strong> ao pagar.</p></div>' : '') +
+        '<p class="pro-muted act-note">A confirmação do pagamento é feita manualmente pela administração. Sua assinatura só é atualizada depois dessa confirmação.</p>' +
+        (wa ? '<div class="pro-actions"><a class="btn btn-outline btn-sm" href="' + esc(wa) + '" target="_blank" rel="noopener noreferrer">Falar com o suporte</a></div>' : '') + '</section>';
+    }
+    if (cents(pay.nextPaymentCents) && sub.nextDueOn)
+      return '<section class="pro-card" aria-labelledby="sub-pay-h"><h2 class="pro-h2" id="sub-pay-h">Próximo pagamento</h2><p class="sub-due"><span>Mensalidade a partir de ' + esc(formatDateBr(sub.nextDueOn)) + '</span><strong>' + esc(money(pay.nextPaymentCents)) + '</strong></p>' +
+        '<p class="pro-muted">Nada a pagar agora. Quando for a hora, as instruções aparecem aqui.</p></section>';
+    return '';
+  }
+  function renderSubSituation(c) {
+    const ap = APPROVAL[c.approval || c.registration_state] || 'Em análise', st = c.subscription.status;
+    return '<section class="pro-card" aria-labelledby="sub-sit-h"><h2 class="pro-h2" id="sub-sit-h">Situação da conta</h2><dl class="pro-facts">' +
+      fact('Cadastro', esc(ap)) + fact('Publicação', c.published ? 'Perfil publicado' : 'Perfil não publicado') + fact('Assinatura', esc(SUB_STATE[st] || 'Pendente')) + '</dl></section>';
+  }
+  function renderSubHistory(s) {
+    const h = s.subHistory;
+    const head = '<h2 class="pro-h2" id="sub-hist-h">Histórico de pagamentos</h2>';
+    if (!h) return '<section class="pro-card" aria-labelledby="sub-hist-h">' + head + '<p class="pro-muted">Mensalidades da sua assinatura confirmadas pela administração.</p><button type="button" class="btn btn-outline btn-sm" data-action="sub-history">Ver histórico de pagamentos</button></section>';
+    let body;
+    if (h.loading && !h.items.length) body = '<p class="pro-muted" role="status">Carregando histórico…</p>';
+    else if (h.error && !h.items.length) body = '<p role="alert">' + esc(h.error) + '</p><button type="button" class="btn btn-outline btn-sm" data-action="sub-history">Tentar novamente</button>';
+    else if (!h.items.length) body = '<p class="pro-muted">Nenhum pagamento registrado ainda.</p>';
+    else body = '<ul class="sub-hist">' + h.items.map(i => {
+      const ps = PAY_STATUS[i.status] || PAY_STATUS.confirmed;
+      return '<li><div><strong>' + esc(i.label) + '</strong><small>' + esc(formatDateBr(i.paid_date)) + ' · ' + esc(METHOD[i.method] || i.method || 'Pagamento') + (i.reference ? ' · ' + esc(i.reference) : '') + '</small></div>' +
+        '<div class="sub-hist-val"><strong>' + esc(money(i.amount_cents) || '—') + '</strong><span class="pro-status ' + ps[1] + '">' + esc(ps[0]) + '</span></div></li>';
+    }).join('') + '</ul>' + (h.error ? '<p role="alert">' + esc(h.error) + '</p>' : '') +
+      (h.has_more ? '<button type="button" class="btn btn-outline btn-sm" data-action="sub-history-more"' + (h.loading ? ' disabled' : '') + '>' + (h.loading ? 'Carregando…' : 'Carregar mais') + '</button>' : '');
+    return '<section class="pro-card" aria-labelledby="sub-hist-h">' + head + body + '</section>';
+  }
+  function renderSubscription(s) {
+    const c = s.commercial;
+    const problem = commercialProblem(s);
+    if (problem) return pageHead(TITLES.subscription, 'subscription', s) + commercialCard(problem);
+    return pageHead(TITLES.subscription, 'subscription', s) + '<div class="sub-grid"><div class="sub-col">' + renderSubPlan(c) + renderSubTrial(c) + renderSubPayment(c) + '</div>' +
+      '<div class="sub-col">' + renderSubSituation(c) + renderSubHistory(s) + renderBenefits() + '</div></div>';
+  }
+  const TV_FLAGS = [
+    ['show_next', 'Atendimento atual e próximo', 'Horário reservado e nome do cliente (formatado conforme a identificação).'],
+    ['show_countdown', 'Contagem regressiva', 'Mostra "começa em X minutos".'],
+    ['show_queue', 'Próximos atendimentos', 'Lista cronológica dos horários reservados.'],
+    ['show_free', 'Horários disponíveis', 'Horários livres de hoje.'],
+    ['show_service', 'Serviço do atendimento', 'Desligado por padrão para preservar a privacidade do cliente.'],
+    ['show_professional', 'Nome e especialidade', 'Identificação no cabeçalho.'],
+    ['show_logo', 'Foto ou logo', 'Usa a foto do seu perfil.'],
+    ['show_welcome', 'Mensagem de boas-vindas', ''],
+    ['show_messages', 'Mensagens e promoções', 'Alternam sozinhas, abaixo da agenda.'],
+    ['show_qr', 'QR Code de agendamento', 'Leva somente à sua página pública de agendamento.'],
+    ['sound', 'Aviso sonoro', 'Toca quando chega o horário. Na TV é preciso tocar em "Ativar som" uma vez.']
+  ];
+  const TV_FORMATS = [['short', 'Nome e inicial (Wellington D.)'], ['first', 'Somente o primeiro nome (Wellington)'], ['initials', 'Somente iniciais (W. D.)'], ['anonymous', 'Anônimo (aparece só “Cliente”)']];
+  const TV_STATUS = { live: ['Em exibição', 'ok'], scheduled: ['Programada', 'info'], ended: ['Encerrada', 'muted'], disabled: ['Desativada', 'muted'] };
+  const shortDate = iso => { const p = String(iso || '').split('-'); return p.length === 3 ? p[2] + '/' + p[1] : ''; };
+  function tvPeriod(m) {
+    if (m.starts_on && m.ends_on) return shortDate(m.starts_on) + ' a ' + shortDate(m.ends_on);
+    if (m.starts_on) return 'a partir de ' + shortDate(m.starts_on);
+    if (m.ends_on) return 'até ' + shortDate(m.ends_on);
+    return 'Sem período definido';
+  }
+  function tvMessageCard(m, i, today) {
+    const st = TV_STATUS[window.TvView.messageStatus(m, today)];
+    return '<div class="tv-msg-card"><button type="button" class="tv-msg-main" data-action="tv-msg-edit" data-index="' + i + '" aria-label="Editar mensagem ' + esc(m.title) + '">' +
+      '<strong class="tv-msg-title">' + esc(m.title) + '</strong>' + (m.content ? '<span class="tv-msg-sum">' + esc(m.content) + '</span>' : '') +
+      '<span class="tv-msg-meta"><span class="tv-badge" data-tone="' + st[1] + '">' + st[0] + '</span><span>' + esc(tvPeriod(m)) + '</span><span>' + (m.kind === 'promo' ? 'Promoção' : 'Aviso') + '</span></span></button>' +
+      '<button type="button" class="tv-msg-more" data-action="tv-msg-menu" data-index="' + i + '" aria-label="Mais ações para ' + esc(m.title) + '">' + icon('more', 20) + '</button></div>';
+  }
+  /** Corpo da tela "Modo TV". m = { status, error, cfg, enabled, hasLink, showLinkField, link, today, save:{state,text}, dirty } */
+  function renderTvBody(m) {
+    if (m.status === 'loading') return '<section class="pro-card"><p class="profile-help" role="status">Carregando configurações…</p></section>';
+    if (m.status === 'error') return '<section class="pro-card"><p class="pro-note" role="alert">' + esc(m.error) + '</p><div class="pro-actions"><button type="button" class="btn btn-outline" data-action="tv-reload">Tentar novamente</button></div></section>';
+    const c = m.cfg, n = c.messages.length;
+    const primary = m.enabled
+      ? (m.hasLink ? '<button type="button" class="btn tv-primary" data-action="tv-open">Abrir Modo TV</button>' : '<button type="button" class="btn tv-primary" data-action="tv-open-here">Abrir neste aparelho</button>')
+      : '<button type="button" class="btn tv-primary" data-action="tv-rotate-do">Ativar Modo TV</button>';
+    const secondary = '<div class="tv-secondary">' + (m.enabled && m.hasLink ? '<button type="button" class="btn btn-outline" data-action="tv-copy">Copiar link</button>' : '') + (m.enabled && !m.hasLink ? '<button type="button" class="btn btn-outline" data-action="tv-rotate-ask">Gerar novo link</button>' : '') + '<button type="button" class="btn btn-outline" data-action="tv-preview">Prévia</button></div>';
+    const manage = m.enabled ? '<details class="pro-more-actions tv-manage"><summary>Gerenciar acesso</summary><div>' + (m.hasLink ? '<button type="button" class="btn btn-outline" data-action="tv-rotate-ask">Gerar novo link</button><p class="profile-help">Um novo link desconecta as TVs atuais.</p>' : '') +
+      '<button type="button" class="btn btn-outline pro-danger" data-action="tv-revoke-ask">Revogar acesso</button></div></details>' : '';
+    const access = '<section class="pro-card tv-access" aria-labelledby="tv-access-h"><h2 class="pro-h2" id="tv-access-h">Acesso</h2>' +
+      '<p class="tv-state"><span class="tv-dot' + (m.enabled ? ' is-on' : '') + '" aria-hidden="true"></span><strong>' + (m.enabled ? 'Modo TV habilitado' : 'Modo TV desativado') + '</strong></p>' +
+      '<p class="profile-help">' + (m.enabled ? 'Existe um link válido. O sistema não detecta se uma TV está conectada neste momento.' : 'Gere um link para exibir a agenda em uma TV ou tablet. O link só permite visualizar.') + '</p>' +
+      (m.enabled && m.hasLink ? '<p class="profile-help">Link guardado somente neste aparelho. Para usar em outra TV ou tablet, copie-o daqui ou gere um novo link.</p>' : '') +
+      (m.enabled && !m.hasLink ? '<p class="profile-help"><strong>Este aparelho não tem o link guardado.</strong> O servidor guarda só uma versão protegida da chave e não consegue mostrar o link de novo. “Abrir neste aparelho” funciona se esta tela já foi autorizada antes. Para conectar outra TV ou tablet, use “Gerar novo link”: <strong>as TVs já conectadas perdem o acesso</strong> e precisam abrir o novo link.</p>' : '') +
+      primary + secondary +
+      (m.showLinkField ? '<label class="profile-help" for="tv-link-field">Copie o link abaixo</label><input id="tv-link-field" class="input" readonly autocomplete="off" value="' + esc(m.link) + '">' : '') + manage + '</section>';
+    const flags = TV_FLAGS.map(f => '<label class="pro-toggle tv-flag"><input type="checkbox" name="' + f[0] + '"' + (c[f[0]] ? ' checked' : '') + '><span>' + esc(f[1]) + (f[2] ? '<small class="profile-help">' + esc(f[2]) + '</small>' : '') + '</span></label>').join('');
+    const custom = '<form id="tv-form" class="pro-card" novalidate><h2 class="pro-h2">Personalização</h2>' +
+      '<div class="field"><label for="tv-name-format">Identificação dos clientes</label><select class="input" id="tv-name-format" name="name_format">' + TV_FORMATS.map(o => '<option value="' + o[0] + '"' + (c.name_format === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('') + '</select><p class="field-hint">A TV nunca mostra telefone, e-mail nem o nome completo.</p></div>' +
+      '<div class="field"><label for="tv-welcome">Mensagem de boas-vindas</label><input class="input" id="tv-welcome" name="welcome_text" maxlength="120" placeholder="Ex.: Bem-vindo!" value="' + esc(c.welcome_text || '') + '"></div>' +
+      '<details class="pro-more-actions"><summary>O que aparece na TV</summary><div>' + flags + '</div></details></form>';
+    const list = n ? c.messages.map((x, i) => tvMessageCard(x, i, m.today)).join('') : '<p class="profile-help">Nenhuma mensagem. Adicione avisos ou promoções; elas alternam sozinhas na TV. Não use dados pessoais de clientes.</p>';
+    const msgs = '<section class="pro-card" aria-labelledby="tv-msgs-h"><div class="tv-msg-head"><h2 class="pro-h2" id="tv-msgs-h">Mensagens e promoções</h2><span class="tv-count" aria-label="' + n + ' de 6 mensagens">' + n + '/6</span></div>' + list +
+      '<button type="button" class="btn btn-outline tv-add" data-action="tv-msg-new"' + (n >= 6 ? ' disabled' : '') + '>+ Adicionar mensagem</button>' + (n >= 6 ? '<p class="profile-help">Limite de 6 mensagens atingido.</p>' : '') + '</section>';
+    const save = '<div class="pro-actions tv-save"><button type="button" class="btn tv-primary" data-action="tv-save"' + (m.save.state === 'saving' ? ' disabled aria-busy="true"' : '') + '>' + (m.save.state === 'saving' ? 'Salvando…' : 'Salvar configurações') + '</button></div>' +
+      '<p id="tv-save-status" class="tv-save-status" role="status" data-k="' + esc(m.save.state === 'idle' && m.dirty ? 'dirty' : m.save.state) + '">' + esc(m.save.state === 'idle' ? (m.dirty ? 'Alterações não salvas.' : '') : m.save.text) + '</p>';
+    return access + custom + msgs + save;
+  }
+  function renderTv(s) { return pageHead(TITLES.tv, 'tv', s) + '<div id="tv-root" class="tv-settings"></div>'; }
+
+  /* ---------- Comunicados ---------- */
+  function annRow(item) {
+    const meta = ANN_TYPES[item.type] || ANN_TYPES.informative;
+    return '<button type="button" class="pro-row pro-ann-row' + (item.read ? '' : ' is-unread') + '" data-action="ann-open" data-id="' + esc(item.id) + '"><span class="pro-ico" aria-hidden="true">' + icon(meta[1], 18) + '</span><span class="pro-row-main"><strong>' + esc(item.title) + '</strong><small>' + esc(meta[0]) + ' · ' + esc(shortDay(item.published_at)) + ' · ' + (item.read ? 'Lido' : 'Não lido') + '</small></span><span class="pro-chev" aria-hidden="true">' + icon('right', 18) + '</span></button>';
+  }
+  function renderAnnouncements(s) {
+    const ann = s.ann || {}, filter = ann.filter || 'all', unread = Number(ann.unreadCount) || 0;
+    const chips = '<div class="pro-chips" role="group" aria-label="Filtrar comunicados"><button type="button" class="pro-chip" data-action="ann-filter" data-filter="all" aria-pressed="' + (filter === 'all') + '">Todos</button><button type="button" class="pro-chip" data-action="ann-filter" data-filter="unread" aria-pressed="' + (filter === 'unread') + '">Não lidos' + (unread ? ' (' + unread + ')' : '') + '</button></div>';
+    let body;
+    if (ann.loading && !(ann.items || []).length) body = loadingCard('Carregando comunicados…');
+    else if (ann.error && !(ann.items || []).length) body = errorCard(ann.error);
+    else if (!(ann.items || []).length) body = '<p class="pro-empty">' + (filter === 'unread' ? 'Você não tem comunicados não lidos.' : 'Nenhum comunicado no momento.') + '</p>';
+    else body = '<div class="pro-list">' + ann.items.map(annRow).join('') + '</div>' + (ann.page < ann.totalPages ? '<button type="button" class="btn btn-outline pro-block-btn" data-action="ann-more"' + (ann.loading ? ' disabled' : '') + '>' + (ann.loading ? 'Carregando…' : 'Carregar mais') + '</button>' : '') + (ann.error ? '<p class="pro-note" role="alert">' + esc(ann.error) + '</p>' : '');
+    return pageHead(TITLES.announcements, 'announcements', s) + chips + body;
+  }
+  function safeCta(url) { return typeof url === 'string' && /^https:\/\/[^\s/]+\.[^\s]*$/i.test(url) && !/^https:\/\/[^/]*@/.test(url) ? url : ''; }
+  function renderAnnouncement(s) {
+    const d = s.annDetail || {};
+    if (d.loading && !d.data) return pageHead(TITLES.announcement, 'announcement', s) + loadingCard();
+    if (d.error && !d.data) return pageHead(TITLES.announcement, 'announcement', s) + errorCard(d.error, false);
+    const a = d.data;
+    if (!a) return pageHead(TITLES.announcement, 'announcement', s) + errorCard('Comunicado não encontrado.', false);
+    const meta = ANN_TYPES[a.type] || ANN_TYPES.informative, cta = safeCta(a.cta_url);
+    const paragraphs = String(a.body || '').split(/\n{2,}/).map(p => '<p>' + esc(p).replace(/\n/g, '<br>') + '</p>').join('');
+    return pageHead(TITLES.announcement, 'announcement', s) + '<article class="pro-card pro-ann-detail"><p class="pro-muted">' + esc(meta[0]) + ' · ' + esc(formatDateBr(a.published_at)) + '</p><h2>' + esc(a.title) + '</h2><div class="pro-ann-body">' + paragraphs + '</div>' +
+      (cta ? '<a class="btn pro-cta" href="' + esc(cta) + '" target="_blank" rel="noopener noreferrer">' + esc(a.cta_label || 'Abrir link') + '</a>' : '') +
+      (d.readError ? '<p class="pro-note" role="alert">Não foi possível registrar a leitura. <button type="button" class="pro-link" data-action="ann-read-retry">Tentar novamente</button></p>' : '') + '</article>';
+  }
+
+  /* ---------- Roteamento de conteúdo ---------- */
+  function renderContent(s) {
+    const tab = s.adminTab || 'overview';
+    if (tab === 'analytics') return AnalyticsUI.render(s);
+    if (tab === 'reviews') return renderReviews(s);
+    if (tab === 'agenda') return renderAgenda(s);
+    if (tab === 'announcements') return renderAnnouncements(s);
+    if (tab === 'announcement') return renderAnnouncement(s);
+    if (tab === 'more') return renderMore(s);
+    if (tab === 'profile') return pageHead(TITLES.profile, 'profile', s) + ProfileUI.render(s.user || {});
+    if (tab === 'tv') return renderTv(s);
+    if (tab === 'advertising') return renderAdvertising(s);
+    if (tab === 'subscription') return renderSubscription(s);
+    if (s.adminLoading && !s.adminHasData) return loadingCard('Carregando informações…');
+    if (s.adminError && !s.adminHasData) return errorCard(s.adminError);
+    if (tab === 'services') return renderServices(s);
+    if (tab === 'review') return renderReview(s);
+    if (tab === 'history') return renderHistory(s);
+    if (tab === 'hours') return renderHours(s);
+    if (tab === 'blocks') return renderBlocks(s);
+    if (tab === 'rules') return renderRules(s);
+    if (tab === 'team') return renderTeam(s);
+    return renderHome(s);
+  }
+
+  /* ---------- Folhas (modal) ---------- */
+  function findAppt(s, id) {
+    const pools = [(s.agenda || {}).appointments, (s.review || {}).items, (s.history || {}).items, (s.todayAgenda || {}).appointments];
+    for (const pool of pools) { const hit = (pool || []).find(a => a.appointment_id === id); if (hit) return hit; }
+    return null;
+  }
+  const sheetHead = (title) => '<div class="cx-sheet-head"><h2 id="sheet-title">' + esc(title) + '</h2><button type="button" class="cx-iconbtn" data-action="close-modal" aria-label="Fechar">' + icon('close', 20) + '</button></div>';
+  const sheetError = m => '<p class="cx-error pro-sheet-error" id="pro-sheet-error" role="alert"' + (m ? '' : ' hidden') + '>' + esc(m || '') + '</p>';
+  const dl = pairs => '<dl class="cx-dl">' + pairs.filter(Boolean).map(p => '<dt>' + esc(p[0]) + '</dt><dd>' + p[1] + '</dd>').join('') + '</dl>';
+  function apptHeadline(a) {
+    const kind = a.needs_result ? 'review' : a.status;
+    return '<div class="pro-sheet-title"><strong>' + esc(a.customer_name || 'Cliente') + '</strong><span class="pro-status st-' + esc(kind) + '">' + esc(a.needs_result && a.status !== 'expired' ? 'A revisar' : (UI.STATUS_LABELS[a.status] || a.status)) + '</span></div>';
+  }
+  function apptFacts(a) {
+    const mins = UI.durationBetween(a.start_time, a.end_time);
+    const rec = a.status !== 'completed' ? 'Não aplicável' : a.payment ? esc('R$ ' + String(a.payment.amount).replace('.', ',')) + ' · ' + esc({ pix: 'Pix', cash: 'Dinheiro', card: 'Cartão', other: 'Outro' }[a.payment.method] || a.payment.method) + ' · ' + esc(formatDateBr(a.payment.date)) : a.payment_state === 'pending' ? 'Pendente' : 'Não registrado';
+    const phone = a.customer_phone ? '<a class="cx-link" style="padding:0" href="tel:' + esc(String(a.customer_phone).replace(/[^\d+]/g, '')) + '">' + esc(a.customer_phone) + '</a>' : '';
+    return dl([['Data', esc(capitalize(formatDateLong(a.appointment_date))) + ' · ' + range(a)], ['Serviço', esc(a.service_name || 'Serviço') + (mins ? ' · ' + mins + ' minutos' : '')], ['Valor contratado', esc(priceText(a.service_price))], phone ? ['Contato do cliente', phone] : null, ['Recebimento', rec]]);
+  }
+  function renderApptSheet(s, m) {
+    const a = findAppt(s, m.id);
+    if (!a) return sheetHead('Atendimento') + '<p class="pro-muted">Este atendimento não está mais na lista. Atualize a agenda.</p><div class="cx-sheet-actions"><button type="button" class="btn btn-outline" data-action="close-modal">Fechar</button></div>';
+    if (m.confirm) {
+      const cancel = m.confirm === 'cancelled';
+      return sheetHead(cancel ? 'Cancelar atendimento?' : 'Registrar ausência?') + apptHeadline(a) + apptFacts(a) +
+        '<p class="cx-note" style="margin:0 0 4px">' + (cancel ? 'O horário volta a ficar disponível para outros clientes. Esta ação não pode ser desfeita.' : 'Confirma que o cliente não compareceu? Esta ação não pode ser desfeita.') + '</p>' + sheetError(m.error) +
+        '<div class="cx-sheet-actions"><button type="button" class="btn btn-danger" data-action="appt-do" data-status="' + esc(m.confirm) + '"' + (m.busy ? ' disabled aria-busy="true"' : '') + '>' + (m.busy ? 'Aguarde…' : cancel ? 'Sim, cancelar' : 'Sim, não compareceu') + '</button><button type="button" class="btn btn-outline" data-action="appt-back"' + (m.busy ? ' disabled' : '') + '>Voltar</button></div>';
+    }
+    const ended = !!a.can_mark_no_show, started = !!a.started || a.status === 'expired' || ended;
+    let primary = '', others = [];
+    if (a.status === 'scheduled') { primary = '<button type="button" class="btn" data-action="appt-do" data-status="confirmed">Confirmar atendimento</button>'; if (started) others.push(['appt-complete', 'Concluir atendimento']); }
+    else if (a.status === 'confirmed') { if (started) primary = '<button type="button" class="btn" data-action="appt-complete">Concluir atendimento</button>'; }
+    else if (a.status === 'expired') primary = '<button type="button" class="btn" data-action="appt-complete">Concluir atendimento</button>';
+    else if (a.status === 'completed' && !a.payment) primary = '<button type="button" class="btn" data-action="appt-pay">Registrar recebimento</button>';
+    if (a.status === 'expired' || ended && ACTIVE.includes(a.status)) { if (!primary) primary = '<button type="button" class="btn" data-action="appt-complete">Concluir atendimento</button>'; others.push(['appt-ask', 'Registrar ausência', 'no_show']); }
+    if (ACTIVE.includes(a.status)) others.push(['appt-ask', 'Cancelar atendimento', 'cancelled']);
+    const extra = others.length ? '<details class="pro-more-actions"><summary>Outras ações</summary><div>' + others.map(o => '<button type="button" class="btn btn-outline" data-action="' + o[0] + '"' + (o[2] ? ' data-status="' + o[2] + '"' : '') + '>' + o[1] + '</button>').join('') + '</div></details>' : '';
+    return sheetHead('Atendimento') + apptHeadline(a) + apptFacts(a) + sheetError(m.error) + '<div class="cx-sheet-actions">' + primary + extra + '</div>';
+  }
+  function renderCompleteSheet(s, m) {
+    const a = findAppt(s, m.id);
+    if (!a) return sheetHead('Concluir atendimento') + '<p class="pro-muted">Atendimento não encontrado. Atualize a agenda.</p><div class="cx-sheet-actions"><button type="button" class="btn btn-outline" data-action="close-modal">Fechar</button></div>';
+    const paid = a.status === 'completed', today = todayOf(s), d = m.draft || {};
+    const amount = d.amount !== undefined ? d.amount : priceInput(a.service_price);
+    const methods = [['pix', 'Pix'], ['cash', 'Dinheiro'], ['card', 'Cartão'], ['other', 'Outro']];
+    const busy = m.busy ? ' disabled aria-busy="true"' : '';
+    return sheetHead(paid ? 'Registrar recebimento' : 'Concluir atendimento') + '<p class="pro-muted" style="margin:0 0 8px">' + esc(a.customer_name || 'Cliente') + ' · ' + esc(a.service_name || 'Serviço') + '</p>' +
+      (m.partial ? '<p class="pro-note" role="status">Atendimento concluído. O recebimento ainda não foi registrado.</p>' : '') +
+      '<p class="pro-muted" style="margin:0 0 8px">Valor contratado: <strong>' + esc(priceText(a.service_price)) + '</strong></p>' +
+      '<form id="form-pro-complete" class="pro-form" data-id="' + esc(a.appointment_id) + '" novalidate>' +
+      '<div class="field"><label for="pay-amount">Valor recebido (R$)</label><input class="input" id="pay-amount" name="amount" inputmode="decimal" maxlength="8" autocomplete="off" value="' + esc(amount) + '"></div>' +
+      '<fieldset class="pro-methods"><legend>Forma de pagamento</legend>' + methods.map(x => '<label class="pro-method"><input type="radio" name="method" value="' + x[0] + '"' + (d.method === x[0] ? ' checked' : '') + '><span>' + x[1] + '</span></label>').join('') + '</fieldset>' +
+      '<div class="field"><label for="pay-date">Data do recebimento</label><input class="input" id="pay-date" name="date" type="date" max="' + esc(today) + '" value="' + esc(d.date || today) + '"></div>' + sheetError(m.error) +
+      '<div class="cx-sheet-actions"><button type="submit" class="btn"' + busy + '>' + (m.busy ? 'Salvando…' : paid ? 'Registrar recebimento' : 'Concluir e registrar pagamento') + '</button>' +
+      (paid ? '<button type="button" class="btn btn-outline" data-action="pro-pay-pending"' + busy + '>Marcar como pendente</button>' : '<button type="button" class="btn btn-outline" data-action="complete-no-payment"' + busy + '>Concluir sem registrar pagamento</button>') +
+      '<button type="button" class="cx-link" data-action="appt-back"' + busy + '>Voltar</button></div></form>';
+  }
+  function renderServiceSheet(s, m) {
+    const list = (s.scheduleConfig && s.scheduleConfig.services) || [], svc = m.id ? list.find(x => x.id === m.id) : null;
+    if (m.id && !svc) return sheetHead('Editar serviço') + '<p class="pro-muted">Serviço não encontrado. Atualize a lista.</p><div class="cx-sheet-actions"><button type="button" class="btn btn-outline" data-action="close-modal">Fechar</button></div>';
+    const d = m.draft, cur = svc || { enabled: true, duration: 30 }, busy = m.busy ? ' disabled aria-busy="true"' : '';
+    const v = d || { name: cur.name || '', price: priceInput(cur.price), duration: cur.duration || 30, enabled: cur.enabled !== false, category: cur.category_name || '', audience: [] };
+    if (m.confirmArchive) return sheetHead('Arquivar serviço?') + '<p class="pro-muted">“' + esc(svc.name) + '” deixa de aparecer para clientes e para a IA. Agendamentos e recebimentos anteriores continuam preservados.</p>' + sheetError(m.error) +
+      '<div class="cx-sheet-actions"><button type="button" class="btn btn-danger" data-action="svc-archive-do"' + busy + '>' + (m.busy ? 'Arquivando…' : 'Sim, arquivar') + '</button><button type="button" class="btn btn-outline" data-action="svc-back"' + busy + '>Voltar</button></div>';
+    const idx = svc ? list.findIndex(x => x.id === svc.id) : -1;
+    return sheetHead(svc ? 'Editar serviço' : 'Novo serviço') + '<form id="form-pro-service" class="pro-form" data-id="' + esc(svc ? svc.id : '') + '" data-revision="' + esc(svc ? svc.updated_at || '' : '') + '" novalidate>' +
+      '<div class="field"><label for="svc-name">Nome</label><input class="input" id="svc-name" name="service-name" maxlength="60" required value="' + esc(v.name) + '"></div>' +
+      '<div class="pro-two"><div class="field"><label for="svc-price">Preço (R$)</label><input class="input" id="svc-price" name="service-price" inputmode="decimal" maxlength="8" placeholder="Não informado" value="' + esc(v.price) + '"></div>' +
+      '<div class="field"><label for="svc-duration">Duração (minutos)</label><input class="input" id="svc-duration" name="service-duration" type="number" inputmode="numeric" min="10" max="240" required value="' + esc(v.duration) + '"></div></div>' +
+      renderAudience(cur, d) +
+      '<label class="pro-toggle"><input type="checkbox" name="service-enabled"' + (v.enabled ? ' checked' : '') + '><span>Disponível para agendamento</span></label>' +
+      '<details class="pro-more-actions"><summary>Configurações adicionais</summary><div><div class="field"><label for="svc-cat">Categoria (opcional)</label><input class="input" id="svc-cat" name="service-category" maxlength="60" placeholder="Ex.: Cortes" value="' + esc(v.category) + '"></div></div></details>' + sheetError(m.error) +
+      '<div class="cx-sheet-actions"><button type="submit" class="btn"' + busy + '>' + (m.busy ? 'Salvando…' : svc ? 'Salvar alterações' : 'Criar serviço') + '</button>' +
+      (svc ? '<div class="pro-inline-actions"><button type="button" class="cx-link" data-action="svc-move" data-dir="up"' + (idx <= 0 ? ' disabled' : '') + busy + '>Subir na lista</button><button type="button" class="cx-link" data-action="svc-move" data-dir="down"' + (idx >= list.length - 1 ? ' disabled' : '') + busy + '>Descer na lista</button><button type="button" class="cx-link pro-danger" data-action="svc-archive-ask"' + busy + '>Arquivar</button></div>' : '') + '</div></form>';
+  }
+  function renderDaySheet(s, m) {
+    const r = hoursByDay(s)[m.weekday] || {}, d = m.draft || {}, name = WEEKDAYS_FULL[m.weekday] + (m.weekday >= 1 && m.weekday <= 5 ? '-feira' : '');
+    const val = (k, def) => esc(d[k] !== undefined ? d[k] : (r[k] || def || '')), busy = m.busy ? ' disabled aria-busy="true"' : '';
+    const open = d.enabled !== undefined ? d.enabled : isOpen(r);
+    return sheetHead('Editar ' + name.toLowerCase()) + '<form id="form-pro-day" class="pro-form" data-weekday="' + m.weekday + '" novalidate>' +
+      '<label class="pro-toggle"><input type="checkbox" name="enabled"' + (open ? ' checked' : '') + '><span>Atendimento nesse dia</span></label>' +
+      '<div class="pro-two"><div class="field"><label for="day-open">Abertura</label><input class="input" id="day-open" type="time" name="start_time" value="' + val('start_time', '08:00') + '"></div><div class="field"><label for="day-close">Encerramento</label><input class="input" id="day-close" type="time" name="end_time" value="' + val('end_time', '18:00') + '"></div></div>' +
+      '<div class="pro-two"><div class="field"><label for="day-bs">Intervalo — início</label><input class="input" id="day-bs" type="time" name="break_start" value="' + val('break_start') + '"></div><div class="field"><label for="day-be">Intervalo — fim</label><input class="input" id="day-be" type="time" name="break_end" value="' + val('break_end') + '"></div></div>' +
+      '<details class="pro-more-actions"><summary>Configurações adicionais</summary><div><div class="pro-two"><div class="field"><label for="day-dur">Duração padrão (min)</label><input class="input" id="day-dur" type="number" inputmode="numeric" min="10" max="240" name="appointment_duration" value="' + val('appointment_duration', '30') + '"></div><div class="field"><label for="day-buf">Intervalo extra (min)</label><input class="input" id="day-buf" type="number" inputmode="numeric" min="0" max="60" name="buffer_minutes" value="' + val('buffer_minutes', '0') + '"></div></div><p class="field-hint">A duração de cada serviço vale; este valor só é usado quando não há serviços cadastrados.</p></div></details>' + sheetError(m.error) +
+      '<div class="cx-sheet-actions"><button type="submit" class="btn"' + busy + '>' + (m.busy ? 'Salvando…' : 'Salvar') + '</button><button type="button" class="btn btn-outline" data-action="hours-copy" data-weekday="' + m.weekday + '"' + busy + '>Copiar para outros dias</button></div></form>';
+  }
+  function copyPreview(s, source, targets) {
+    const r = hoursByDay(s)[source] || {};
+    if (!targets.length) return '<p class="pro-muted">Escolha os dias que receberão este horário.</p>';
+    return '<p class="pro-note" role="status">Serão alterados: <strong>' + targets.map(d => esc(WEEKDAYS_FULL[d])).join(', ') + '</strong>.<br>Novo horário: ' + (isOpen(r) ? esc(daySummary(r)) : 'Fechado') + '. Duração e intervalo extra de cada dia são mantidos.</p>';
+  }
+  function renderCopySheet(s, m) {
+    const source = m.source, picked = m.targets || [], busy = m.busy ? ' disabled aria-busy="true"' : '';
+    return sheetHead('Aplicar mesmo horário') + '<form id="form-pro-copy" class="pro-form" novalidate><div class="field"><label for="copy-source">Copiar o horário de</label><select class="input" id="copy-source" name="source">' + DAY_ORDER.map(d => '<option value="' + d + '"' + (d === source ? ' selected' : '') + '>' + esc(WEEKDAYS_FULL[d]) + ' (' + esc(daySummary(hoursByDay(s)[d])) + ')</option>').join('') + '</select></div>' +
+      '<fieldset class="pro-methods"><legend>Aplicar nos dias</legend>' + DAY_ORDER.filter(d => d !== source).map(d => '<label class="pro-method"><input type="checkbox" name="target" value="' + d + '"' + (picked.includes(d) ? ' checked' : '') + '><span>' + esc(WEEKDAYS_FULL[d].slice(0, 3)) + '</span></label>').join('') + '</fieldset>' +
+      '<div id="copy-preview">' + copyPreview(s, source, picked) + '</div>' + sheetError(m.error) +
+      '<div class="cx-sheet-actions"><button type="submit" class="btn"' + busy + (picked.length ? '' : ' disabled') + '>' + (m.busy ? 'Aplicando…' : 'Aplicar horário') + '</button><button type="button" class="btn btn-outline" data-action="close-modal"' + busy + '>Cancelar</button></div></form>';
+  }
+  function renderBlockSheet(s, m) {
+    const d = m.draft || {}, today = todayOf(s), busy = m.busy ? ' disabled aria-busy="true"' : '', type = d.type || 'closed_day';
+    return sheetHead('Novo bloqueio') + '<form id="form-pro-block" class="pro-form" novalidate><div class="field"><label for="blk-type">Tipo</label><select class="input" id="blk-type" name="type">' + Object.keys(EXC_TYPES).map(k => '<option value="' + k + '"' + (type === k ? ' selected' : '') + '>' + EXC_TYPES[k] + '</option>').join('') + '</select></div>' +
+      '<div class="field"><label for="blk-date">Data</label><input class="input" id="blk-date" type="date" name="date" min="' + esc(today) + '" value="' + esc(d.date || '') + '"></div>' +
+      '<div class="pro-two" data-block-times' + (type === 'closed_day' ? ' hidden' : '') + '><div class="field"><label for="blk-start">Início</label><input class="input" id="blk-start" type="time" name="start_time" value="' + esc(d.start_time || '') + '"></div><div class="field"><label for="blk-end">Fim</label><input class="input" id="blk-end" type="time" name="end_time" value="' + esc(d.end_time || '') + '"></div></div>' +
+      '<div class="field"><label for="blk-reason">Motivo (opcional)</label><input class="input" id="blk-reason" name="reason" maxlength="120" placeholder="Folga, compromisso…" value="' + esc(d.reason || '') + '"></div>' + sheetError(m.error) +
+      '<div class="cx-sheet-actions"><button type="submit" class="btn"' + busy + '>' + (m.busy ? 'Salvando…' : 'Adicionar bloqueio') + '</button></div></form>';
+  }
+  function renderConfirmSheet(s, m) {
+    const busy = m.busy ? ' disabled aria-busy="true"' : '';
+    return sheetHead(m.title) + '<p class="pro-muted">' + esc(m.text) + '</p>' + sheetError(m.error) + '<div class="cx-sheet-actions"><button type="button" class="btn btn-danger" data-action="' + esc(m.action) + '" data-id="' + esc(m.id || '') + '"' + busy + '>' + esc(m.busy ? 'Aguarde…' : m.confirmLabel) + '</button><button type="button" class="btn btn-outline" data-action="close-modal"' + busy + '>Cancelar</button></div>';
+  }
+  function renderTvMessageSheet(s, m) {
+    const d = m.draft || {}, busy = m.busy ? ' disabled aria-busy="true"' : '', isNew = m.index < 0;
+    return sheetHead(isNew ? 'Nova mensagem' : 'Editar mensagem') + '<form id="form-tv-msg" class="pro-form" novalidate>' +
+      '<div class="field"><label for="tvm-title">Título</label><input class="input" id="tvm-title" name="title" maxlength="60" required autocomplete="off" value="' + esc(d.title || '') + '"></div>' +
+      '<div class="field"><label for="tvm-content">Texto (opcional)</label><textarea class="input" id="tvm-content" name="content" maxlength="220" rows="3">' + esc(d.content || '') + '</textarea><p class="field-hint">Até 220 caracteres. Só texto: não é interpretado como HTML.</p></div>' +
+      '<div class="pro-two"><div class="field"><label for="tvm-kind">Tipo</label><select class="input" id="tvm-kind" name="kind"><option value="promo"' + (d.kind === 'notice' ? '' : ' selected') + '>Promoção</option><option value="notice"' + (d.kind === 'notice' ? ' selected' : '') + '>Aviso</option></select></div>' +
+      '<div class="field"><label for="tvm-priority">Prioridade</label><select class="input" id="tvm-priority" name="priority">' + [[3, 'Alta'], [2, 'Normal'], [1, 'Baixa']].map(o => '<option value="' + o[0] + '"' + (Number(d.priority || 2) === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></div></div>' +
+      '<div class="pro-two"><div class="field"><label for="tvm-start">Exibir a partir de</label><input class="input" id="tvm-start" type="date" name="starts_on" value="' + esc(d.starts_on || '') + '"></div>' +
+      '<div class="field"><label for="tvm-end">Exibir até</label><input class="input" id="tvm-end" type="date" name="ends_on" value="' + esc(d.ends_on || '') + '"></div></div>' +
+      '<label class="pro-toggle"><input type="checkbox" name="active"' + (d.active === false ? '' : ' checked') + '><span>Ativa</span></label>' + sheetError(m.error) +
+      '<div class="cx-sheet-actions"><button type="submit" class="btn"' + busy + '>' + (isNew ? 'Adicionar mensagem' : 'Salvar mensagem') + '</button><button type="button" class="btn btn-outline" data-action="close-modal">Cancelar</button></div>' +
+      '<p class="profile-help">A mensagem só vai para a TV depois de tocar em “Salvar configurações”.</p></form>';
+  }
+  function renderTvMenuSheet(s, m) {
+    const cfg = (s.tvCfg && s.tvCfg()) || { messages: [] }, msg = cfg.messages[m.index];
+    if (!msg) return sheetHead('Mensagem') + '<p class="pro-muted">Mensagem não encontrada.</p><div class="cx-sheet-actions"><button type="button" class="btn btn-outline" data-action="close-modal">Fechar</button></div>';
+    return sheetHead(msg.title) + '<div class="cx-sheet-actions"><button type="button" class="btn btn-outline" data-action="tv-msg-edit" data-index="' + m.index + '">Editar</button>' +
+      '<button type="button" class="btn btn-outline" data-action="tv-msg-toggle" data-index="' + m.index + '">' + (msg.active === false ? 'Ativar' : 'Desativar') + '</button>' +
+      '<button type="button" class="btn btn-outline pro-danger" data-action="tv-msg-remove-ask" data-index="' + m.index + '">Remover</button></div>';
+  }
+  function renderTvPreviewSheet() {
+    return sheetHead('Prévia da TV') + '<div class="tv-preview-frame"><div id="tv-preview"></div></div>' +
+      '<p class="profile-help" role="note"><strong>Dados ilustrativos.</strong> Nomes e horários são exemplos; a prévia usa as configurações em edição, mesmo as ainda não salvas. Nada é gravado e nenhuma consulta é feita.</p>' +
+      '<div class="cx-sheet-actions"><button type="button" class="btn btn-outline" data-action="tv-preview-next">Próxima mensagem</button><button type="button" class="btn btn-outline" data-action="tv-preview-fs">Tela cheia</button><button type="button" class="btn" data-action="close-modal">Fechar</button></div>';
+  }
+  function renderSheet(s) {
+    const m = s.modal || {};
+    switch (m.kind) {
+      case 'appt': return renderApptSheet(s, m);
+      case 'complete': return renderCompleteSheet(s, m);
+      case 'service': return renderServiceSheet(s, m);
+      case 'day': return renderDaySheet(s, m);
+      case 'copy': return renderCopySheet(s, m);
+      case 'block': return renderBlockSheet(s, m);
+      case 'confirm': return renderConfirmSheet(s, m);
+      case 'tvmsg': return renderTvMessageSheet(s, m);
+      case 'tvmsg-menu': return renderTvMenuSheet(s, m);
+      case 'tvpreview': return renderTvPreviewSheet(s, m);
+      default: return '';
+    }
+  }
+
+  return { NAV, ROUTES, isRoute, groupOf, parentOf, weekStart, copyPreview, renderHeader, renderNav, renderStatusSlot, renderPanel, renderContent, renderSheet, findAppt, renderTvBody, TV_FLAGS, scoreTone, reviewDistribution, reviewInsights };
+})();
+</script>

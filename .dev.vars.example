@@ -1,0 +1,6 @@
+# Copie para .dev.vars (arquivo ignorado pelo Git/clasp) para desenvolvimento LOCAL. Valores FALSOS, só para exemplo.
+# `npm run dev` gera estes valores sozinho e sobe um backend simulado: você não precisa criar este arquivo para isso.
+APP_ENVIRONMENT=local
+GAS_API_URL=http://127.0.0.1:8788/macros/s/AKfycbx_local_simulated_deployment_id_0123456789/exec
+GAS_API_KEY_ID=local1
+GAS_API_SIGNING_SECRET=troque-este-segredo-local-0123456789abcdef0123456789

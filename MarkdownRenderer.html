@@ -1,0 +1,65 @@
+<script>
+/** Only fixed HTML elements are emitted. The lexer never renders untrusted HTML. */
+const MarkdownRenderer = (() => {
+  const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const text = value => escape(String(value ?? '').replace(/&(amp|lt|gt|quot|#39|#x27);/gi, (_, entity) => ({amp:'&',lt:'<',gt:'>',quot:'"','#39':"'",'#x27':"'"}[entity.toLowerCase()])));
+  /** Same policy as the server (AiGuard): https only, no credentials, public dotted host, never an IP or an internal name. */
+  const hostAllowed = host => /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/.test(host) && !/^\d+(?:\.\d+)+$/.test(host) &&
+    !/(?:^|\.)(?:localhost|local|internal|lan|home|corp|test|invalid|example)$/.test(host) && host.indexOf('xn--') < 0;
+  function safeLink(value) {
+    try {
+      const raw = String(value).trim();
+      if (!raw || raw.length > 800 || /[\s\u0000-\u001f\u007f<>"`\\]/.test(raw)) return '';
+      const url = new URL(raw);
+      return url.protocol === 'https:' && !url.username && !url.password && (!url.port || url.port === '443') && hostAllowed(url.hostname.toLowerCase()) ? url.href : '';
+    } catch (_) {return '';}
+  }
+  /** A label that shows one address while linking to another is rendered as plain text. */
+  function deceptive(label, href) {
+    const shown = String(label || '').toLowerCase().match(/(?:https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})/);
+    if (!shown) return false;
+    try {const host = new URL(href).hostname.toLowerCase();return shown[1] !== host && !host.endsWith('.' + shown[1]);} catch (_) {return true;}
+  }
+  function safeImageUrl(value) {
+    const raw = String(value ?? '').trim();
+    if (!raw || raw.length > 2048) return '';
+    try {const url = new URL(raw);return url.protocol === 'https:' && !url.username && !url.password && /\.[a-z]{2,}$/i.test(url.hostname) ? url.href : '';}
+    catch (_) {return '';}
+  }
+  function render(value) {
+    const source = String(value ?? '').slice(0, 6000);
+    let budget = 1500;
+    function tokens(items, depth=0) {
+      if (depth > 20) throw new Error('Markdown depth');
+      return (items || []).map(t => {
+        if (--budget < 0) throw new Error('Markdown size');
+        const children = () => t.tokens ? tokens(t.tokens, depth+1) : text(t.text);
+        switch (t.type) {
+          case 'space': return '';
+          case 'paragraph': return '<p>'+children()+'</p>';
+          case 'heading': {const h=Math.min(6,Math.max(3,Number(t.depth)+2||3));return '<h'+h+'>'+children()+'</h'+h+'>';}
+          case 'text': case 'escape': return children();
+          case 'strong': return '<strong>'+children()+'</strong>';
+          case 'em': return '<em>'+children()+'</em>';
+          case 'del': return '<del>'+children()+'</del>';
+          case 'br': return '<br>';
+          case 'hr': return '<hr>';
+          case 'blockquote': return '<blockquote>'+children()+'</blockquote>';
+          case 'codespan': return '<code>'+text(t.text)+'</code>';
+          case 'code': return '<pre><code>'+escape(t.text)+'</code></pre>';
+          case 'html': return escape(t.raw);
+          case 'image': return text(t.text);
+          case 'link': {const href=safeLink(t.href);return href&&!deceptive(t.text,href)?'<a href="'+escape(href)+'" target="_blank" rel="noopener noreferrer">'+children()+'</a>':children();}
+          case 'list': {const tag=t.ordered?'ol':'ul', start=Number(t.start);return '<'+tag+(t.ordered&&Number.isSafeInteger(start)&&start>0&&start<100000?' start="'+start+'"':'')+'>'+tokens(t.items,depth+1)+'</'+tag+'>';}
+          case 'list_item': return '<li>'+children()+'</li>';
+          case 'table': {const row=(cells,tag)=>'<tr>'+cells.map(cell=>'<'+tag+'>'+tokens(cell.tokens,depth+1)+'</'+tag+'>').join('')+'</tr>';return '<div class="markdown-table" tabindex="0" role="region" aria-label="Tabela"><table><thead>'+row(t.header,'th')+'</thead><tbody>'+t.rows.map(c=>row(c,'td')).join('')+'</tbody></table></div>';}
+          default: return escape(t.raw ?? t.text);
+        }
+      }).join('');
+    }
+    try {return '<div class="markdown-body">'+tokens(marked.lexer(source,{gfm:true,breaks:true}))+'</div>';}
+    catch (_) {return '<div class="markdown-body markdown-plain">'+escape(source)+'</div>';}
+  }
+  return {render, safeImageUrl, safeLink};
+})();
+</script>

@@ -1,0 +1,107 @@
+name: Agendar_corte — testes e publicação controlada
+
+# CI roda em todo PR e push. A PUBLICAÇÃO (CD) NUNCA é automática:
+# só acontece por execução manual (workflow_dispatch), com a confirmação digitada
+# e aprovação do ambiente protegido "production" (configure revisores obrigatórios em
+# Settings → Environments → production).
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Digite PUBLICAR para enviar o código ao Apps Script e atualizar a implantação existente'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Verificar manifesto do Apps Script
+        # O manifesto oficial deve vir do projeto real (clasp pull) — nunca é inventado aqui.
+        run: |
+          if [ ! -f appsscript.json ]; then
+            echo "::warning::appsscript.json ausente neste repositório. Os testes seguem, mas a publicação será bloqueada até que o manifesto oficial seja versionado (clasp pull)."
+          else
+            node -e "JSON.parse(require('fs').readFileSync('appsscript.json','utf8'))"
+          fi
+
+      - name: Testes unitários e de integração (simulados)
+        run: npm test
+
+      - name: Testes de navegador (Chrome do runner)
+        run: npm run test:browser
+
+  publish:
+    # Preparado, porém manual: exige execução manual + confirmação digitada + aprovação do ambiente "production".
+    needs: test
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.publish == 'PUBLICAR'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    concurrency:
+      group: apps-script-production
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Exigir manifesto oficial
+        run: |
+          test -f appsscript.json || { echo "::error::appsscript.json ausente. Recupere o manifesto oficial com 'clasp pull' antes de publicar."; exit 1; }
+          node -e "JSON.parse(require('fs').readFileSync('appsscript.json','utf8'))"
+
+      - name: Configurar credenciais
+        # Segredos ficam apenas no ambiente "production"; nunca são impressos nem versionados.
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          CLASP_JSON: ${{ secrets.CLASP_JSON }}
+        run: |
+          umask 077
+          test -n "$CLASPRC_JSON" && test -n "$CLASP_JSON" || { echo "::error::Segredos CLASPRC_JSON/CLASP_JSON não configurados no ambiente production."; exit 1; }
+          printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
+          printf '%s' "$CLASP_JSON" > .clasp.json
+
+      - name: Sincronizar arquivos
+        run: npx clasp push --force
+
+      - name: Atualizar a implantação existente (mantém a URL publicada)
+        env:
+          DEPLOYMENT_ID: ${{ secrets.DEPLOYMENT_ID }}
+        run: |
+          test -n "$DEPLOYMENT_ID" || { echo "::error::DEPLOYMENT_ID ausente."; exit 1; }
+          npx clasp update-deployment "$DEPLOYMENT_ID" --description "Release ${GITHUB_SHA::7}"
+
+      - name: Remover credenciais
+        if: always()
+        run: rm -f ~/.clasprc.json .clasp.json

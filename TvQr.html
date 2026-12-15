@@ -1,0 +1,189 @@
+<script>
+/**
+ * TvQr.html — gerador de QR Code local (modo byte, correção M, versões 1–10, até 213 bytes UTF-8). Sem rede, sem dependências, ES5.
+ * A URL nunca sai do aparelho (nenhum serviço externo). Uso: TvQr.matrix(texto) → matriz de booleanos (linhas × colunas) ou null se não couber;
+ * TvQr.draw(canvas, texto, pixels) desenha com zona de silêncio de 4 módulos, preto sobre branco (contraste independente do tema).
+ * Estrutura conforme ISO/IEC 18004 (padrões de localização, alinhamento, temporização, Reed-Solomon sobre GF(256)/0x11D, 8 máscaras com penalidade).
+ */
+(function (root) {
+  'use strict';
+  // Nível M: palavras de correção por bloco e quantidade de blocos, versões 1..10 (índice = versão).
+  var ECC_PER_BLOCK = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26];
+  var NUM_BLOCKS = [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5];
+  var MAX_VERSION = 10;
+
+  function rawModules(v) {
+    var r = (16 * v + 128) * v + 64;
+    if (v >= 2) { var a = Math.floor(v / 7) + 2; r -= (25 * a - 10) * a - 55; if (v >= 7) r -= 36; }
+    return r;
+  }
+  function dataCodewords(v) { return Math.floor(rawModules(v) / 8) - ECC_PER_BLOCK[v] * NUM_BLOCKS[v]; }
+
+  function utf8(text) {
+    var out = [], s = unescape(encodeURIComponent(String(text)));
+    for (var i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
+    return out;
+  }
+  function gfMul(x, y) { var z = 0; for (var i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11D); z ^= ((y >>> i) & 1) * x; } return z; }
+  function rsDivisor(degree) {
+    var result = [], i, j, root = 1;
+    for (i = 0; i < degree - 1; i++) result.push(0);
+    result.push(1);
+    for (i = 0; i < degree; i++) {
+      for (j = 0; j < degree; j++) { result[j] = gfMul(result[j], root); if (j + 1 < degree) result[j] ^= result[j + 1]; }
+      root = gfMul(root, 2);
+    }
+    return result;
+  }
+  function rsRemainder(data, divisor) {
+    var result = divisor.map(function () { return 0; });
+    data.forEach(function (b) {
+      var factor = b ^ result.shift(); result.push(0);
+      divisor.forEach(function (c, i) { result[i] ^= gfMul(c, factor); });
+    });
+    return result;
+  }
+  function bit(x, i) { return ((x >>> i) & 1) !== 0; }
+
+  function encodeData(bytes, version) {
+    var bits = [];
+    function push(value, len) { for (var i = len - 1; i >= 0; i--) bits.push((value >>> i) & 1); }
+    push(4, 4); push(bytes.length, version <= 9 ? 8 : 16);
+    bytes.forEach(function (b) { push(b, 8); });
+    var capBits = dataCodewords(version) * 8;
+    push(0, Math.min(4, capBits - bits.length));
+    push(0, (8 - bits.length % 8) % 8);
+    for (var pad = 0xEC; bits.length < capBits; pad ^= 0xEC ^ 0x11) push(pad, 8);
+    var out = [];
+    for (var i = 0; i < bits.length; i += 8) { var v = 0; for (var k = 0; k < 8; k++) v = (v << 1) | bits[i + k]; out.push(v); }
+    return out;
+  }
+  function addEccAndInterleave(data, version) {
+    var blocks = NUM_BLOCKS[version], eccLen = ECC_PER_BLOCK[version], total = Math.floor(rawModules(version) / 8);
+    var shortBlocks = blocks - total % blocks, shortLen = Math.floor(total / blocks), divisor = rsDivisor(eccLen), list = [], k = 0, i;
+    for (i = 0; i < blocks; i++) {
+      var dat = data.slice(k, k + shortLen - eccLen + (i < shortBlocks ? 0 : 1));
+      k += dat.length;
+      var ecc = rsRemainder(dat, divisor);
+      if (i < shortBlocks) dat.push(0);
+      list.push(dat.concat(ecc));
+    }
+    var out = [];
+    for (i = 0; i < list[0].length; i++) list.forEach(function (block, j) { if (i !== shortLen - eccLen || j >= shortBlocks) out.push(block[i]); });
+    return out;
+  }
+
+  function build(version, codewords) {
+    var size = version * 4 + 17, modules = [], fn = [], r, c;
+    for (r = 0; r < size; r++) { modules.push([]); fn.push([]); for (c = 0; c < size; c++) { modules[r].push(false); fn[r].push(false); } }
+    function set(x, y, dark) { modules[y][x] = dark; fn[y][x] = true; }
+    function finder(cx, cy) {
+      for (var dy = -4; dy <= 4; dy++) for (var dx = -4; dx <= 4; dx++) {
+        var d = Math.max(Math.abs(dx), Math.abs(dy)), x = cx + dx, y = cy + dy;
+        if (x >= 0 && x < size && y >= 0 && y < size) set(x, y, d !== 2 && d !== 4);
+      }
+    }
+    function align(cx, cy) { for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) set(cx + dx, cy + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1); }
+    function alignPositions() {
+      if (version === 1) return [];
+      var n = Math.floor(version / 7) + 2, step = Math.ceil((version * 4 + 4) / (n * 2 - 2)) * 2, res = [6];
+      for (var p = size - 7; res.length < n; p -= step) res.splice(1, 0, p);
+      return res;
+    }
+    function formatBits(mask) { // nível M = 00
+      var data = (0 << 3) | mask, rem = data, i;
+      for (i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
+      var bits = ((data << 10) | rem) ^ 0x5412;
+      for (i = 0; i <= 5; i++) set(8, i, bit(bits, i));
+      set(8, 7, bit(bits, 6)); set(8, 8, bit(bits, 7)); set(7, 8, bit(bits, 8));
+      for (i = 9; i < 15; i++) set(14 - i, 8, bit(bits, i));
+      for (i = 0; i < 8; i++) set(size - 1 - i, 8, bit(bits, i));
+      for (i = 8; i < 15; i++) set(8, size - 15 + i, bit(bits, i));
+      set(8, size - 8, true);
+    }
+    var i, j;
+    for (i = 0; i < size; i++) { set(6, i, i % 2 === 0); set(i, 6, i % 2 === 0); }
+    finder(3, 3); finder(size - 4, 3); finder(3, size - 4);
+    var pos = alignPositions(), n = pos.length;
+    for (i = 0; i < n; i++) for (j = 0; j < n; j++) if (!((i === 0 && j === 0) || (i === 0 && j === n - 1) || (i === n - 1 && j === 0))) align(pos[i], pos[j]);
+    formatBits(0);
+    if (version >= 7) {
+      var rem = version;
+      for (i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1F25);
+      var vb = (version << 12) | rem;
+      for (i = 0; i < 18; i++) { var a = size - 11 + i % 3, b = Math.floor(i / 3); set(a, b, bit(vb, i)); set(b, a, bit(vb, i)); }
+    }
+    // palavras de código em zigue-zague
+    var k = 0, right, vert, up, x, y;
+    for (right = size - 1; right >= 1; right -= 2) {
+      if (right === 6) right = 5;
+      for (vert = 0; vert < size; vert++) for (j = 0; j < 2; j++) {
+        x = right - j; up = ((right + 1) & 2) === 0; y = up ? size - 1 - vert : vert;
+        if (!fn[y][x] && k < codewords.length * 8) { modules[y][x] = bit(codewords[k >>> 3], 7 - (k & 7)); k++; }
+      }
+    }
+    function applyMask(mask) {
+      for (var yy = 0; yy < size; yy++) for (var xx = 0; xx < size; xx++) {
+        var inv;
+        switch (mask) {
+          case 0: inv = (xx + yy) % 2 === 0; break;
+          case 1: inv = yy % 2 === 0; break;
+          case 2: inv = xx % 3 === 0; break;
+          case 3: inv = (xx + yy) % 3 === 0; break;
+          case 4: inv = (Math.floor(xx / 3) + Math.floor(yy / 2)) % 2 === 0; break;
+          case 5: inv = xx * yy % 2 + xx * yy % 3 === 0; break;
+          case 6: inv = (xx * yy % 2 + xx * yy % 3) % 2 === 0; break;
+          default: inv = ((xx + yy) % 2 + xx * yy % 3) % 2 === 0;
+        }
+        if (!fn[yy][xx] && inv) modules[yy][xx] = !modules[yy][xx];
+      }
+    }
+    function penalty() {
+      var score = 0, rr, cc, run, dark = 0, line, t;
+      for (rr = 0; rr < size; rr++) for (cc = 0; cc < size; cc++) if (modules[rr][cc]) dark++;
+      for (t = 0; t < 2; t++) for (rr = 0; rr < size; rr++) { // N1 (runs ≥ 5) e N3 (padrão tipo localizador)
+        line = []; for (cc = 0; cc < size; cc++) line.push(t ? modules[cc][rr] : modules[rr][cc]);
+        run = 1;
+        for (cc = 1; cc <= size; cc++) {
+          if (cc < size && line[cc] === line[cc - 1]) run++; else { if (run >= 5) score += run - 2; run = 1; }
+        }
+        var s = line.map(function (v) { return v ? '1' : '0'; }).join('');
+        var m = s.match(/(?=(10111010000|00001011101))/g); if (m) score += 40 * m.length;
+      }
+      for (rr = 0; rr < size - 1; rr++) for (cc = 0; cc < size - 1; cc++) { // N2 (blocos 2×2)
+        var v = modules[rr][cc]; if (v === modules[rr][cc + 1] && v === modules[rr + 1][cc] && v === modules[rr + 1][cc + 1]) score += 3;
+      }
+      var pct = dark * 100 / (size * size); score += Math.floor(Math.abs(pct - 50) / 5) * 10; // N4
+      return score;
+    }
+    var best = 0, bestScore = Infinity, mask;
+    for (mask = 0; mask < 8; mask++) {
+      applyMask(mask); formatBits(mask);
+      var sc = penalty(); if (sc < bestScore) { bestScore = sc; best = mask; }
+      applyMask(mask);
+    }
+    applyMask(best); formatBits(best);
+    return modules;
+  }
+
+  function matrix(text) {
+    var bytes = utf8(text), version;
+    for (version = 1; version <= MAX_VERSION; version++) {
+      var lenBits = version <= 9 ? 8 : 16;
+      if (4 + lenBits + bytes.length * 8 <= dataCodewords(version) * 8 && bytes.length < (1 << lenBits)) break;
+    }
+    if (version > MAX_VERSION || !bytes.length) return null;
+    return build(version, addEccAndInterleave(encodeData(bytes, version), version));
+  }
+
+  function draw(canvas, text, pixels) {
+    var m = matrix(text); if (!m || !canvas.getContext) return false;
+    var quiet = 4, total = m.length + quiet * 2, scale = Math.max(2, Math.floor(pixels / total)), side = total * scale;
+    canvas.width = side; canvas.height = side;
+    var g = canvas.getContext('2d'); g.fillStyle = '#ffffff'; g.fillRect(0, 0, side, side); g.fillStyle = '#000000';
+    for (var y = 0; y < m.length; y++) for (var x = 0; x < m.length; x++) if (m[y][x]) g.fillRect((x + quiet) * scale, (y + quiet) * scale, scale, scale);
+    return true;
+  }
+  root.TvQr = { matrix: matrix, draw: draw };
+})(window);
+</script>

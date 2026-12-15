@@ -1,0 +1,1206 @@
+<script>
+  /**
+   * Components.html — objeto global UI (versão completa).
+   * Exporta: helpers (esc, icon, formatDateBr…), renderClientExperience, renderAuthModal e o banner comercial.
+   * As telas do painel profissional ficam em ProPanel.html (ProUI).
+   */
+  const UI = (function () {
+    'use strict';
+
+    const MONTHS = ['janeiro','fevereiro','março','abril','maio','junho',
+      'julho','agosto','setembro','outubro','novembro','dezembro'];
+    const WEEKDAYS_FULL = ['Domingo','Segunda','Terça','Quarta','Quinta','Sexta','Sábado'];
+    const WEEKDAYS_SHORT = ['D','S','T','Q','Q','S','S'];
+    const STATUS_LABELS = { scheduled:'Agendado', confirmed:'Confirmado', completed:'Concluído', cancelled:'Cancelado', expired:'Expirado', no_show:'Não compareceu' };
+
+    /* ============== HELPERS ============== */
+    function esc(v) {
+      return String(v === undefined || v === null ? '' : v)
+        .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+        .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+    }
+    function formatDateBr(d) {
+      const s = String(d || '');
+      if (s.length < 10) return '';
+      const p = s.slice(0,10).split('-');
+      return p[2] + '/' + p[1] + '/' + p[0];
+    }
+    function formatDateLong(d) {
+      const s = String(d || '');
+      if (s.length < 10) return formatDateBr(s);
+      const dt = new Date(s.slice(0,10) + 'T12:00:00');
+      if (isNaN(dt.getTime())) return formatDateBr(s);
+      return WEEKDAYS_FULL[dt.getDay()] + ', ' + dt.getDate() + ' de ' + MONTHS[dt.getMonth()];
+    }
+    function capitalize(s) { s = String(s || ''); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
+    function firstName(n) { return String(n || '').trim().split(/\s+/)[0] || ''; }
+
+    function monthLabel(cal) {
+      const c = cal || {};
+      if (c.monthKey) {
+        const p = String(c.monthKey).split('-');
+        const y = parseInt(p[0],10), m = parseInt(p[1],10);
+        if (!isNaN(y) && m >= 1 && m <= 12) return capitalize(MONTHS[m-1]) + ' ' + y;
+      }
+      return 'Calendário';
+    }
+    function dayNumber(d) {
+      if (d && d.day !== undefined && d.day !== null) return d.day;
+      if (d && d.date) return parseInt(String(d.date).slice(8,10),10);
+      return '';
+    }
+    function statusLabel(s) { return STATUS_LABELS[s] || s || 'Agendado'; }
+    function statusBadge(s) {
+      const k = String(s || 'scheduled');
+      return '<span class="badge badge-' + esc(k) + '">' + esc(statusLabel(k)) + '</span>';
+    }
+    function customerName(a) {
+      return (a && (a.customer_display || a.customer_name || a.client_name || a.name)) || 'Cliente';
+    }
+    function safeImageUrl(value) {
+      return MarkdownRenderer.safeImageUrl(value);
+    }
+    function renderAvatar(p, cls) {
+      const pro = p || {};
+      const name = pro.name || 'Profissional';
+      const ini = name.trim().charAt(0).toUpperCase() || 'P';
+      const klass = cls || 'pro-badge-avatar';
+      const photoUrl = safeImageUrl(pro.photo_url);
+      if (photoUrl) {
+        return '<img class="' + esc(klass) + '" src="' + esc(photoUrl) +
+          '" alt="' + esc(name) + '" loading="lazy" decoding="async" referrerpolicy="no-referrer" style="object-fit:cover;">';
+      }
+      return '<div class="' + esc(klass) + '">' + esc(ini) + '</div>';
+    }
+    function timeInput(label, field, weekday, value) {
+      return '<div class="field"><label>' + esc(label) + '</label>' +
+        '<input class="input" type="time" data-field="' + esc(field) + '" data-weekday="' +
+        esc(weekday) + '" value="' + esc(value || '') + '"></div>';
+    }
+    function normalizeBusinessHours(h) {
+      if (Array.isArray(h)) return h;
+      if (h && typeof h === 'object') return Object.keys(h).map(function (k) { return h[k]; });
+      return [];
+    }
+
+    /* ============== CLIENTE (mobile-first) ============== */
+    const ICONS = {
+      chart:'<line x1="4" y1="20" x2="20" y2="20"/><rect x="5" y="11" width="3" height="7" rx="1"/><rect x="10.5" y="6" width="3" height="12" rx="1"/><rect x="16" y="9" width="3" height="9" rx="1"/>',
+      menu:'<line x1="5" y1="9" x2="19" y2="9"/><line x1="5" y1="15" x2="15" y2="15"/>',
+      clock:'<circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/>',
+      users:'<path d="M17 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9.5" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9"/><path d="M16 3.1a4 4 0 0 1 0 7.8"/>',
+      rocket:'<path d="M5 15c-1.5 1.3-2 5-2 5s3.7-.5 5-2a2.2 2.2 0 0 0-3-3z"/><path d="M12 15l-3-3a22 22 0 0 1 2-4 12 12 0 0 1 9-5c0 2.7-.8 7.5-5 11a22 22 0 0 1-3 1z"/><path d="M9 12H4s.6-3 2-4c1.6-1.1 5 0 5 0"/>',
+      card:'<rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/>',
+      external:'<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/>',
+      monitor:'<rect x="2" y="4" width="20" height="13" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/>',
+      headphones:'<path d="M3 14v-2a9 9 0 0 1 18 0v2"/><path d="M21 15a2 2 0 0 1-2 2h-1v-5h1a2 2 0 0 1 2 2zM3 15a2 2 0 0 0 2 2h1v-5H5a2 2 0 0 0-2 2z"/>',
+      logout:'<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/>',
+      megaphone:'<path d="M3 11v2a1 1 0 0 0 1 1h2l5 4V6L6 10H4a1 1 0 0 0-1 1z"/><path d="M15 9a4 4 0 0 1 0 6"/><path d="M18 6.5a8 8 0 0 1 0 11"/>',
+      info:'<circle cx="12" cy="12" r="9"/><line x1="12" y1="11" x2="12" y2="16"/><line x1="12" y1="8" x2="12" y2="8.01"/>',
+      gift:'<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13"/><path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5C11 3 12 8 12 8s1-5 4.5-5a2.5 2.5 0 0 1 0 5"/>',
+      wrench:'<path d="M14.7 6.3a4 4 0 0 0-5.4 5.1L3 17.7 6.3 21l6.3-6.3a4 4 0 0 0 5.1-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>',
+      alert:'<circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="13"/><line x1="12" y1="16" x2="12" y2="16.01"/>',
+      clipboard:'<rect x="5" y="4" width="14" height="17" rx="2"/><rect x="9" y="2" width="6" height="4" rx="1"/><line x1="9" y1="12" x2="15" y2="12"/><line x1="9" y1="16" x2="13" y2="16"/>',
+      wallet:'<path d="M20 7V5a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v3"/><path d="M3 6v12a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-3"/><path d="M21 12h-4a2 2 0 0 0 0 4h4z"/>',
+      link:'<path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/>',
+      copy:'<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+      more:'<circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/>',
+      plus:'<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+      download:'<path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 21h14"/>',
+      sliders:'<line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="9" cy="7" r="2.2"/><circle cx="15" cy="17" r="2.2"/>',
+      ban:'<circle cx="12" cy="12" r="9"/><line x1="5.6" y1="5.6" x2="18.4" y2="18.4"/>',
+      scissors:'<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/>',
+      user:'<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
+      home:'<path d="M3 9.5 12 3l9 6.5V20a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
+      calendar:'<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+      chat:'<path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 20l1.4-4.9A8.5 8.5 0 1 1 21 11.5z"/>',
+      sparkle:'<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/>',
+      pin:'<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+      right:'<polyline points="9 18 15 12 9 6"/>',
+      left:'<polyline points="15 18 9 12 15 6"/>',
+      down:'<polyline points="6 9 12 15 18 9"/>',
+      close:'<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+      check:'<circle cx="12" cy="12" r="9"/><polyline points="8 12.5 11 15.5 16 9.5"/>',
+      coffee:'<path d="M17 8h1a3 3 0 0 1 0 6h-1"/><path d="M3 8h14v6a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/>',
+      send:'<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
+      up:'<line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/>',
+      moon:'<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
+      sun:'<circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.9" y1="4.9" x2="6.3" y2="6.3"/><line x1="17.7" y1="17.7" x2="19.1" y2="19.1"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.9" y1="19.1" x2="6.3" y2="17.7"/><line x1="17.7" y1="6.3" x2="19.1" y2="4.9"/>',
+      star:'<polygon points="12 2 15.1 8.6 22 9.3 16.8 14 18.2 21 12 17.5 5.8 21 7.2 14 2 9.3 8.9 8.6 12 2"/>',
+      shield:'<path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z"/><polyline points="9 12 11.2 14.2 15.2 10"/>',
+      lock:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+      globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/>',
+      flag:'<path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/>',
+      trophy:'<path d="M8 21h8"/><path d="M12 17v4"/><path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/><path d="M7 6H4a3 3 0 0 0 3 4"/><path d="M17 6h3a3 3 0 0 1-3 4"/>',
+      target:'<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>'
+    };
+    function icon(name, size) {
+      const px = size || 20;
+      return '<svg class="ico" width="' + px + '" height="' + px + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + (ICONS[name] || '') + '</svg>';
+    }
+    function plural(n, one, many) { return n === 1 ? one : many; }
+    function money(value) {
+      if (value === null || value === undefined || value === '') return 'Valor a consultar';
+      const n = Number(value);
+      return Number.isFinite(n) ? 'R$ ' + n.toFixed(2).replace('.', ',') : 'Valor a consultar';
+    }
+    function minutesOf(t) { const m = /^(\d{1,2}):(\d{2})/.exec(String(t || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; }
+    function durationBetween(start, end) { const a = minutesOf(start), b = minutesOf(end); return a !== null && b !== null && b > a ? b - a : null; }
+    function hLabel(t) { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '')); return m ? m[1].padStart(2, '0') + 'h' + m[2] : ''; }
+    function addDays(date, n) {
+      const dt = new Date(String(date).slice(0, 10) + 'T12:00:00Z');
+      if (isNaN(dt.getTime())) return '';
+      dt.setUTCDate(dt.getUTCDate() + n);
+      return dt.toISOString().slice(0, 10);
+    }
+    function dayWord(date, today) {
+      if (date && today && date === today) return 'Hoje';
+      if (date && today && date === addDays(today, 1)) return 'Amanhã';
+      return capitalize(formatDateLong(date));
+    }
+    function initials(name) { const w = String(name || '').trim().split(/\s+/).filter(Boolean); return ((w[0] || '').charAt(0) + (w.length > 1 ? w[w.length - 1].charAt(0) : '')).toUpperCase() || '?'; }
+    function repLine(rep) {
+      const n = Math.max(0, Math.trunc(Number(rep && rep.count) || 0));
+      if (!n) return 'Sem avaliações';
+      const avg = Number(rep.average);
+      const text = Number.isFinite(avg) ? avg.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) : '—';
+      return '<span class="cx-rating" aria-hidden="true">★</span><span class="sr-only">Nota </span> ' + esc(text) + ' · ' + n + ' ' + plural(n, 'avaliação', 'avaliações');
+    }
+    function safeHttps(url) { const v = String(url || ''); return /^https:\/\/[^\s"'<>]+$/i.test(v) ? v : ''; }
+    function whatsappHref(phone) { const d = String(phone || '').replace(/\D/g, ''); const n = d.length >= 10 && d.length <= 11 ? '55' + d : d; return /^\d{10,15}$/.test(n) ? 'https://wa.me/' + n : ''; }
+    function bootInfo() { return (typeof window !== 'undefined' && window.__BOOT__) || {}; }
+    /** Data/hora atuais no fuso da agenda (não do relógio local arbitrário). */
+    function agendaClock(today) {
+      const tz = bootInfo().timezone;
+      try {
+        const parts = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+        const get = type => (parts.find(p => p.type === type) || {}).value;
+        const date = get('year') + '-' + get('month') + '-' + get('day'), time = get('hour') + ':' + get('minute');
+        if (/^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{2}:\d{2}$/.test(time)) return { date, time };
+      } catch (_) {}
+      const d = new Date(), p = n => String(n).padStart(2, '0');
+      return { date: today || (d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate())), time: p(d.getHours()) + ':' + p(d.getMinutes()) };
+    }
+    function reviewPendingCount(s) {
+      const c = s && s.user && s.clientReviews && s.clientReviews.owner === s.user.user_id ? s.clientReviews : null;
+      return c && c.summary ? Math.max(0, Math.trunc(Number(c.summary.pending) || 0)) : 0;
+    }
+
+    /** Estado apresentado na Início. Função pura: o servidor decide a reserva; a UI só escolhe o que mostrar. */
+    function homeModel(s) {
+      s = s || {};
+      const schedule = s.schedule || null;
+      const today = (schedule && schedule.today) || bootInfo().today || '';
+      if (s.sessionPending) return { kind: 'loading' };
+      const booking = s.activeBooking || null;
+      if (booking) {
+        const clock = agendaClock(today);
+        const date = booking.appointment_date, start = booking.start_time || '', end = booking.end_time || '';
+        const started = date < clock.date || (date === clock.date && start <= clock.time);
+        const finished = date < clock.date || (date === clock.date && end && end <= clock.time);
+        return {
+          kind: 'booking', booking: booking,
+          others: (Array.isArray(s.bookings) ? s.bookings : []).filter(b => b.appointment_id !== booking.appointment_id),
+          today: clock.date, live: started && !finished, locked: started,
+          pendingReviews: reviewPendingCount(s)
+        };
+      }
+      if (!schedule || !schedule.professional) return s.publicError ? { kind: 'error', message: s.publicError } : { kind: 'loading' };
+      const services = Array.isArray(schedule.services) ? schedule.services : [];
+      if (!services.length) return { kind: 'no-services', professional: schedule.professional };
+      const service = services.find(x => x.id === schedule.serviceId) || services[0];
+      const clock = agendaClock(today);
+      const fresh = n => n && /^\d{4}-\d{2}-\d{2}$/.test(n.date) && /^\d{2}:\d{2}$/.test(n.time) && (n.date > clock.date || (n.date === clock.date && n.time > clock.time));
+      const own = s.homeNext && s.homeNext.slug === schedule.professional.slug && s.homeNext.serviceId === service.id ? s.homeNext : null;
+      let status, next = null;
+      if (own && own.status === 'loading') status = 'loading';
+      else if (own && own.status === 'error') status = 'error';
+      else if (own && own.status === 'none') status = 'none';
+      else if (own && own.status === 'ready' && fresh(own.data)) { status = 'ready'; next = own.data; }
+      else if (schedule.nextAvailable && schedule.nextAvailable.serviceId === service.id && schedule.nextAvailable.slug === schedule.professional.slug && fresh(schedule.nextAvailable)) { status = 'ready'; next = schedule.nextAvailable; }
+      else status = 'unknown';
+      return { kind: 'next', status: status, next: next, service: service, services: services, professional: schedule.professional,
+        professionals: schedule.professionals || [schedule.professional], today: clock.date, user: s.user || null };
+    }
+
+    /* ---------- Cabeçalho e navegação ---------- */
+    function renderClientHeader(s) {
+      const user = s.user;
+      const brand = '<button type="button" class="brand-pill" data-action="go-tab" data-tab="home">' + icon('scissors', 20) + '<span>Agenda de Cortes</span></button>';
+      let actions;
+      if (user) {
+        actions = (user.role === 'professional' ? '<button type="button" class="cx-topbtn" data-action="go-admin">Painel</button>' : '') +
+          '<button type="button" class="cx-account" data-action="go-tab" data-tab="profile" aria-label="Minha conta: ' + esc(user.name || user.email || 'Conta') + '"><span class="cx-avatar-mini">' + icon('user', 18) + '</span></button>';
+      } else {
+        actions = '<button type="button" class="btn btn-outline btn-sm" data-action="open-auth">Entrar</button>';
+      }
+      return brand + '<div class="topbar-actions">' + actions + '</div>';
+    }
+    function renderBottomNav(s) {
+      const tab = s.clientTab || 'home';
+      const items = [['home', 'Início', 'home'], ['agenda', 'Agenda', 'calendar'], ['assistant', 'Assistente', 'chat'], ['profile', 'Perfil', 'user']];
+      const dot = reviewPendingCount(s) > 0 ? '<span class="nav-dot" aria-hidden="true"></span>' : '';
+      return '<div class="bottom-nav-inner">' + items.map(it =>
+        '<button type="button" data-action="go-tab" data-tab="' + it[0] + '"' + (tab === it[0] ? ' aria-current="page"' : '') + '>' +
+          icon(it[2], 22) + '<span>' + it[1] + '</span>' + (it[0] === 'profile' ? dot : '') + '</button>').join('') + '</div>';
+    }
+
+    /* ---------- Profissional ---------- */
+    function sponsoredTag(p) {
+      return p && p.sponsored && p.sponsored.token
+        ? '<span class="cx-sponsored catalog-sponsored" data-ad-token="' + esc(p.sponsored.token) + '" data-ad-campaign="' + esc(p.sponsored.campaign_id) + '" data-ad-slug="' + esc(p.slug) + '">Patrocinado</span>' : '';
+    }
+    function renderLoadError(s) {
+      return '<div class="cx-card"><h2 class="cx-title" style="margin-top:0">Não foi possível carregar a agenda</h2><p class="cx-note">' + esc(s.publicError || 'Tente novamente em instantes.') + '</p>' +
+        '<button type="button" class="btn cx-cta" data-action="retry-public">Atualizar profissionais</button></div>';
+    }
+    function renderSkeletonHome() {
+      return '<div role="status" aria-label="Carregando"><div class="cx-skeleton" style="height:30px;width:60%;margin:14px 0 8px"></div><div class="cx-skeleton" style="height:18px;width:45%;margin-bottom:20px"></div>' +
+        '<div class="cx-skeleton" style="height:76px;margin-bottom:12px"></div><div class="cx-skeleton" style="height:170px"></div></div>';
+    }
+
+    /* ---------- Início ---------- */
+    function renderNextCutCard(m) {
+      const b = m.booking, pro = b.professional || { name: 'Profissional' };
+      const dur = durationBetween(b.start_time, b.end_time);
+      const today = m.today;
+      const dateLine = b.appointment_date === today ? 'Hoje' : b.appointment_date === addDays(today, 1) ? 'Amanhã' : '';
+      const status = b.status === 'confirmed' ? 'Confirmado' : 'Agendado';
+      const live = m.live ? '<span class="cx-status is-live">Em andamento</span>' : '<span class="cx-status">' + icon('check', 18) + status + '</span>';
+      let html = '<article class="cx-card cx-next-cut" aria-label="Próximo corte"><div class="cx-booking-top"><p class="cx-eyebrow">Próximo corte' + (dateLine ? ' · ' + esc(dateLine) : '') + '</p>' + live + '</div>' +
+        '<p class="cx-bdate">' + esc(formatDateLong(b.appointment_date).replace(/^[^,]+,\s*/, '') ) + '</p>' +
+        '<p class="cx-btime">' + esc(b.start_time) + '</p>' +
+        '<p class="cx-meta">' + esc(capitalize(formatDateLong(b.appointment_date).split(',')[0])) + (dur ? ' · ' + dur + ' minutos' : '') + (b.end_time ? ' · até ' + esc(b.end_time) : '') + '</p>' +
+        '<hr class="cx-hr">' +
+        '<div class="cx-bpro">' + renderAvatar(pro, 'cx-avatar is-sm') + '<div><strong>' + esc(pro.name) + '</strong><span>' + esc(b.service_name || 'Serviço') + '</span></div></div>' +
+        '<p class="cx-price-row"><span>Valor do serviço</span><strong>' + esc(money(b.service_price)) + '</strong></p>';
+      if (m.locked) {
+        html += '<p class="cx-note">' + (m.live ? 'Atendimento em andamento.' : 'O horário já começou; não é possível alterar por aqui.') + '</p>';
+      } else {
+        html += '<button type="button" class="btn cx-cta" data-action="reschedule-my-booking" data-id="' + esc(b.appointment_id) + '">Remarcar horário</button>' +
+          '<button type="button" class="cx-cancel" data-action="cancel-my-booking" data-id="' + esc(b.appointment_id) + '">Cancelar agendamento</button>';
+      }
+      if (m.others && m.others.length) {
+        html += '<details class="cx-others"><summary>Outros agendamentos (' + m.others.length + ')</summary>' + m.others.map(x =>
+          '<div class="cx-other-item"><strong>' + esc(capitalize(formatDateLong(x.appointment_date))) + ' · ' + esc(x.start_time) + '</strong><span>' +
+          esc(x.professional ? x.professional.name : 'Profissional') + ' · ' + esc(x.service_name || 'Serviço') + ' · ' + esc(money(x.service_price)) + '</span>' +
+          '<div class="cx-other-actions"><button type="button" class="btn btn-outline" data-action="reschedule-my-booking" data-id="' + esc(x.appointment_id) + '">Remarcar</button>' +
+          '<button type="button" class="btn btn-outline" data-action="cancel-my-booking" data-id="' + esc(x.appointment_id) + '">Cancelar</button></div></div>').join('') + '</details>';
+      }
+      return html + '</article>';
+    }
+    function renderLocationRow(pro) {
+      const address = String((pro && pro.address) || '').trim(), maps = safeHttps(pro && pro.maps_url);
+      if (!address && !maps) return '';
+      return '<details class="cx-card cx-loc"><summary>' + icon('pin', 20) + '<span style="flex:1">Local do atendimento</span>' + icon('down', 18) + '</summary><div class="cx-details-body">' +
+        (address ? '<span>' + esc(address) + '</span>' : '') +
+        (maps ? '<a class="cx-link" style="justify-content:flex-start;padding:0" href="' + esc(maps) + '" target="_blank" rel="noopener noreferrer">Abrir no mapa' + icon('up', 16) + '</a>' : '') + '</div></details>';
+    }
+    function renderHomeBooking(s, m) {
+      const pro = (m.booking && m.booking.professional) || null;
+      let html = '<h1 class="cx-greet">' + (s.user ? 'Olá, ' + esc(firstName(s.user.name)) + '!' : 'Bem-vindo à Agenda de Cortes') + '</h1><p class="cx-sub">' + (m.live ? 'Seu atendimento está em andamento.' : 'Seu próximo corte está marcado.') + '</p>';
+      html += renderNextCutCard(m);
+      if (m.pendingReviews > 0) {
+        html += '<div class="cx-banner"><span>Você tem ' + m.pendingReviews + ' ' + plural(m.pendingReviews, 'atendimento', 'atendimentos') + ' para avaliar.</span><button type="button" class="btn btn-outline" data-action="show-reviews" data-tab="pending">Avaliar atendimento</button></div>';
+      }
+      html += renderLocationRow(pro);
+      html += '<button type="button" class="cx-card cx-row" data-action="go-tab" data-tab="assistant">' + icon('sparkle', 20) + '<span class="cx-row-text">Precisa de ajuda?<small>Fale com o assistente</small></span>' + icon('right', 18) + '</button>';
+      if (s.publicError) html += '<p class="cx-note" role="status">Não foi possível atualizar o catálogo. <button type="button" class="cx-link" data-action="retry-public">Atualizar</button></p>';
+      return html;
+    }
+    function renderHomeNext(s, m) {
+      const pro = m.professional, service = m.service;
+      const multiple = (m.professionals || []).length > 1;
+      let html = '<h1 class="cx-greet">' + (m.user ? 'Olá, ' + esc(firstName(m.user.name)) + '!' : 'Encontre seu próximo corte') + '</h1><p class="cx-sub">' + (m.user ? 'Vamos renovar seu visual?' : 'Veja horários e agende em poucos toques.') + '</p>';
+      html += '<div class="cx-head"><h2>Seu profissional</h2>' + (multiple ? '<button type="button" class="cx-link" data-action="open-picker">Trocar</button>' : '') + '</div>';
+      html += '<button type="button" class="cx-card cx-pro" data-action="open-pro-details" aria-label="Ver perfil de ' + esc(pro.name) + '">' + renderAvatar(pro, 'cx-avatar') +
+        '<span class="cx-pro-text"><strong>' + esc(pro.name) + '</strong>' + (pro.specialty ? '<span>' + esc(pro.specialty) + '</span>' : '') + '<span>' + repLine(pro.reputation) + '</span>' + sponsoredTag(pro) + '</span>' + icon('right', 18).replace('class="ico"', 'class="ico cx-chev"') + '</button>';
+      const price = money(service.price), dur = service.duration ? service.duration + ' min' : 'Duração a confirmar';
+      html += '<section class="cx-card cx-next" aria-label="Próximo horário disponível">';
+      if (m.services.length > 1) {
+        html += '<label class="cx-field-label" for="home-service">Serviço</label><div class="cx-select-wrap"><select id="home-service" class="cx-select" data-service-select="home">' +
+          m.services.map(x => '<option value="' + esc(x.id) + '"' + (x.id === service.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select>' + icon('down', 18) + '</div><div style="height:10px"></div>';
+      }
+      if (m.status === 'ready') {
+        html += '<p class="cx-eyebrow">Próximo horário disponível</p><p class="cx-time">' + esc(dayWord(m.next.date, m.today)) + ', ' + esc(hLabel(m.next.time)) + '</p>' +
+          '<p class="cx-meta">' + esc(service.name) + ' · ' + esc(dur) + ' · ' + esc(price) + '</p>' +
+          '<button type="button" class="btn cx-cta" data-action="home-book">Agendar horário</button>' +
+          '<div class="cx-center"><button type="button" class="cx-link" data-action="go-tab" data-tab="agenda">Ver outros horários</button></div>';
+      } else if (m.status === 'loading') {
+        html += '<p class="cx-eyebrow" role="status">Buscando o próximo horário…</p><div class="cx-skeleton" style="height:36px;width:70%;margin:8px 0"></div>';
+      } else if (m.status === 'error') {
+        html += '<p class="cx-eyebrow">Não foi possível buscar horários agora.</p><button type="button" class="btn cx-cta" data-action="home-find-next">Tentar novamente</button>';
+      } else {
+        html += '<p class="cx-eyebrow">' + (m.status === 'none' ? 'Sem vagas no período consultado' : 'Sem horários nos próximos dias') + '</p>' +
+          '<p class="cx-meta">' + esc(service.name) + ' · ' + esc(dur) + ' · ' + esc(price) + '</p>' +
+          '<button type="button" class="btn cx-cta" data-action="home-find-next">Buscar próxima vaga</button>' +
+          '<div class="cx-center"><button type="button" class="cx-link" data-action="go-tab" data-tab="agenda">Abrir agenda</button></div>';
+      }
+      html += '</section>';
+      html += '<form class="cx-ask" id="form-home-ask" autocomplete="off"><h2>' + icon('sparkle', 18) + 'Assistente inteligente</h2><p>Quando você prefere cortar?</p>' +
+        '<div class="cx-ask-row"><label class="sr-only" for="home-ask">Mensagem para o assistente</label><input id="home-ask" name="ask" type="text" maxlength="500" enterkeyhint="send" placeholder="Ex.: amanhã à tarde" value="' + esc(s.homeAsk || '') + '">' +
+        '<button type="submit" class="cx-iconbtn" aria-label="Enviar para o assistente">' + icon('up', 18) + '</button></div></form>';
+      return html;
+    }
+    function renderHome(s) {
+      const m = homeModel(s);
+      if (m.kind === 'loading') return renderSkeletonHome();
+      if (m.kind === 'error') return renderLoadError(s);
+      if (m.kind === 'booking') return renderHomeBooking(s, m);
+      if (m.kind === 'no-services') {
+        return '<h1 class="cx-greet">' + (s.user ? 'Olá, ' + esc(firstName(s.user.name)) + '!' : 'Encontre seu próximo corte') + '</h1><div class="cx-card"><p class="cx-eyebrow">Este profissional ainda não tem serviços disponíveis para reserva.</p>' +
+          ((s.schedule.professionals || []).length > 1 ? '<button type="button" class="btn cx-cta" data-action="open-picker">Escolher outro profissional</button>' : '') + '</div>';
+      }
+      return renderHomeNext(s, m);
+    }
+
+    /* ---------- Agenda ---------- */
+    function agCtx(s) {
+      const ag = s.ag || {}, sch = s.schedule || {};
+      const resched = ag.mode === 'reschedule' && !!ag.booking;
+      const b = ag.booking || {};
+      const pro = resched ? (b.professional || {}) : (sch.professional || {});
+      const bookingService = resched ? [{ id: b.service_id, name: b.service_name || 'Serviço', price: b.service_price == null ? null : b.service_price, duration: durationBetween(b.start_time, b.end_time) }] : null;
+      const services = resched ? bookingService : (sch.services || []);
+      const serviceId = resched ? b.service_id : sch.serviceId;
+      const service = services.find(x => x.id === serviceId) || services[0] || {};
+      return { ag: ag, sch: sch, resched: resched, booking: b, pro: pro, services: services, service: service, serviceId: serviceId,
+        today: ag.today || sch.today || bootInfo().today || '', maxDate: ag.maxDate || sch.maxDate || '' };
+    }
+    function dayInfo(date, ctx) {
+      const month = ctx.ag.months && ctx.ag.months[String(date).slice(0, 7)];
+      const d = month && Array.isArray(month.days) ? month.days[parseInt(String(date).slice(8, 10), 10) - 1] : null;
+      if (!d || d.date !== date) return { state: 'unknown', label: 'carregando' };
+      if (d.isPast) return { state: 'past', label: 'data passada' };
+      if (d.isBeyondLimit) return { state: 'beyond', label: 'fora do período de agendamento' };
+      if (d.closed) return { state: 'closed', label: 'fechado' };
+      if (!d.available) return { state: 'full', label: 'sem vagas' };
+      const n = Math.max(0, Number(d.freeCount) || 0);
+      return { state: 'free', label: n + ' ' + plural(n, 'vaga', 'vagas'), count: n };
+    }
+    function weekLabel(ctx) {
+      const start = ctx.ag.weekStart || ctx.today;
+      if (!start) return '';
+      const a = new Date(start + 'T12:00:00Z'), b = new Date(addDays(start, 6) + 'T12:00:00Z');
+      const ma = capitalize(MONTHS[a.getUTCMonth()]), mb = capitalize(MONTHS[b.getUTCMonth()]);
+      return ma === mb ? ma + ' de ' + a.getUTCFullYear() : ma.slice(0, 3) + '/' + mb.slice(0, 3) + ' de ' + b.getUTCFullYear();
+    }
+    function renderWeekStrip(ctx) {
+      const ag = ctx.ag, start = ag.weekStart || ctx.today;
+      if (!start) return '';
+      const names = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+      let cells = '';
+      for (let i = 0; i < 7; i++) {
+        const date = addDays(start, i), info = dayInfo(date, ctx), dt = new Date(date + 'T12:00:00Z');
+        const selected = date === ag.date, today = date === ctx.today;
+        const dayName = names[dt.getUTCDay()], num = dt.getUTCDate();
+        const long = formatDateLong(date).toLowerCase() + ', ' + (today ? 'hoje, ' : '') + info.label;
+        const mark = info.state === 'free' ? '<i class="has" aria-hidden="true">●</i>' : info.state === 'unknown' ? '<i aria-hidden="true">·</i>' : '<i aria-hidden="true">—</i>';
+        cells += '<button type="button" class="cx-day' + (today ? ' is-today' : '') + '" data-action="select-date" data-date="' + esc(date) + '" aria-pressed="' + selected + '" aria-label="' + esc(long) + '"' + (info.state === 'free' ? '' : ' disabled') + '>' +
+          '<small>' + dayName + '</small><b>' + num + '</b>' + mark + '</button>';
+      }
+      const loading = ag.weekLoading ? ' aria-busy="true"' : '';
+      return '<div class="cx-week" id="week-strip" data-scroll-x role="group" aria-label="Dias da semana"' + loading + '>' + cells + '</div>' +
+        '<div class="cx-legend" aria-hidden="true"><span><span class="has">●</span> Com vagas</span><span>— Sem vagas ou fechado</span></div>';
+    }
+    function renderMonthView(ctx) {
+      const ag = ctx.ag, key = ag.monthKey || (ag.date || ctx.today).slice(0, 7), cal = ag.months && ag.months[key];
+      if (!cal || !Array.isArray(cal.days) || !cal.days.length) return '<div class="cx-card" role="status">Consultando calendário…</div>';
+      const lead = new Date(cal.days[0].date + 'T12:00:00Z').getUTCDay();
+      const todayM = String(ctx.today).slice(0, 7), maxM = String(ctx.maxDate || cal.maxDate || '').slice(0, 7);
+      let html = '<div class="calendar-panel cx-month" id="calendar-card"><div class="cal-header"><div class="cal-month-label" id="calendar-month-label">' + esc(monthLabel({ monthKey: key })) + '</div><div class="cal-nav">' +
+        '<button type="button" class="cal-nav-btn" data-action="prev-month"' + (key <= todayM ? ' disabled' : '') + ' aria-label="Mês anterior">‹</button>' +
+        '<button type="button" class="cal-nav-btn" data-action="next-month"' + (maxM && key >= maxM ? ' disabled' : '') + ' aria-label="Próximo mês">›</button></div></div>' +
+        '<div data-scroll-x style="overflow-x:auto"><div class="cal-weekdays">' + WEEKDAYS_SHORT.map(w => '<span>' + w + '</span>').join('') + '</div><div class="cal-grid" id="calendar-days">';
+      for (let i = 0; i < lead; i++) html += '<div class="cal-cell is-empty"></div>';
+      cal.days.forEach(d => {
+        const info = dayInfo(d.date, ctx), sel = d.date === ag.date;
+        let cls = 'cal-cell ' + (info.state === 'free' ? 'is-available' : 'is-disabled');
+        if (d.isPast) cls += ' is-past'; else if (d.isBeyondLimit) cls += ' is-beyond'; else if (d.closed) cls += ' is-closed'; else if (!d.available) cls += ' is-full';
+        if (d.date === ctx.today) cls += ' is-today';
+        if (sel) cls += ' is-selected';
+        if (info.state === 'free') html += '<button type="button" class="' + cls + '" data-action="select-date" data-date="' + esc(d.date) + '" aria-pressed="' + sel + '" aria-label="' + esc(formatDateLong(d.date) + ' · ' + info.label) + '">' + esc(dayNumber(d)) + '</button>';
+        else html += '<div class="' + cls + '" role="img" aria-label="' + esc(formatDateLong(d.date) + ' · ' + info.label) + '">' + esc(dayNumber(d)) + '</div>';
+      });
+      return html + '</div></div></div>';
+    }
+    function renderSlotsBlock(ctx) {
+      const ag = ctx.ag, date = ag.date;
+      if (!date) return '<div class="cx-empty">Escolha um dia para ver os horários.</div>';
+      if (ag.dayLoading) return '<div class="cx-empty" role="status">Consultando horários…</div>';
+      const entry = ag.days && ag.days[date];
+      if (ag.dayError && !entry) return '<div class="cx-empty" role="alert"><p>' + esc(ag.dayError) + '</p><button type="button" class="cx-chip" data-action="ag-retry-day">Tentar novamente</button></div>';
+      if (!entry) return '<div class="cx-empty" role="status">Consultando horários…</div>';
+      const tl = entry.timeline || {}, slots = Array.isArray(tl.slots) ? tl.slots : [];
+      const nextBtn = '<button type="button" class="cx-chip" data-action="ag-shortcut" data-shortcut="next">Buscar próxima vaga</button>';
+      if (tl.isClosed || !slots.length) return '<div class="cx-empty"><p>' + esc(tl.closedReason || 'Sem horários neste dia.') + '</p>' + nextBtn + '</div>';
+      const free = slots.filter(x => x.status === 'available').length;
+      const periods = ['Manhã', 'Tarde', 'Noite'];
+      const showOff = !!ag.showUnavailable;
+      let html = '<div class="cx-slot-head"><strong>' + esc(dayWord(date, ctx.today)) + (date === ctx.today || date === addDays(ctx.today, 1) ? ' · ' + esc(formatDateBr(date).slice(0, 5)) : '') + '</strong><span>' + free + ' ' + plural(free, 'vaga', 'vagas') + '</span></div>';
+      // O intervalo aparece depois do último período que termina antes da primeira vaga de pausa.
+      const firstLunch = slots.findIndex(x => x.status === 'lunch');
+      const breakAfter = firstLunch > 0 ? slots[firstLunch - 1].period : firstLunch === 0 ? '__top' : '';
+      const breakText = (tl.breakStart && tl.breakEnd ? esc(tl.breakStart) + ' – ' + esc(tl.breakEnd) + ' · Intervalo' : 'Intervalo de atendimento');
+      const breakRow = '<div class="cx-break" role="note">' + icon('coffee', 18) + '<span>' + breakText + '</span></div>';
+      if (breakAfter === '__top') html += breakRow;
+      periods.forEach(period => {
+        const list = slots.filter(x => x.period === period && (x.status === 'available' || (showOff && x.status !== 'lunch')));
+        if (list.length) {
+          html += '<div class="cx-slot-head"><strong>' + period + '</strong></div><div class="cx-slots">' + list.map(x => x.status === 'available'
+            ? '<button type="button" class="cx-slot" data-action="pick-slot" data-time="' + esc(x.time) + '" aria-pressed="' + (ag.time === x.time) + '">' + esc(x.time) + '</button>'
+            : '<button type="button" class="cx-slot is-off" disabled aria-label="' + esc(x.time + ', indisponível') + '">' + esc(x.time) + '</button>').join('') + '</div>';
+        }
+        if (breakAfter === period) html += breakRow;
+      });
+      if (!free) html += '<div class="cx-empty"><p>Sem vagas neste dia.</p>' + nextBtn + '</div>';
+      const hidden = slots.filter(x => x.status !== 'available' && x.status !== 'lunch').length;
+      if (hidden) html += '<div class="cx-center"><button type="button" class="cx-link" data-action="toggle-unavailable" aria-expanded="' + showOff + '">' + (showOff ? 'Ocultar horários indisponíveis' : 'Ver horários indisponíveis') + '</button></div>';
+      return html;
+    }
+    function selectedSlot(ctx) {
+      const ag = ctx.ag, entry = ag.days && ag.days[ag.date];
+      return entry && entry.timeline && Array.isArray(entry.timeline.slots) ? entry.timeline.slots.find(x => x.time === ag.time && x.status === 'available') || null : null;
+    }
+    function renderReviewBar(ctx, s) {
+      const ag = ctx.ag, slot = ag.date && ag.time ? selectedSlot(ctx) : null;
+      if (!slot) return '';
+      const when = formatDateBr(ag.date).slice(0, 5) + ' às ' + ag.time;
+      if (ctx.resched) {
+        return '<div class="cx-reviewbar-spacer" aria-hidden="true"></div><div class="cx-reviewbar" id="review-bar"><div class="cx-reviewbar-line"><span>Novo horário · ' + esc(when) + '</span></div><button type="button" class="btn" data-action="open-review-sheet">Revisar alteração</button></div>';
+      }
+      return '<div class="cx-reviewbar-spacer" aria-hidden="true"></div><div class="cx-reviewbar" id="review-bar"><div class="cx-reviewbar-line"><span>' + esc(when) + '</span><span>' + esc(money(ctx.service.price)) + '</span></div><button type="button" class="btn" data-action="open-review-sheet">Continuar</button></div>';
+    }
+    function renderAgendaManager(s) {
+      const m = homeModel(Object.assign({}, s, { sessionPending: false }));
+      if (m.kind !== 'booking') return '';
+      return '<h1 class="cx-title">Meu agendamento</h1>' + renderNextCutCard(m) +
+        '<p class="cx-note">Para escolher outro horário, remarque ou cancele o agendamento atual.</p>' + renderLocationRow(m.booking.professional);
+    }
+    function renderAgendaBody(s) {
+      const ctx = agCtx(s), ag = ctx.ag;
+      if (!ctx.resched && s.activeBooking) return renderAgendaManager(s);
+      if (!ctx.resched && (!s.schedule || !s.schedule.professional)) return s.publicError ? renderLoadError(s) : renderSkeletonHome();
+      if (!ctx.resched && !(ctx.services || []).length) return '<h1 class="cx-title">Agenda</h1><div class="cx-card"><p class="cx-eyebrow">Este profissional ainda não tem serviços disponíveis para reserva.</p></div>';
+      let html = '';
+      if (ctx.resched) {
+        const b = ctx.booking;
+        html += '<div class="cx-agenda-head"><button type="button" class="cx-back" data-action="cancel-reschedule" aria-label="Voltar sem remarcar">' + icon('left', 22) + '</button><h1>Remarcar horário</h1></div>' +
+          '<div class="cx-current"><small class="cx-eyebrow">Horário atual</small><strong>' + esc(formatDateBr(b.appointment_date).slice(0, 5)) + ' · ' + esc(b.start_time) + (b.end_time ? '–' + esc(b.end_time) : '') + '</strong>' +
+          '<p>Seu horário atual será mantido até confirmar a alteração.</p></div>' +
+          '<p class="cx-note" style="margin:0 0 8px">' + esc(ctx.pro.name || 'Profissional') + ' · ' + esc(ctx.service.name || 'Serviço') + '</p>';
+      } else {
+        html += '<div class="cx-agenda-head"><h1>Escolha seu horário</h1></div>';
+        const pros = ctx.sch.professionals || [];
+        html += '<div class="cx-proline">' + renderAvatar(ctx.pro, 'cx-avatar is-sm') + '<strong>' + esc(ctx.pro.name || 'Profissional') + '</strong>' + (pros.length > 1 ? '<button type="button" class="cx-link" data-action="open-picker">Trocar</button>' : '') + '</div>';
+        if (ctx.services.length > 1) {
+          html += '<label class="cx-field-label" for="calendar-service">Serviço</label><div class="cx-select-wrap"><select id="calendar-service" class="cx-select" data-service-select="agenda">' +
+            ctx.services.map(x => '<option value="' + esc(x.id) + '"' + (x.id === ctx.serviceId ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select>' + icon('down', 18) + '</div>';
+        } else {
+          html += '<p class="cx-field-label" style="margin:0">' + esc(ctx.service.name || 'Serviço') + '</p>';
+        }
+        html += '<p class="cx-svc-sum" id="service-summary">' + esc((ctx.service.duration ? ctx.service.duration + ' minutos' : 'Duração a confirmar') + ' · ' + money(ctx.service.price)) + '</p>';
+      }
+      html += '<div class="cx-chips" role="group" aria-label="Atalhos de data">' + [['today', 'Hoje'], ['tomorrow', 'Amanhã'], ['next', 'Próxima vaga']].map(it =>
+        '<button type="button" class="cx-chip" data-action="ag-shortcut" data-shortcut="' + it[0] + '"' + (ag.shortcutBusy ? ' disabled' : '') + '>' + it[1] + '</button>').join('') + '</div>';
+      html += '<div class="cx-weekbar"><button type="button" class="cx-iconbtn" data-action="week-prev" aria-label="Semana anterior"' + ((ag.weekStart || ctx.today) <= ctx.today ? ' disabled' : '') + '>' + icon('left', 20) + '</button>' +
+        '<h2 id="week-label">' + esc(weekLabel(ctx)) + '</h2>' +
+        '<button type="button" class="cx-iconbtn" data-action="toggle-month-view" aria-pressed="' + !!ag.monthView + '" aria-label="Abrir calendário mensal">' + icon('calendar', 20) + '</button>' +
+        '<button type="button" class="cx-iconbtn" data-action="week-next" aria-label="Próxima semana"' + (ctx.maxDate && addDays(ag.weekStart || ctx.today, 7) > ctx.maxDate ? ' disabled' : '') + '>' + icon('right', 20) + '</button></div>';
+      html += ag.monthView ? '<div id="month-view">' + renderMonthView(ctx) + '</div>' : renderWeekStrip(ctx);
+      html += '<div id="calendar-slots">' + renderSlotsBlock(ctx) + '</div>';
+      html += '<div id="review-bar-host">' + renderReviewBar(ctx, s) + '</div>';
+      return html;
+    }
+    function renderAgenda(s) { return '<div id="calendar-content" class="cx-agenda">' + renderAgendaBody(s) + '</div>'; }
+
+    /* ---------- Sheets ---------- */
+    function sheetHead(id, title) {
+      return '<div class="cx-sheet-head"><h2 id="' + id + '">' + esc(title) + '</h2><button type="button" class="cx-iconbtn" data-action="close-modal" aria-label="Fechar">' + icon('close', 20) + '</button></div>';
+    }
+    function renderReviewSheet(s) {
+      const ctx = agCtx(s), ag = ctx.ag, slot = selectedSlot(ctx) || {};
+      const endTime = slot.endTime || '';
+      const duration = ctx.service.duration || durationBetween(ag.time, endTime);
+      const user = s.user;
+      const notice = ag.sheetNotice ? '<p class="cx-note" role="status" style="margin:0 0 10px;color:var(--text)">' + esc(ag.sheetNotice) + '</p>' : '';
+      const error = '<p class="cx-error" id="sheet-error" role="alert"' + (ag.sheetError ? '' : ' hidden') + '>' + esc(ag.sheetError || '') + '</p>';
+      const busy = !!ag.busy;
+      if (ctx.resched) {
+        const b = ctx.booking;
+        return sheetHead('sheet-title', 'Revise a remarcação') + notice +
+          '<div class="cx-compare"><div><small>Horário atual</small><strong>' + esc(formatDateBr(b.appointment_date).slice(0, 5)) + '</strong><span>' + esc(b.start_time) + (b.end_time ? '–' + esc(b.end_time) : '') + '</span></div>' +
+          '<div><small>Novo horário</small><strong>' + esc(formatDateBr(ag.date).slice(0, 5)) + '</strong><span>' + esc(ag.time) + (endTime ? '–' + esc(endTime) : '') + '</span></div></div>' +
+          '<dl class="cx-dl"><dt>Profissional</dt><dd>' + esc(ctx.pro.name || 'Profissional') + '</dd><dt>Serviço</dt><dd>' + esc(ctx.service.name || 'Serviço') + '</dd>' +
+          '<dt>Data</dt><dd>' + esc(capitalize(formatDateLong(ag.date))) + '</dd><dt>Valor</dt><dd>' + esc(money(ctx.service.price)) + '</dd></dl>' + error +
+          '<div class="cx-sheet-actions"><button type="button" class="btn" data-action="confirm-reschedule"' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Confirmando…' : 'Confirmar remarcação') + '</button>' +
+          '<button type="button" class="cx-link" data-action="close-modal"' + (busy ? ' disabled' : '') + '>Voltar e alterar</button></div>';
+      }
+      return sheetHead('sheet-title', 'Revise seu agendamento') + notice +
+        '<dl class="cx-dl"><dt>Profissional</dt><dd>' + esc(ctx.pro.name || 'Profissional') + '</dd><dt>Serviço</dt><dd>' + esc(ctx.service.name || 'Serviço') + '</dd>' +
+        '<dt>Data</dt><dd>' + esc(capitalize(formatDateLong(ag.date))) + '</dd>' +
+        '<dt>Horário</dt><dd>' + esc(ag.time) + (endTime ? '–' + esc(endTime) : '') + '</dd>' +
+        '<dt>Duração</dt><dd>' + esc(duration ? duration + ' minutos' : 'Duração a confirmar') + '</dd>' +
+        '<dt>Valor</dt><dd>' + esc(money(ctx.service.price)) + '</dd></dl>' + error +
+        '<div class="cx-sheet-actions"><button type="button" class="btn" data-action="confirm-booking"' + (busy ? ' disabled aria-busy="true"' : '') + '>' + (busy ? 'Confirmando…' : user ? 'Confirmar agendamento' : 'Entrar para confirmar') + '</button>' +
+        '<button type="button" class="cx-link" data-action="close-modal"' + (busy ? ' disabled' : '') + '>Voltar e alterar</button></div>';
+    }
+    function renderCancelSheet(booking, info) {
+      const b = booking || {}, pro = b.professional || {};
+      const err = info && info.error ? '<p class="cx-error" role="alert">' + esc(info.error) + '</p>' +
+        (info.contact ? '<p class="cx-note"><a class="cx-link" style="padding:0" href="' + esc(info.contact) + '" target="_blank" rel="noopener noreferrer">Falar com ' + esc(pro.name || 'o profissional') + ' no WhatsApp</a></p>' : '') : '';
+      return sheetHead('sheet-title', 'Cancelar agendamento?') +
+        '<dl class="cx-dl"><dt>Serviço</dt><dd>' + esc(b.service_name || 'Serviço') + '</dd><dt>Data</dt><dd>' + esc(capitalize(formatDateLong(b.appointment_date || b.date))) + '</dd>' +
+        '<dt>Horário</dt><dd>' + esc((b.start_time || b.time || '') + (b.end_time ? '–' + b.end_time : '')) + '</dd></dl>' +
+        '<p class="cx-note" style="margin:0 0 4px">O horário voltará a ficar disponível para outros clientes. Esta ação não pode ser desfeita.</p>' + err +
+        '<div class="cx-sheet-actions"><button type="button" class="btn btn-danger" data-action="confirm-cancel">Sim, cancelar</button>' +
+        '<button type="button" class="btn btn-outline" data-action="close-modal">Manter agendamento</button></div>';
+    }
+    function renderPickerSheet(s) {
+      const schedule = s.schedule || {}, list = schedule.professionals || [], current = schedule.professional && schedule.professional.slug;
+      const query = String(s.pickerQuery || '').trim().toLowerCase();
+      const norm = v => String(v || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+      const shown = query ? list.filter(p => norm(p.name + ' ' + p.specialty).includes(norm(query))) : list;
+      return sheetHead('sheet-title', 'Escolha seu profissional') +
+        (list.length > 6 ? '<label class="sr-only" for="picker-search">Buscar profissional</label><input id="picker-search" class="cx-search" type="search" placeholder="Buscar profissional…" autocomplete="off" value="' + esc(s.pickerQuery || '') + '">' : '') +
+        '<div class="cx-picklist" id="picker-list">' + pickerRows(shown, current, s.pendingProfessional) + '</div>' +
+        '<div class="cx-sheet-actions"><button type="button" class="cx-link" data-action="close-modal">Fechar</button></div>';
+    }
+    function pickerRows(shown, current, pending) {
+      if (!shown.length) return '<p class="cx-empty" role="status">Nenhum profissional encontrado.</p>';
+      return shown.map(p => '<button type="button" class="cx-pick" data-action="select-professional" data-slug="' + esc(p.slug) + '"' + (p.slug === current ? ' aria-current="true"' : '') + '>' + renderAvatar(p, 'cx-avatar is-sm') +
+        '<span class="cx-pro-text"><strong>' + esc(p.name) + '</strong>' + (p.specialty ? '<span>' + esc(p.specialty) + '</span>' : '') + '<span>' + repLine(p.reputation) + '</span>' + sponsoredTag(p) + '</span>' +
+        '<span class="cx-pick-go">' + (pending === p.slug ? 'Consultando…' : p.slug === current ? 'Atual' : 'Escolher') + '</span></button>').join('');
+    }
+    /* ---------- Perfil público compacto e página pública de avaliações ---------- */
+    const REVIEW_LABELS = { technical: 'Qualidade do corte', expectation: 'Resultado esperado', service: 'Atendimento', environment: 'Ambiente', hygiene: 'Higiene', punctuality: 'Pontualidade', value: 'Custo-benefício' };
+    const MONTHS_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+    function fmtScore(v) { const n = Number(v); return v == null || v === '' || !Number.isFinite(n) ? '—' : n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
+    function reviewDay(iso) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return '';
+      return Number(m[3]) + ' de ' + MONTHS_PT[Number(m[2]) - 1] + (Number(m[1]) !== new Date().getFullYear() ? ' de ' + m[1] : '');
+    }
+    /** Estrelas proporcionais: a nota 3,7 preenche 74% da faixa (nunca 5 estrelas cheias). As estrelas são conteúdo gerado por CSS; o valor vai no rótulo acessível. */
+    function starMeter(avg) {
+      const n = Number(avg), ok = avg != null && avg !== '' && Number.isFinite(n), pct = ok ? Math.max(0, Math.min(100, n / 5 * 100)) : 0;
+      return '<span class="cx-starmeter" role="img" aria-label="' + (ok ? 'Nota ' + esc(fmtScore(n)) + ' de 5 estrelas' : 'Sem nota') + '" style="--pct:' + pct.toFixed(1) + '%"></span>';
+    }
+    function meter(avg) { const n = Number(avg); return '<span class="cx-bar" aria-hidden="true"><i style="width:' + (Number.isFinite(n) && avg != null ? Math.max(0, Math.min(100, n / 5 * 100)).toFixed(1) : 0) + '%"></i></span>'; }
+    /** Texto longo com "Ler mais"; quebras de linha preservadas por CSS (white-space: pre-line) e nenhum HTML interpretado. */
+    function readMore(id, text, limit, cls) {
+      const t = String(text || ''), long = t.length > limit || (t.match(/\n/g) || []).length >= 3;
+      return '<p class="cx-clamp ' + (cls || '') + '" id="' + esc(id) + '"' + (long ? ' data-clamped="true"' : '') + '>' + esc(t) + '</p>' +
+        (long ? '<button type="button" class="cx-link cx-more" data-action="toggle-more" data-target="' + esc(id) + '" aria-expanded="false" aria-controls="' + esc(id) + '">Ler mais</button>' : '');
+    }
+    function renderProDetailsSheet(s) {
+      const pro = (s.schedule && s.schedule.professional) || {}, rep = pro.reputation;
+      const count = Math.max(0, Math.trunc(Number(rep && rep.count) || 0));
+      let html = sheetHead('sheet-title', 'Perfil profissional') + '<div class="cx-bpro cx-prof-id">' + renderAvatar(pro, 'cx-avatar') + '<div><strong>' + esc(pro.name || 'Profissional') + '</strong>' + (pro.specialty ? '<span>' + esc(pro.specialty) + '</span>' : '') + '</div></div>';
+      if (pro.bio) html += readMore('pro-bio', pro.bio, 140, 'cx-prof-bio');
+      html += '<section class="cx-repcard" aria-labelledby="rep-h"><h3 id="rep-h" class="cx-h3">Reputação</h3>';
+      if (count && rep && rep.average != null) html += '<div class="cx-rep-main"><strong class="cx-rep-num">' + esc(fmtScore(rep.average)) + '</strong>' + starMeter(rep.average) + '</div>' +
+        '<p class="cx-note">' + count + ' ' + plural(count, 'avaliação verificada', 'avaliações verificadas') + '</p>' +
+        '<button type="button" class="cx-link cx-rep-link" data-action="open-pro-reviews">Ver todas as avaliações <span aria-hidden="true">›</span></button>';
+      else html += '<p class="cx-note">Este profissional ainda não recebeu avaliações.</p>';
+      html += '</section>';
+      const address = String(pro.address || '').trim(), maps = safeHttps(pro.maps_url);
+      if (address || maps) {
+        html += '<section class="cx-loc" aria-labelledby="loc-h"><h3 id="loc-h" class="cx-h3">Localização</h3>' + (address ? '<p class="cx-note">' + icon('pin', 16) + ' ' + esc(address) + '</p>' : '') +
+          (maps ? '<a class="cx-link cx-loc-link" href="' + esc(maps) + '" target="_blank" rel="noopener noreferrer">Como chegar<span class="sr-only"> (abre em nova aba)</span></a>' : '') + '</section>';
+      }
+      return html + '<div class="cx-sheet-actions"><button type="button" class="btn" data-action="close-modal">Agendar atendimento</button></div>';
+    }
+    function pubCommentCards(items) {
+      return (items || []).map(c => {
+        const id = String(c.id || ''), day = reviewDay(c.date);
+        return '<article class="cx-pr-card" data-review="' + esc(id) + '"><header class="cx-pr-cardhead"><div><strong>Cliente verificado</strong>' + (day ? '<span class="cx-pr-date">' + esc(day) + '</span>' : '') + '</div>' +
+          '<div class="cx-pr-score">' + starMeter(c.average) + '<span>' + esc(fmtScore(c.average)) + '</span></div>' +
+          '<div class="cx-menu"><button type="button" class="cx-iconbtn cx-menu-btn" data-action="pr-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="prm-' + esc(id) + '" aria-label="Mais opções do comentário"><span aria-hidden="true">⋮</span></button>' +
+          '<div class="cx-menu-pop" id="prm-' + esc(id) + '" role="menu" hidden><button type="button" role="menuitem" class="cx-menuitem" data-action="report-review" data-id="' + esc(id) + '">Denunciar</button></div></div></header>' +
+          readMore('prt-' + id, c.text, 220, 'cx-pr-text') + '</article>';
+      }).join('');
+    }
+    function pubFooter(pr) {
+      if (pr.moreError) return '<p class="cx-error" role="alert">' + esc(pr.moreError) + '</p><button type="button" class="btn btn-outline cx-pr-more" data-action="pro-reviews-more">Tentar novamente</button>';
+      if (pr.hasMore) return '<button type="button" class="btn btn-outline cx-pr-more" data-action="pro-reviews-more"' + (pr.loadingMore ? ' disabled aria-busy="true"' : '') + '>' + (pr.loadingMore ? 'Carregando…' : 'Carregar mais') + '</button>';
+      return (pr.items || []).length ? '<p class="cx-note cx-pr-end">Todos os comentários disponíveis foram exibidos.</p>' : '';
+    }
+    function pubEmptyComments(d) {
+      return '<p class="cx-note cx-pr-empty">' + (d.state === 'no_public_comments' ? 'Este profissional possui avaliações verificadas, mas ainda não há comentários públicos disponíveis.' : 'Este profissional ainda não recebeu avaliações.') + '</p>';
+    }
+    function renderProReviewsPage(s) {
+      const pr = s.pubReviews || {}, d = pr.data, pro = (s.schedule && s.schedule.professional) || {};
+      let html = '<div class="cx-pr"><div class="cx-pr-bar"><button type="button" class="cx-link cx-pr-back" data-action="pro-reviews-back"><span aria-hidden="true">‹</span> Voltar ao perfil</button>' +
+        '<button type="button" class="cx-iconbtn" data-action="close-modal" aria-label="Fechar">' + icon('close', 20) + '</button></div>' +
+        '<h2 id="sheet-title" class="cx-pr-title" tabindex="-1">Avaliações</h2><p class="cx-note cx-pr-sub">' + esc((d && d.professional && d.professional.name) || pro.name || '') + '</p>';
+      if (!d) {
+        html += pr.error ? '<p class="cx-error" role="alert">' + esc(pr.error) + '</p><button type="button" class="btn btn-outline" data-action="pro-reviews-retry">Tentar novamente</button>' :
+          '<p class="cx-note" role="status" aria-busy="true">Carregando avaliações…</p>';
+        return html + '</div>';
+      }
+      const sum = d.summary || {}, count = Math.max(0, Math.trunc(Number(sum.count) || 0));
+      if (!count) return html + pubEmptyComments(d) + '</div>';
+      const dist = sum.distribution || {}, top = Math.max(1, ...[1, 2, 3, 4, 5].map(n => Number(dist[n]) || 0));
+      html += '<div class="cx-pr-grid"><section class="cx-pr-sum" aria-labelledby="pr-sum-h"><h3 id="pr-sum-h" class="sr-only">Resumo da reputação</h3>' +
+        '<div class="cx-pr-big"><strong class="cx-rep-num">' + esc(fmtScore(sum.average)) + '</strong>' + starMeter(sum.average) + '<span class="cx-note">' + count + ' ' + plural(count, 'avaliação verificada', 'avaliações verificadas') + '</span></div>' +
+        '<h3 class="cx-h3">Distribuição das notas</h3><ul class="cx-dist">' + [5, 4, 3, 2, 1].map(n => {
+          const c = Number(dist[n]) || 0;
+          return '<li><span class="cx-dist-n">' + n + ' <span aria-hidden="true">★</span><span class="sr-only">' + plural(n, 'estrela', 'estrelas') + '</span></span><span class="cx-bar" aria-hidden="true"><i style="width:' + (c / top * 100).toFixed(1) + '%"></i></span><span class="cx-dist-c">' + c + '<span class="sr-only"> ' + plural(c, 'avaliação', 'avaliações') + '</span></span></li>';
+        }).join('') + '</ul><p class="cx-note cx-fine">Cada avaliação entra na faixa da sua média arredondada.</p>' +
+        '<h3 class="cx-h3">Desempenho por categoria</h3><ul class="cx-cats">' + Object.keys(REVIEW_LABELS).map(k => {
+          const c = (sum.categories || {})[k] || {};
+          return '<li><span class="cx-cat-name">' + esc(REVIEW_LABELS[k]) + '</span><span class="cx-cat-val">' + (c.average == null ? '—' : esc(fmtScore(c.average))) + '<span class="sr-only"> de 5</span></span>' + meter(c.average) + '</li>';
+        }).join('') + '</ul></section>';
+      const cm = d.comments || {};
+      html += '<section class="cx-pr-com" aria-labelledby="pr-com-h"><div class="cx-pr-comhead"><h3 id="pr-com-h" class="cx-h3">Comentários públicos</h3>' +
+        '<label class="cx-sort"><span>Ordenar</span><select id="pr-sort" data-pr-sort>' + [['recent', 'Recentes'], ['high', 'Maior nota'], ['low', 'Menor nota']].map(o => '<option value="' + o[0] + '"' + (pr.sort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label></div>' +
+        '<div id="pr-list" aria-live="polite" aria-busy="' + (pr.loading ? 'true' : 'false') + '">' + ((pr.items || []).length ? pubCommentCards(pr.items) : (pr.loading ? '' : pubEmptyComments(d))) + '</div><div id="pr-foot">' + pubFooter(pr) + '</div></section></div>';
+      return html + '</div>';
+    }
+    function renderSheet(type, s) {
+      if (type === 'review') return renderReviewSheet(s);
+      if (type === 'picker') return renderPickerSheet(s);
+      if (type === 'pro-details') return renderProDetailsSheet(s);
+      if (type === 'pro-reviews') return renderProReviewsPage(s);
+      return '';
+    }
+
+    /* ---------- Assistente ---------- */
+    const SLOT_DATE = /^\d{4}-\d{2}-\d{2}$/, SLOT_TIME = /^([01]\d|2[0-3]):[0-5]\d$/, SLOT_SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/, SLOT_SERVICE = /^[A-Za-z0-9_-]{1,80}$/;
+    function renderVerifiedSlots(slots, meta) {
+      if (!Array.isArray(slots) || !slots.length) return '';
+      const groups = Object.create(null), order = [];
+      slots.slice(0, 20).forEach(x => {
+        if (!x || !SLOT_DATE.test(x.date) || !SLOT_TIME.test(x.time)) return;
+        if (!groups[x.date]) { groups[x.date] = []; order.push(x.date); }
+        groups[x.date].push(x);
+      });
+      if (!order.length) return '';
+      return '<div class="cx-vslots" role="group" aria-label="Horários verificados">' + order.map(date =>
+        '<div class="cx-vday"><strong>' + esc(capitalize(formatDateLong(date))) + '</strong><div class="cx-vrow">' + groups[date].map(x =>
+          '<button type="button" class="cx-vslot" data-action="chat-slot" data-date="' + esc(x.date) + '" data-time="' + esc(x.time) + '"' +
+          (typeof x.slug === 'string' && SLOT_SLUG.test(x.slug) ? ' data-slug="' + esc(x.slug) + '"' : '') +
+          (typeof x.service_id === 'string' && SLOT_SERVICE.test(x.service_id) ? ' data-service="' + esc(x.service_id) + '"' : '') +
+          ' aria-label="' + esc(x.time + ', ' + formatDateLong(x.date)) + '">' + esc(x.time) + '</button>').join('') + '</div></div>').join('') +
+        (meta ? '<span class="cx-vmeta">' + esc(meta) + '</span>' : '') +
+        '<button type="button" class="cx-vmore" data-action="go-tab" data-tab="agenda">Ver outros horários na agenda</button></div>';
+    }
+    function renderChatMessage(m) {
+      const ad = m.sponsored;
+      const sponsored = ad ? '<aside class="chat-sponsored" data-ad-token="' + esc(ad.token) + '" data-ad-campaign="' + esc(ad.campaign_id) + '" data-ad-slug="' + esc(ad.slug) + '"><strong>Sugestão patrocinada</strong><p>' + esc(ad.name) +
+        (ad.review_count ? ' · ★ ' + esc(ad.rating) + ' em ' + esc(ad.review_count) + ' avaliações' : ' · Ainda sem avaliações') +
+        (ad.service ? ' · ' + esc(ad.service) : '') + (ad.available === true ? ' · Horário verificado em ' + esc(formatDateBr(ad.date)) : '') + '</p>' +
+        '<button type="button" class="btn btn-outline btn-sm" data-action="select-sponsored" data-slug="' + esc(ad.slug) + '" data-token="' + esc(ad.token) + '">Ver agenda</button></aside>' : '';
+      return '<div class="chat-message ' + (m.role === 'user' ? 'chat-user' : 'chat-assistant') + (m.notice ? ' chat-notice' : '') + '">' + (m.role === 'user' ? esc(m.text) : MarkdownRenderer.render(m.text)) +
+        renderVerifiedSlots(m.slots, m.slotMeta) + sponsored +
+        (m.contact && /^\d{10,15}$/.test(m.contact.whatsapp) ? '<a class="chat-contact" href="https://wa.me/' + esc(m.contact.whatsapp) + '" target="_blank" rel="noopener noreferrer">Abrir WhatsApp de ' + esc(m.contact.name) + '</a>' : '') + '</div>';
+    }
+    function renderChatTransient(chat) {
+      return (chat.loading ? '<div class="chat-message chat-assistant chat-thinking" role="status">Consultando…</div>' : '') +
+        (!chat.loading && chat.retry ? '<button class="btn btn-outline btn-sm chat-retry" type="button" data-action="retry-chat">Tentar novamente</button>' : '');
+    }
+    function renderChatMessages(chat) { return (chat.messages || []).map(renderChatMessage).join('') + renderChatTransient(chat); }
+    function renderQuickQuestions(state) {
+      const booking = !!state.activeBooking, reviews = reviewPendingCount(state) > 0;
+      const options = booking ? [['my_booking', 'Meu próximo corte'], ['go_reschedule', 'Remarcar horário'], ['go_cancel', 'Cancelar']]
+        : [['today', 'Hoje'], ['tomorrow', 'Amanhã'], ['prices', 'Ver preços']];
+      if (reviews) options.unshift(['review', 'Avaliar atendimento']);
+      return '<div id="chat-suggestions" class="chat-suggestions" aria-label="Sugestões">' + options.slice(0, 4).map(it =>
+        '<button type="button" class="chat-suggestion" data-action="quick-chat" data-quick="' + it[0] + '">' + esc(it[1]) + '</button>').join('') + '</div>';
+    }
+    function renderChatMode(chat) {
+      return '<strong>Atendimento automático limitado</strong><span>Você ainda pode consultar horários e agendar normalmente.</span><div class="cx-mode-actions">' +
+        '<button type="button" class="btn" data-action="go-tab" data-tab="agenda">Abrir agenda</button>' +
+        (chat && chat.retry ? '<button type="button" class="btn btn-outline" data-action="retry-chat">Tentar novamente</button>' : '') + '</div>';
+    }
+    function renderAiBox(chat, state) {
+      return '<section class="chat-panel" aria-label="Assistente de agendamento"><div id="chat-mode" class="chat-mode" role="status" ' + (chat.aiAvailable === false ? '' : 'hidden') + '>' + (chat.aiAvailable === false ? renderChatMode(chat) : '') + '</div>' +
+        '<div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-relevant="additions">' + renderChatMessages(chat) + '</div>' +
+        '<button id="chat-latest" class="chat-latest hidden" type="button" data-action="chat-latest">Mensagens recentes ↓</button>' +
+        renderQuickQuestions(state) +
+        '<form id="form-ai" class="chat-compose" autocomplete="off" aria-busy="' + !!chat.loading + '"><label class="sr-only" for="chat-input">Sua mensagem</label>' +
+        '<textarea id="chat-input" class="ai-input" name="prompt" rows="1" maxlength="500" enterkeyhint="send" placeholder="Digite sua mensagem…" required></textarea>' +
+        '<button class="btn chat-send" type="submit" aria-label="Enviar mensagem" ' + (chat.loading ? 'disabled' : '') + '>' + icon('send', 20) + '</button></form></section>';
+    }
+    function renderAssistant(s) {
+      const schedule = s.schedule;
+      if (!schedule || !schedule.professional) return s.publicError ? renderLoadError(s) : renderSkeletonHome();
+      const pro = schedule.professional, service = (schedule.services || []).find(x => x.id === schedule.serviceId);
+      const head = '<div class="cx-as-head"><h1>Assistente</h1><div class="cx-as-pro">' + renderAvatar(pro, 'cx-avatar is-sm') + '<span>' + esc(pro.name) + (service ? ' · ' + esc(service.name) : '') + '</span></div>' +
+        ((schedule.professionals || []).length > 1 ? '<button type="button" class="cx-link" data-action="open-picker">Trocar</button>' : '') + '</div>';
+      return head + renderAiBox(s.chat, s);
+    }
+
+    /* ---------- Perfil ---------- */
+    function renderProfile(s) {
+      if (s.showReviews && s.user && s.user.role === 'client') return renderClientReviews(s);
+      const user = s.user, dark = s.theme === 'dark';
+      let html = '<h1 class="cx-title">Meu perfil</h1>';
+      if (user) {
+        html += '<div class="cx-prof-head"><span class="cx-avatar" aria-hidden="true">' + esc(initials(user.name)) + '</span><div><strong>' + esc(user.name || 'Conta') + '</strong><span>' + esc(user.email || '') + '</span></div></div>';
+        if (user.role === 'client') html += '<button type="button" class="btn btn-outline btn-block" style="margin-bottom:14px" data-action="open-client-profile">Editar meus dados</button>';
+      } else {
+        html += '<div class="cx-card"><p class="cx-eyebrow" style="margin-bottom:10px">Entre para agendar, acompanhar e avaliar seus atendimentos.</p><div class="cx-auth-actions">' +
+          '<button type="button" class="btn" data-action="open-auth">Entrar</button><button type="button" class="btn btn-outline" data-action="switch-auth" data-mode="register">Criar conta</button></div></div>';
+      }
+      const pending = reviewPendingCount(s);
+      html += '<div class="cx-list">';
+      if (user) html += '<button type="button" data-action="go-tab" data-tab="agenda"><span>Meus agendamentos</span>' + icon('right', 18) + '</button>';
+      if (user && user.role === 'client') html += '<button type="button" data-action="show-reviews" data-tab="' + (pending ? 'pending' : 'history') + '"><span>Minhas avaliações</span><span class="cx-val">' + (pending ? '<span class="cx-count" aria-label="' + pending + ' para avaliar">' + pending + '</span>' : '') + icon('right', 18) + '</span></button>';
+      html += '<button type="button" data-action="toggle-theme" aria-label="Aparência: ' + (dark ? 'escuro' : 'claro') + '. Alternar tema"><span>Aparência</span><span class="cx-val">' + icon(dark ? 'moon' : 'sun', 18) + (dark ? 'Escuro' : 'Claro') + '</span></button>';
+      if (window.AgendaPwa && window.AgendaPwa.showMenuEntry()) html += '<button type="button" data-action="pwa-install"><span>Instalar aplicativo</span>' + icon('download', 18) + '</button>';
+      if (user && user.role === 'professional') html += '<button type="button" data-action="go-admin"><span>Painel profissional</span>' + icon('right', 18) + '</button>';
+      if (user) html += '<button type="button" data-action="logout"><span class="cx-danger">Sair da conta</span>' + icon('right', 18) + '</button>';
+      return html + '</div>';
+    }
+
+    function renderClientExperience(state) {
+      const s = state || {}, tab = s.clientTab || 'home';
+      if (tab === 'agenda') return renderAgenda(s);
+      if (tab === 'assistant') return renderAssistant(s);
+      if (tab === 'profile') return renderProfile(s);
+      return renderHome(s);
+    }
+
+    function renderClientReviews(state){
+      if(!state.user||state.user.role!=='client')return '';
+      const active=state.clientReviews?.owner===state.user.user_id?state.clientReviews:null;
+      const center=active||{summary:{pending:0,history:0},pending:{items:[],page:0,hasMore:false},history:{items:[],page:0,hasMore:false}};
+      const summary=center.summary||{pending:0,history:0};
+      const pendingCount=Math.max(0,Math.trunc(Number(summary.pending)||0));
+      const historyCount=Math.max(0,Math.trunc(Number(summary.history)||0));
+      if(!state.showReviews&&!active)return '<button type="button" class="review-history-link" data-action="show-reviews" data-tab="pending">Minhas avaliações</button>';
+      if(!state.showReviews)return pendingCount?'<div class="review-summary"><span>Você tem <strong>'+esc(pendingCount)+'</strong> atendimento'+(pendingCount===1?'':'s')+' para avaliar.</span>'+ 
+        '<button type="button" class="btn btn-outline btn-sm" data-action="show-reviews" data-tab="pending">Avaliar atendimentos</button>'+ 
+        (historyCount?'<button type="button" class="review-history-link" data-action="show-reviews" data-tab="history">Histórico</button>':'')+'</div>':
+        historyCount?'<button type="button" class="review-history-link" data-action="show-reviews" data-tab="history">Minhas avaliações</button>':'';
+      const labels={technical:'Qualidade do corte',expectation:'Resultado esperado',service:'Atendimento',environment:'Ambiente',hygiene:'Higiene',punctuality:'Pontualidade',value:'Custo-benefício'};
+      const tab=state.reviewTab==='history'?'history':'pending',queue=center[tab]||{items:[],page:0,hasMore:false};
+      const entry=queue.items.find(x=>x.appointment_id===state.reviewOpen);
+      let html='<section class="card client-reviews"><div class="review-head"><h2>Minhas avaliações</h2><button type="button" class="btn btn-outline btn-sm" data-action="hide-reviews">Voltar</button></div>'+ 
+        '<div class="review-tabs" role="tablist" aria-label="Avaliações">'+[['pending','Pendentes'],['history','Histórico']].map(([key,label])=>
+          '<button type="button" role="tab" aria-selected="'+(tab===key)+'" class="'+(tab===key?'is-active':'')+'" data-action="review-tab" data-tab="'+key+'">'+label+(key==='pending'&&pendingCount?' ('+esc(pendingCount)+')':'')+'</button>').join('')+'</div>';
+      if(entry){
+        const detail=state.reviewDetail;
+        html+='<div class="review-head"><div class="review-person">'+renderAvatar(entry.professional||{},'professional-avatar')+'<div><strong>'+esc(entry.professional?.name||'Profissional')+'</strong><p>'+esc(entry.service_name)+' · '+esc(formatDateBr(entry.date))+'</p></div></div>'+ 
+          '<button type="button" class="review-history-link" data-action="close-review">Lista</button></div>';
+        if(tab==='history'){
+          if(state.reviewDetailLoading)html+='<p role="status">Carregando avaliação…</p>';
+          else if(detail?.review){const review=detail.review,scores=review.scores||{},mean=review.average;
+            html+='<div class="review-readonly"><strong>★ '+(mean===null?'—':Number(mean).toFixed(1).replace('.',','))+' de 5</strong>'+ 
+              Object.entries(labels).map(([key,label])=>'<div class="review-score"><span>'+label+'</span><strong>'+(scores[key]===null?'Não se aplica':'★ '+esc(scores[key])+' de 5')+'</strong></div>').join('')+
+              (review.comment&&review.visibility!=='removed'?'<p class="review-comment-text">'+esc(review.comment)+'</p>':'')+'<p class="muted" id="review-visibility" role="status">'+esc(({none:'Sem comentário.',private:'Comentário privado — visível somente para o profissional avaliado e a administração autorizada.',pending:'Comentário público aguardando moderação. Ele só aparece no perfil depois de aprovado.',public:'Comentário publicado anonimamente no perfil do profissional.',reported:'Comentário em análise pela moderação.',removed:'Comentário removido pela moderação.'})[review.visibility]||'Sem comentário.')+'</p>'+
+              (review.can_withdraw?(state.reviewConfirmWithdraw===entry.appointment_id?
+                '<div class="review-confirm" role="alertdialog" aria-labelledby="rc-t" aria-describedby="rc-d"><strong id="rc-t">Tornar comentário privado?</strong><p id="rc-d">Seu comentário deixará de aparecer publicamente. Suas notas não serão alteradas.</p>'+
+                '<div class="review-confirm-actions"><button type="button" class="btn" data-action="review-withdraw-confirm" data-id="'+esc(entry.appointment_id)+'"'+(state.reviewBusy?' disabled aria-busy="true"':'')+'>'+(state.reviewBusy?'Salvando…':'Tornar privado')+'</button>'+
+                '<button type="button" class="btn btn-outline" data-action="review-withdraw-cancel"'+(state.reviewBusy?' disabled':'')+'>Cancelar</button></div></div>':
+                '<button type="button" class="btn btn-outline btn-sm" data-action="review-withdraw-ask" data-id="'+esc(entry.appointment_id)+'">Tornar comentário privado</button>'):'')+
+              '<p class="muted">As notas e o comentário não podem ser editados. Esta avaliação é definitiva.</p></div>';}
+          else html+='<p class="muted">Não foi possível carregar esta avaliação.</p>';
+        }else{
+          const scores=state.reviewDraft||{};
+          html+='<form id="form-client-review" data-appointment="'+esc(entry.appointment_id)+'" aria-busy="'+!!state.reviewBusy+'"><p class="muted">Escolha de 1 a 5 estrelas ou Não se aplica.</p>'+ 
+            Object.entries(labels).map(([key,label])=>'<fieldset class="review-stars"><legend>'+label+'</legend><div class="review-star-row">'+
+              [1,2,3,4,5].map(n=>'<label><input type="radio" name="'+key+'" value="'+n+'"'+(Number(scores[key])===n?' checked':'')+'><span aria-hidden="true">'+(Number(scores[key])>=n?'★':'☆')+'</span><span class="sr-only">'+n+' estrelas</span></label>').join('')+
+              '<label class="review-na"><input type="radio" name="'+key+'" value=""'+(scores[key]===null?' checked':'')+'>Não se aplica</label></div><small class="review-meaning" data-meaning="'+key+'">'+
+              (scores[key]===null?'Não se aplica':['','Muito ruim','Ruim','Regular','Bom','Excelente'][scores[key]]||'Selecione uma nota')+'</small></fieldset>').join('')+
+            '<label>Conte um pouco sobre sua experiência (opcional)<textarea class="input" name="comment" maxlength="1000">'+esc(state.reviewComment||'')+'</textarea></label>'+ 
+            '<span class="review-counter" id="review-counter"'+(String(state.reviewComment||'').trim()?'':' hidden')+'>'+String(state.reviewComment||'').length+' / 1000</span>'+ 
+            '<fieldset class="review-privacy" id="review-privacy"'+(String(state.reviewComment||'').trim()?'':' hidden')+'><legend>Visibilidade do comentário</legend>'+
+              '<label class="review-choice"><input type="radio" name="comment_visibility" value="public"'+(state.reviewOptIn?' checked':'')+'><span><strong>Compartilhar publicamente</strong><small>Seu comentário poderá aparecer anonimamente no perfil do profissional após moderação.</small></span></label>'+
+              '<label class="review-choice"><input type="radio" name="comment_visibility" value="private"'+(state.reviewOptIn?'':' checked')+'><span><strong>Manter privado</strong><small>Seu comentário ficará visível somente para o profissional avaliado e a administração autorizada.</small></span></label>'+
+              '<p class="muted">Não inclua telefone, e-mail, endereço ou outros dados pessoais em comentários públicos.</p></fieldset>'+
+            '<p class="muted">Independentemente da escolha, suas notas serão consideradas no cálculo da reputação do profissional.</p>'+ 
+            '<p class="muted" id="review-progress">'+Object.values(scores).filter(v=>Number.isInteger(v)&&v>=1&&v<=5).length+' de 7 categorias avaliadas</p>'+ 
+            '<p class="muted">Após o envio, sua avaliação não poderá ser alterada.</p>'+ 
+            (state.reviewUncertain?'<button class="btn" type="button" data-action="verify-review">Verificar envio</button>':
+              '<button class="btn" type="submit"'+(state.reviewBusy?' disabled':'')+'>'+(state.reviewBusy?'Enviando…':'Enviar avaliação')+'</button>')+'</form>';
+        }
+      }else{
+        html+=queue.items.length?queue.items.map(item=>'<div class="review-list-row"><span>'+esc(item.professional?.name||'Profissional')+' · '+esc(item.service_name)+' · '+esc(formatDateBr(item.date))+'</span><button type="button" class="btn btn-outline btn-sm" data-action="open-review" data-id="'+esc(item.appointment_id)+'">'+(tab==='pending'?'Avaliar atendimento':'Ver avaliação')+'</button></div>').join(''):
+          '<p class="muted">'+(state.reviewListLoading?'Carregando…':tab==='pending'?'Nenhum atendimento pendente.':'Nenhuma avaliação enviada.')+'</p>';
+        if(queue.hasMore)html+='<button type="button" class="btn btn-outline btn-sm" data-action="review-load-more"'+(state.reviewListLoading?' disabled':'')+'>Carregar mais</button>';
+      }
+      return html+'</section>';
+    }
+
+    /* ============== AUTH & CLIENT PROFILE MODALS ============== */
+    const BR_STATES = [
+      ['AC','Acre'],['AL','Alagoas'],['AM','Amazonas'],['AP','Amapá'],['BA','Bahia'],['CE','Ceará'],
+      ['DF','Distrito Federal'],['ES','Espírito Santo'],['GO','Goiás'],['MA','Maranhão'],['MG','Minas Gerais'],
+      ['MS','Mato Grosso do Sul'],['MT','Mato Grosso'],['PA','Pará'],['PB','Paraíba'],['PE','Pernambuco'],
+      ['PI','Piauí'],['PR','Paraná'],['RJ','Rio de Janeiro'],['RN','Rio Grande do Norte'],['RO','Rondônia'],
+      ['RR','Roraima'],['RS','Rio Grande do Sul'],['SC','Santa Catarina'],['SE','Sergipe'],['SP','São Paulo'],['TO','Tocantins']
+    ];
+
+    function renderLocationPicker(selectedState, cityValue, ibgeCodeValue, prefix) {
+      const pfx = prefix || 'loc';
+      const uf = String(selectedState || '').toUpperCase();
+      const city = String(cityValue || '');
+      const ibge = String(ibgeCodeValue || '');
+      return '<div class="loc-grid">' +
+        '<div class="field field-uf"><label for="' + esc(pfx) + '-state">Estado (UF)</label>' +
+          '<select class="input" id="' + esc(pfx) + '-state" name="state" data-loc-state required>' +
+            '<option value="">UF</option>' +
+            BR_STATES.map(function (s) {
+              return '<option value="' + s[0] + '"' + (uf === s[0] ? ' selected' : '') + '>' + s[0] + ' — ' + esc(s[1]) + '</option>';
+            }).join('') +
+          '</select></div>' +
+        '<div class="field field-city"><label for="' + esc(pfx) + '-city">Cidade</label>' +
+          '<div class="city-combo">' +
+            '<input type="hidden" name="ibge_city_code" id="' + esc(pfx) + '-ibge-code" data-loc-ibge value="' + esc(ibge) + '">' +
+            '<input class="input" type="text" id="' + esc(pfx) + '-city" name="city" data-loc-city ' +
+              'value="' + esc(city) + '" maxlength="80" autocomplete="off" role="combobox" ' +
+              'aria-autocomplete="list" aria-expanded="false" aria-controls="' + esc(pfx) + '-city-list" ' +
+              (uf ? '' : 'disabled ') +
+              'placeholder="' + (uf ? 'Pesquisar cidade em ' + esc(uf) + '…' : 'Selecione a UF primeiro') + '" required>' +
+            '<div id="' + esc(pfx) + '-city-list" class="city-suggestions hidden" role="listbox" aria-label="Municípios sugeridos"></div>' +
+          '</div>' +
+          '<small class="field-hint" data-loc-status aria-live="polite"></small>' +
+        '</div>' +
+      '</div>';
+    }
+
+    function renderPasswordInput(label, name, inputId, autocomplete) {
+      return '<div class="field"><label for="' + esc(inputId) + '">' + esc(label) + '</label>' +
+        '<div class="password-wrap">' +
+          '<input class="input" type="password" id="' + esc(inputId) + '" name="' + esc(name) + '" ' +
+            'minlength="10" maxlength="100" autocomplete="' + esc(autocomplete || 'new-password') + '" required>' +
+          '<button type="button" class="password-toggle" data-action="toggle-password" data-target="' + esc(inputId) + '" ' +
+            'aria-pressed="false" aria-label="Mostrar senha">Mostrar</button>' +
+        '</div>' +
+        '<small class="field-hint" data-password-hint>Mínimo de 10 caracteres</small></div>';
+    }
+
+    /** Condições comerciais antes do cadastro: só o que o servidor devolve (nada fixo aqui); oferta disponível ≠ benefício concedido. */
+    function renderOfferSummary(st) {
+      const money = v => (Number.isSafeInteger(Number(v)) && Number(v) > 0) ? (Number(v) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '';
+      const wrap = body => '<section class="offer-box" aria-labelledby="offer-h"><h3 id="offer-h" class="offer-title">Condições comerciais</h3>' + body + '</section>';
+      if (!st || st.status === 'loading') return wrap('<p class="offer-muted" role="status">Carregando as condições…</p>');
+      if (st.status === 'error') return wrap('<p class="offer-muted">Não foi possível carregar as condições agora. Você pode criar a conta normalmente; as condições aparecem em <strong>Minha assinatura</strong> depois do cadastro.</p><button type="button" class="btn btn-outline btn-sm" data-action="offer-retry">Tentar novamente</button>');
+      const o = st.data || {};
+      if (!o.valid || !money(o.regularMonthlyPriceCents)) return wrap('<p class="offer-muted">As condições comerciais da assinatura estão sendo definidas. Você será avisado quando estiverem disponíveis.</p>');
+      const items = [];
+      if (o.trial && Number(o.trial.days) > 0) items.push('<li><strong>Período gratuito de ' + esc(String(o.trial.days)) + (Number(o.trial.days) === 1 ? ' dia' : ' dias') + '</strong><span>contado a partir da concessão pela administração.</span></li>');
+      const p = o.promotion || {};
+      if (p.status === 'available' && money(p.monthlyPriceCents)) items.push('<li><strong>Oferta de lançamento: ' + esc(money(p.monthlyPriceCents)) + '/mês nos primeiros ' + esc(String(p.months)) + (Number(p.months) === 1 ? ' mês' : ' meses') + '</strong><span>Oferta limitada, sujeita à disponibilidade e à concessão após a aprovação do cadastro.</span></li>');
+      items.push('<li><strong>' + (p.status === 'available' ? 'Depois: ' : 'Mensalidade regular: ') + esc(money(o.regularMonthlyPriceCents)) + '/mês</strong></li>');
+      return wrap('<ul class="offer-list">' + items.join('') + '</ul><p class="offer-muted">Ver estas condições não gera cobrança nem compromisso. Os valores finais da sua conta aparecem em <strong>Minha assinatura</strong>.</p>');
+    }
+    function renderAuthModal(mode, options) {
+      const m = mode || 'login';
+      const opts = options || {};
+      const today = opts.today || new Date().toISOString().slice(0, 10);
+      const role = opts.role === 'professional' ? 'professional' : 'client';
+      const isPro = role === 'professional';
+      const title = m === 'register' ? 'Criar conta' : m === 'recover' ? 'Recuperar senha' : m === 'verify' ? 'Confirmar e-mail' : 'Entrar';
+      let inner = '';
+
+      if (m === 'register') {
+        inner = '<form id="form-auth" class="auth-form auth-register-form" data-mode="register" data-role="' + role + '" novalidate>' +
+          '<input type="hidden" name="role" value="' + role + '">' +
+          '<div class="role-selector" role="radiogroup" aria-label="Escolha o tipo de conta">' +
+            '<button type="button" role="radio" class="role-card' + (!isPro ? ' is-selected' : '') + '" ' +
+              'data-action="select-register-role" data-role="client" aria-checked="' + (!isPro) + '">' +
+              '<span class="role-card-head"><span class="role-radio-dot" aria-hidden="true"></span><strong>Cliente</strong></span>' +
+              '<span class="role-card-desc">Quero encontrar profissionais e agendar atendimentos</span>' +
+            '</button>' +
+            '<button type="button" role="radio" class="role-card' + (isPro ? ' is-selected' : '') + '" ' +
+              'data-action="select-register-role" data-role="professional" aria-checked="' + isPro + '">' +
+              '<span class="role-card-head"><span class="role-radio-dot" aria-hidden="true"></span><strong>Profissional</strong></span>' +
+              '<span class="role-card-desc">Quero divulgar meus serviços e receber agendamentos</span>' +
+            '</button>' +
+          '</div>' +
+
+          '<div class="auth-section-title reg-order-personal-head" data-pro-only' + (isPro ? '' : ' hidden') + '>Dados pessoais</div>' +
+
+          '<div class="field reg-order-name"><label for="reg-name">Nome completo</label>' +
+            '<input class="input" type="text" id="reg-name" name="name" maxlength="80" autocomplete="name" ' +
+              'placeholder="Ex.: Maria Clara Silva" required></div>' +
+
+          '<div class="field reg-order-email"><label for="reg-email">E-mail</label>' +
+            '<input class="input" type="email" id="reg-email" name="email" maxlength="120" autocomplete="email" ' +
+              'inputmode="email" placeholder="voce@exemplo.com" required></div>' +
+
+          '<div class="auth-row-2 reg-order-contact">' +
+            '<div class="field"><label for="reg-phone">Telefone / WhatsApp</label>' +
+              '<input class="input" type="tel" id="reg-phone" name="phone" maxlength="19" autocomplete="tel" ' +
+                'inputmode="tel" placeholder="(84) 99999-9999" required></div>' +
+            '<div class="field"><label for="reg-birth">Data de nascimento</label>' +
+              '<input class="input" type="date" id="reg-birth" name="birth_date" max="' + esc(today) + '" ' +
+                'autocomplete="bday" required>' +
+              '<small class="field-hint" data-birth-hint aria-live="polite"></small></div>' +
+          '</div>' +
+
+          '<div class="reg-order-password">' +
+            renderPasswordInput('Senha', 'password', 'reg-password', 'new-password') +
+          '</div>' +
+
+          '<div class="auth-section-title reg-order-pro-head" data-pro-only' + (isPro ? '' : ' hidden') + '>Dados profissionais</div>' +
+
+          '<div class="field reg-order-specialty" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
+            '<label for="reg-specialty">Especialidade</label>' +
+            '<input class="input" type="text" id="reg-specialty" name="specialty" maxlength="80" ' +
+              'placeholder="Ex.: Barbearia clássica e degradê"' + (isPro ? ' required' : ' disabled') + '></div>' +
+
+          '<div class="reg-order-location">' +
+            renderLocationPicker('', '', '', 'reg') +
+          '</div>' +
+
+          '<div class="field reg-order-address" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
+            '<label for="reg-address">Endereço profissional</label>' +
+            '<input class="input" type="text" id="reg-address" name="address" maxlength="140" ' +
+              'placeholder="Rua, número e bairro (detalhes completos no Perfil)"' + (isPro ? '' : ' disabled') + '></div>' +
+
+          '<p class="pro-approval-note reg-order-pro-note" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
+            'A publicação do perfil profissional depende de aprovação administrativa e das condições comerciais da plataforma. ' +
+            'Foto, apresentação, CEP detalhado e serviços podem ser configurados em seguida na aba <strong>Perfil</strong>.' +
+          '</p>' +
+          '<div id="reg-offer" class="reg-order-offer" data-pro-only aria-live="polite"' + (isPro ? '' : ' hidden') + '>' + (isPro ? renderOfferSummary(opts.offer) : '') + '</div>' +
+
+          '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>' +
+
+          '<button type="submit" class="btn btn-success btn-block reg-order-submit">Criar conta</button>' +
+        '</form>' +
+        '<div class="auth-footer-links">' +
+          '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Já tenho conta · Entrar</button>' +
+        '</div>';
+      } else if (m === 'verify') {
+        inner = '<form id="form-auth" class="auth-form" data-mode="verify" novalidate>' +
+          '<p class="muted">Enviamos um código de 6 dígitos para <strong>' + esc(opts.email || 'o seu e-mail') + '</strong>. Digite-o para concluir o cadastro.</p>' +
+          '<input type="hidden" name="email" value="' + esc(opts.email || '') + '">' +
+          '<div class="field"><label for="ver-code">Código de 6 dígitos</label>' +
+            '<input class="input" type="text" id="ver-code" name="code" maxlength="6" inputmode="numeric" autocomplete="one-time-code" required></div>' +
+          '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>' +
+          '<button type="submit" class="btn btn-success btn-block">Confirmar e-mail</button>' +
+        '</form>' +
+        '<div class="auth-footer-links">' +
+          '<button type="button" class="auth-link-btn auth-link-primary" data-action="resend-verify">Reenviar código</button>' +
+          '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Voltar ao login</button>' +
+        '</div>';
+      } else if (m === 'recover') {
+        inner = '<form id="form-auth" class="auth-form" data-mode="recover" novalidate>' +
+          '<div class="field"><label for="rec-email">E-mail cadastrado</label>' +
+            '<input class="input" type="email" id="rec-email" name="email" maxlength="120" autocomplete="email" inputmode="email" required></div>' +
+          '<div class="actions-inline">' +
+            '<button type="button" class="btn btn-outline btn-sm" data-action="request-reset">Enviar código por e-mail</button></div>' +
+          '<div class="field" style="margin-top:10px;"><label for="rec-code">Código de 6 dígitos</label>' +
+            '<input class="input" type="text" id="rec-code" name="code" maxlength="6" inputmode="numeric" autocomplete="one-time-code" required></div>' +
+          renderPasswordInput('Nova senha', 'newPassword', 'rec-password', 'new-password') +
+          '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>' +
+          '<button type="submit" class="btn btn-success btn-block">Confirmar nova senha</button>' +
+        '</form>' +
+        '<div class="auth-footer-links">' +
+          '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Voltar ao login</button>' +
+        '</div>';
+      } else {
+        inner = '<form id="form-auth" class="auth-form" data-mode="login" novalidate>' +
+          '<div class="field"><label for="login-email">E-mail</label>' +
+            '<input class="input" type="email" id="login-email" name="email" maxlength="120" autocomplete="email" inputmode="email" required></div>' +
+          '<div class="field"><label for="login-password">Senha</label>' +
+            '<div class="password-wrap">' +
+              '<input class="input" type="password" id="login-password" name="password" maxlength="100" autocomplete="current-password" required>' +
+              '<button type="button" class="password-toggle" data-action="toggle-password" data-target="login-password" aria-pressed="false" aria-label="Mostrar senha">Mostrar</button>' +
+            '</div></div>' +
+          '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>' +
+          '<button type="submit" class="btn btn-success btn-block">Entrar</button>' +
+        '</form>' +
+        '<div class="auth-footer-links">' +
+          '<button type="button" class="auth-link-btn auth-link-primary" data-action="switch-auth" data-mode="register">Criar conta</button>' +
+          '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="recover">Esqueci a senha</button>' +
+        '</div>';
+      }
+
+      return '<div class="auth-modal-shell">' +
+        '<div class="auth-modal-head">' +
+          '<h2>' + esc(title) + '</h2>' +
+          '<button type="button" class="auth-close-btn" data-action="close-modal" aria-label="Fechar janela">✕</button>' +
+        '</div>' +
+        inner +
+      '</div>';
+    }
+
+    function renderClientProfileModal(user, todayStr) {
+      const u = user || {};
+      const today = todayStr || new Date().toISOString().slice(0, 10);
+      const rawPhone = String(u.phone || '');
+      const formattedPhone = (typeof Api !== 'undefined' && typeof Api.formatBrazilPhone === 'function')
+        ? Api.formatBrazilPhone(rawPhone)
+        : rawPhone;
+      const age = (typeof Api !== 'undefined' && typeof Api.calculateAge === 'function' && u.birth_date)
+        ? Api.calculateAge(u.birth_date, today)
+        : (typeof u.age === 'number' ? u.age : null);
+      const incomplete = !u.birth_date || !u.state || !u.city;
+
+      return '<div class="auth-modal-shell">' +
+        '<div class="auth-modal-head">' +
+          '<h2>Meus dados</h2>' +
+          '<button type="button" class="auth-close-btn" data-action="close-modal" aria-label="Fechar janela">✕</button>' +
+        '</div>' +
+        (incomplete ? '<p class="pro-approval-note" style="margin-bottom:12px;">Complete sua data de nascimento e localização para manter seu cadastro atualizado.</p>' : '') +
+        '<form id="form-client-profile" class="auth-form" data-version="' + esc(u.profile_version || '0') + '" novalidate>' +
+          '<div class="field"><label for="cp-name">Nome completo</label>' +
+            '<input class="input" type="text" id="cp-name" name="name" maxlength="80" autocomplete="name" value="' + esc(u.name || '') + '" required></div>' +
+          '<div class="field"><label for="cp-email">E-mail (identificação da conta)</label>' +
+            '<input class="input" type="email" id="cp-email" value="' + esc(u.email || '') + '" readonly disabled></div>' +
+          '<div class="auth-row-2">' +
+            '<div class="field"><label for="cp-phone">Telefone / WhatsApp</label>' +
+              '<input class="input" type="tel" id="cp-phone" name="phone" maxlength="19" autocomplete="tel" inputmode="tel" ' +
+                'value="' + esc(formattedPhone) + '" placeholder="(84) 99999-9999" required></div>' +
+            '<div class="field"><label for="cp-birth">Data de nascimento</label>' +
+              '<input class="input" type="date" id="cp-birth" name="birth_date" max="' + esc(today) + '" ' +
+                'value="' + esc(u.birth_date || '') + '" autocomplete="bday">' +
+              '<small class="field-hint" data-birth-hint aria-live="polite">' + (age !== null ? esc(age + ' anos (privado)') : 'Não exibida publicamente') + '</small></div>' +
+          '</div>' +
+          renderLocationPicker(u.state || '', u.city || '', u.ibge_city_code || '', 'cp') +
+          '<p class="auth-form-error hidden" id="client-profile-error" role="alert"></p>' +
+          '<button type="submit" class="btn btn-success btn-block">Salvar dados</button>' +
+        '</form>' +
+      '</div>';
+    }
+
+    /* ============== ADMIN PANEL ============== */
+    function renderProfessionalStatusBanner(commercial) {
+      const c = commercial || null;
+      if (!c) return '';
+      if (c.published && !c.expiring_soon) return '';
+
+      const approval = c.approval || c.registration_state || 'pending';
+      const contract = c.contract_state || c.financial || 'pending';
+      const payment = c.payment_state || (contract === 'confirmed' ? 'confirmed' : 'pending');
+      const missing = Array.isArray(c.missing_requirements) ? c.missing_requirements : [];
+      const hasActiveSubscription = ['confirmed', 'trial', 'exempt'].includes(contract);
+      const cards = [];
+
+      if (c.published && c.expiring_soon) {
+        cards.push('<div class="pro-status-notice tone-warn">' +
+          '<div class="pro-status-head"><strong>Contratação próxima do vencimento</strong><span class="badge badge-expired">Vigência até ' + esc(formatDateBr(c.expires_on)) + '</span></div>' +
+          '<p>' + esc(c.instructions || 'Renove sua assinatura para manter seu perfil publicado sem interrupção.') + '</p>' +
+          (c.pix_key ? '<p class="pro-status-meta">Chave Pix: <strong>' + esc(c.pix_key) + '</strong></p>' : '') +
+        '</div>');
+        return '<section class="pro-status-stack" aria-label="Situação cadastral e comercial">' + cards.join('') + '</section>';
+      }
+
+      if (approval === 'correction_requested') {
+        cards.push('<div class="pro-status-notice tone-warn">' +
+          '<div class="pro-status-head"><strong>Correção necessária no cadastro</strong><span class="badge badge-expired">Pendente de ajuste</span></div>' +
+          '<p>' + esc(c.approval_note || 'Precisamos que você revise e atualize as informações do seu cadastro profissional.') + '</p>' +
+          '<div class="pro-status-actions">' +
+            '<button type="button" class="btn btn-outline btn-sm" data-action="admin-tab" data-tab="profile">Corrigir cadastro</button>' +
+            '<button type="button" class="btn btn-success btn-sm" data-action="resubmit-registration">Reenviar para análise</button>' +
+          '</div>' +
+        '</div>');
+      } else if (approval === 'resubmitted') {
+        cards.push('<div class="pro-status-notice tone-info">' +
+          '<div class="pro-status-head"><strong>Cadastro reenviado para análise</strong><span class="badge badge-scheduled">Em revisão</span></div>' +
+          '<p>Recebemos suas correções. Assim que a equipe administrativa concluir a análise, o estado será atualizado automaticamente.</p>' +
+        '</div>');
+      } else if (approval === 'pending') {
+        cards.push('<div class="pro-status-notice tone-info">' +
+          '<div class="pro-status-head"><strong>Cadastro em análise</strong><span class="badge badge-scheduled">Aguardando aprovação</span></div>' +
+          '<p>Seu cadastro está aguardando aprovação administrativa. Você já pode configurar serviços, horários e apresentação.</p>' +
+        '</div>');
+      } else if (approval === 'rejected') {
+        cards.push('<div class="pro-status-notice tone-danger">' +
+          '<div class="pro-status-head"><strong>Cadastro reprovado</strong><span class="badge badge-cancelled">Reprovado</span></div>' +
+          '<p>' + esc(c.approval_note || 'Revise seus dados cadastrais e reenvie para nova avaliação.') + '</p>' +
+          '<div class="pro-status-actions">' +
+            '<button type="button" class="btn btn-outline btn-sm" data-action="admin-tab" data-tab="profile">Revisar perfil</button>' +
+            '<button type="button" class="btn btn-success btn-sm" data-action="resubmit-registration">Reenviar para análise</button>' +
+          '</div>' +
+        '</div>');
+      } else if (approval === 'suspended') {
+        cards.push('<div class="pro-status-notice tone-danger">' +
+          '<div class="pro-status-head"><strong>Perfil suspenso</strong><span class="badge badge-cancelled">Suspenso</span></div>' +
+          '<p>' + esc(c.approval_note || 'Sua publicação encontra-se suspensa. Entre em contato com a administração para regularização.') + '</p>' +
+        '</div>');
+      } else if (approval === 'approved' && !c.published) {
+        cards.push('<div class="pro-status-notice tone-ok">' +
+          '<div class="pro-status-head"><strong>Cadastro aprovado</strong><span class="badge badge-confirmed">Aprovado</span></div>' +
+          '<p>' + (hasActiveSubscription && missing.length
+            ? 'Falta apenas concluir os seguintes itens para publicar sua agenda: ' + esc(missing.join(', ')) + '.'
+            : 'Seu perfil está aprovado. Confira abaixo a situação da sua assinatura.') + '</p>' +
+          (hasActiveSubscription && missing.length
+            ? '<div class="pro-status-actions">' +
+                (missing.some(function(m){return m.indexOf('serviço')!==-1;})
+                  ? '<button type="button" class="btn btn-outline btn-sm" data-action="admin-tab" data-tab="services">Configurar serviços</button>'
+                  : '') +
+                '<button type="button" class="btn btn-outline btn-sm" data-action="admin-tab" data-tab="profile">Revisar perfil</button>' +
+              '</div>'
+            : '') +
+        '</div>');
+      }
+
+      if (hasActiveSubscription && !c.published) {
+        const subLabel = contract === 'trial' ? 'Período gratuito vigente' : contract === 'exempt' ? 'Isenção vigente' : 'Pagamento confirmado';
+        cards.push('<div class="pro-status-notice tone-ok">' +
+          '<div class="pro-status-head"><strong>' + esc(subLabel) + '</strong><span class="badge badge-confirmed">Ativa' + (c.expires_on ? ' até ' + esc(formatDateBr(c.expires_on)) : '') + '</span></div>' +
+          '<p>Sua situação comercial está regularizada.</p>' +
+        '</div>');
+      } else if (contract === 'expired') {
+        cards.push('<div class="pro-status-notice tone-danger">' +
+          '<div class="pro-status-head"><strong>Assinatura vencida</strong><span class="badge badge-cancelled">Vencida</span></div>' +
+          '<p>Regularize sua assinatura para continuar recebendo novos agendamentos.' + (c.instructions ? ' ' + esc(c.instructions) : '') + '</p>' +
+          (c.pix_key ? '<p class="pro-status-meta">Chave Pix: <strong>' + esc(c.pix_key) + '</strong></p>' : '') +
+        '</div>');
+      } else if (contract === 'suspended' || contract === 'reversed') {
+        cards.push('<div class="pro-status-notice tone-danger">' +
+          '<div class="pro-status-head"><strong>Contratação ' + (contract === 'reversed' ? 'estornada' : 'suspensa') + '</strong></div>' +
+          '<p>' + esc(c.instructions || 'Regularize sua contratação comercial junto à administração.') + '</p>' +
+        '</div>');
+      } else if (!hasActiveSubscription && approval !== 'rejected') {
+        cards.push('<div class="pro-status-notice tone-warn">' +
+          '<div class="pro-status-head"><strong>Pagamento pendente</strong><span class="badge badge-expired">Aguardando confirmação</span></div>' +
+          '<p>' + esc(c.instructions || 'Aguardamos a confirmação do seu pagamento para liberar a publicação comercial.') + '</p>' +
+          (c.pix_key ? '<p class="pro-status-meta">Chave Pix: <strong>' + esc(c.pix_key) + '</strong></p>' : '') +
+        '</div>');
+      }
+
+      return cards.length ? '<section id="pro-commercial-banner" class="pro-status-stack" aria-label="Situação cadastral e comercial">' + cards.join('') + '</section>' : '';
+    }
+
+    /* ============== EXPORT ============== */
+    return {
+      STATUS_LABELS: STATUS_LABELS,
+      icon:icon,
+      firstName:firstName,
+      capitalize:capitalize,
+      renderAvatar:renderAvatar,
+      WEEKDAYS_FULL:WEEKDAYS_FULL,
+      MONTHS:MONTHS,
+      renderChatMessage:renderChatMessage,
+      renderQuickQuestions:renderQuickQuestions,
+      renderChatTransient:renderChatTransient,
+      renderChatMode:renderChatMode,
+      renderClientHeader:renderClientHeader,
+      renderBottomNav:renderBottomNav,
+      renderAgendaBody:renderAgendaBody,
+      renderSlotsBlock:renderSlotsBlock,
+      renderReviewBar:renderReviewBar,
+      renderWeekStrip:renderWeekStrip,
+      renderSheet:renderSheet,
+      pubCommentCards:pubCommentCards,
+      pubFooter:pubFooter,
+      pubEmptyComments:pubEmptyComments,
+      renderCancelSheet:renderCancelSheet,
+      pickerRows:pickerRows,
+      homeModel:homeModel,
+      agCtx:agCtx,
+      dayInfo:dayInfo,
+      addDays:addDays,
+      dayWord:dayWord,
+      money:money,
+      durationBetween:durationBetween,
+      whatsappHref:whatsappHref,
+      agendaClock:agendaClock,
+      esc: esc,
+      formatDateBr: formatDateBr,
+      formatDateLong: formatDateLong,
+      renderClientExperience: renderClientExperience,
+      renderAuthModal: renderAuthModal,
+      renderOfferSummary: renderOfferSummary,
+      renderClientProfileModal: renderClientProfileModal,
+      renderProfessionalStatusBanner: renderProfessionalStatusBanner
+    };
+  })();
+</script>

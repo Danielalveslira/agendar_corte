@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="light">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <title>Agenda de Cortes</title>
+  <?!= include_('Styles') ?>
+  <?!= include_('TvStyles') ?>
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <header id="topbar" class="topbar"></header>
+    <main id="main-view"></main>
+    <nav id="bottom-nav" class="bottom-nav hidden" aria-label="Navegação principal"></nav>
+  </div>
+
+  <div id="modal-backdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div id="modal-sheet" class="modal-sheet"></div>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script>
+    window.__BOOT__ = <?!= bootJson ?>;
+    document.documentElement.dataset.appRelease = window.__BOOT__.appIdentity?.release_id || 'unconfigured';
+  </script>
+
+  <?!= include_('Transport') ?>
+  <?!= include_('Intro') ?>
+  <?!= include_('ClientServices') ?>
+  <?!= include_('MarkdownVendor') ?>
+  <?!= include_('MarkdownRenderer') ?>
+  <?!= include_('Analytic') ?>
+  <?!= include_('ProfileUI') ?>
+  <?!= include_('TvQr') ?>
+  <?!= include_('TvView') ?>
+  <?!= include_('Components') ?>
+  <?!= include_('ProPanel') ?>
+  <?!= include_('Scripts') ?>
+</body>
+</html>

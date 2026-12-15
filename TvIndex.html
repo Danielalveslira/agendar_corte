@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="referrer" content="no-referrer">
+  <title>Modo TV</title>
+  <style>html,body{height:100%;margin:0;overflow:hidden;background:#0B1019}#tv{position:fixed;top:0;right:0;bottom:0;left:0}</style>
+  <?!= include_('TvStyles') ?>
+</head>
+<body>
+  <div id="tv" class="tv" data-state="loading"></div>
+  <script>window.__TV__ = { slug: <?!= slugJson ?> };</script>
+  <?!= include_('Transport') ?>
+  <?!= include_('TvQr') ?>
+  <?!= include_('TvView') ?>
+  <?!= include_('TvClient') ?>
+</body>
+</html>

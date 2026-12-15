@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0B1019">
+  <title>Sem conexão — Agenda de Cortes</title>
+  <link rel="icon" href="/icons/favicon-32.png" type="image/png">
+  <link rel="stylesheet" href="/offline.css">
+</head>
+<body>
+  <main class="off" role="main">
+    <img class="off-logo" src="/icons/icon-192.png" width="72" height="72" alt="">
+    <h1>Você está sem conexão</h1>
+    <p>Não foi possível carregar o aplicativo. Verifique sua internet e tente novamente. Nenhuma ação foi realizada.</p>
+    <button type="button" id="retry" class="off-btn">Tentar novamente</button>
+    <p id="status" class="off-status" role="status" aria-live="polite"></p>
+  </main>
+  <script src="/offline.js"></script>
+</body>
+</html>
