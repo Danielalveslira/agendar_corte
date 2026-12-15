@@ -10,6 +10,9 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
+// Os testes geram pacotes/ para verificá-lo; se a pasta não existia antes, ela some no fim (a árvore do projeto não fica com cópias dos arquivos do Apps Script).
+const PACOTES_EXISTIA = fs.existsSync(path.join(ROOT, 'pacotes'));
+test.after(() => { if (!PACOTES_EXISTIA) fs.rmSync(path.join(ROOT, 'pacotes'), { recursive: true, force: true }); });
 const rules = () => import('../scripts/pacote-regras.mjs');
 const unstamp = text => text.replace(/\n*\/\/ agenda-release \w+\nconst AGENDA_RELEASE_\w+ = '\w+';\n?$/, '\n').replace(/\n*<!-- agenda-release:\w+ -->\n?$/, '\n');
 
