@@ -13,7 +13,7 @@ const SuperadminUI = (() => {
   function httpMode(){return !!(window.AgendaTransport&&window.AgendaTransport.mode==='http');}   // PWA: tokens em cookie HttpOnly; aqui só marcadores públicos
   const state = {
     token:httpMode()?window.AgendaTransport.marker():readSession(sessionKeys.token),admin:httpMode()?window.AgendaTransport.adminMarker():readSession(sessionKeys.admin),tab:'overview',navOpen:false,
-    sessionEpoch:0,readRevision:0,requests:new Map(),generations:new Map(),cache:new Map(),dirty:new Set(),
+    scroll:{},sessionEpoch:0,readRevision:0,requests:new Map(),generations:new Map(),cache:new Map(),dirty:new Set(),
     views:{overview:{},approvals:{page:1,queue:'pending'},accounts:{page:1,limit:20,sort:'newest',segment:'',queue_counts:false,query:'',role:'',state:'',city:'',account_status:'',approval_status:'',financial_status:'',start:'',end:''},
       finance:{page:1,product_type:'',start:'',end:'',query:'',method:'',kind:''},
       reviews:{page:1,limit:20,sort:'newest',segment:'',mode:'table',analytics:false,query:'',stars:'',category:'',comment_status:'',review_status:'',start:'',end:'',has_comment:''},
@@ -243,16 +243,25 @@ const SuperadminUI = (() => {
   function showLogin(message=''){state.mounted=false;root.className='';const ui=loginUi();if(ui)ui.show(message);else root.textContent=message||'Sessão encerrada.';}
   function mount(){
     state.mounted=true;root.className='sa-shell';root.dataset.navOpen='false';
-    root.innerHTML='<div class="sa-mobile-backdrop" data-action="close-nav"></div><aside class="sa-sidebar"><div class="sa-brand">Agenda de Cortes<small>Administração</small></div><nav aria-label="Seções administrativas">'+
+    try{root.dataset.collapsed=localStorage.getItem('agenda_sa_nav')==='collapsed'?'true':'false';}catch(_){root.dataset.collapsed='false';}
+    root.innerHTML='<div class="sa-mobile-backdrop" data-action="close-nav"></div><aside class="sa-sidebar"><div class="sa-brand"><span class="sa-brand-text">Agenda de Cortes<small>Administração</small></span><button type="button" class="sa-collapse" data-action="collapse-nav" aria-label="Recolher menu lateral" aria-pressed="false">«</button></div><nav aria-label="Seções administrativas">'+
       groups.map(group=>'<div class="sa-nav-group"><p class="sa-nav-group-title">'+group[0]+'</p>'+group[1].map(item=>
-        '<button class="sa-nav-item" type="button" data-tab="'+item[0]+'"><span class="sa-nav-icon" aria-hidden="true">'+item[2]+'</span>'+item[1]+'</button>').join('')+'</div>').join('')+
+        '<button class="sa-nav-item" type="button" data-tab="'+item[0]+'" title="'+item[1]+'"><span class="sa-nav-icon" aria-hidden="true">'+item[2]+'</span><span class="sa-nav-label">'+item[1]+'</span><span class="sa-nav-badge" data-badge="'+item[0]+'" hidden></span></button>').join('')+'</div>').join('')+
       '</nav></aside><div class="sa-content"><header class="sa-topbar"><div class="sa-actions">'+button('☰','toggle-nav','','secondary small sa-mobile-toggle')+
-      '<div><p class="sa-topbar-brand">Gestão da plataforma</p><h1 id="sa-title" class="sr-only"></h1></div></div><div class="sa-top-actions">'+button('Tema','theme','','secondary small')+button('Sair','logout','','secondary small')+
+      '<div><nav class="sa-crumbs sa-topbar-crumbs" aria-label="Trilha"><span>Gestão da plataforma</span><span aria-hidden="true">/</span><span id="sa-crumb-group"></span><span aria-hidden="true">/</span><strong id="sa-crumb-tab"></strong></nav><h1 id="sa-title" class="sr-only"></h1></div></div><div class="sa-top-actions">'+button('Tema','theme','','secondary small')+button('Sair','logout','','secondary small')+
       '</div></header><main id="sa-main">'+Object.keys(titles).map(tab=>'<section class="sa-section" data-section="'+tab+'" hidden><div class="sa-state sa-section-status" role="status" aria-live="polite" hidden></div><div class="sa-section-body"></div></section>').join('')+'</main></div>';
     const deep=/^#\/usuarios\/([A-Za-z0-9_-]{1,100})$/.exec(location.hash||'');
-    if(deep){navigate('accounts',false);whenPeople(m=>m.openFromHash(deep[1]));}else navigate(state.tab,false);
+    const tabHash=/^#\/([a-z]+)$/.exec(location.hash||''),hashTab=tabHash&&(tabHash[1]==='usuarios'?'accounts':tabHash[1]);
+    if(deep){navigate('accounts',false);whenPeople(m=>m.openFromHash(deep[1]));}else navigate(hashTab&&titles[hashTab]?hashTab:state.tab,false);
+    if(state.tab!=='overview')load('overview');   // um só pedido consolidado alimenta os contadores do menu
   }
   function section(tab){return root.querySelector('[data-section="'+tab+'"]');}
+  /** Contadores do menu: saem do resumo consolidado da Visão geral (um pedido só), nunca de um pedido por contador. */
+  function updateBadges(data){
+    if(!data||!root.querySelector)return;
+    const counts={approvals:Number(data.pending_approvals||0),reviews:Number(data.pending_reviews||0),advertising:Number(data.pending_payments||0)+Number(data.pending_campaigns||0),audit:Number(data.pending_operations||0)};
+    root.querySelectorAll('[data-badge]').forEach(node=>{const n=counts[node.dataset.badge]||0;node.hidden=!n;node.textContent=n>99?'99+':String(n);if(n)node.setAttribute('aria-label',n+' pendente(s)');else node.removeAttribute('aria-label');});
+  }
   function snapshot(section){
     const active=document.activeElement;
     return [...section.querySelectorAll('form[id]')].map(form=>({id:form.id,focus:form.contains(active)?active.name:'',values:[...form.elements].filter(el=>el.name).map((el,index)=>({index,name:el.name,value:el.value,checked:el.checked,type:el.type}))}));
@@ -277,15 +286,17 @@ const SuperadminUI = (() => {
   }
   function navigate(tab,historyEntry=true){
     if(!titles[tab]||!state.token||!state.admin)return;
-    const started=performance.now();closeFloatingMenu();state.tab=tab;root.dataset.navOpen='false';
+    const started=performance.now();closeFloatingMenu();state.scroll[state.tab]=window.scrollY;state.tab=tab;root.dataset.navOpen='false';
+    const group=groups.find(g=>g[1].some(item=>item[0]===tab));
+    const crumbGroup=root.querySelector('#sa-crumb-group'),crumbTab=root.querySelector('#sa-crumb-tab');if(crumbGroup)crumbGroup.textContent=group?group[0]:'';if(crumbTab)crumbTab.textContent=titles[tab];
     root.querySelector('#sa-title').textContent=titles[tab];
     root.querySelectorAll('[data-section]').forEach(node=>node.hidden=node.dataset.section!==tab);
     root.querySelectorAll('[data-tab]').forEach(node=>node.dataset.tab===tab?node.setAttribute('aria-current','page'):node.removeAttribute('aria-current'));
-    if(historyEntry)try{history.pushState({superadminTab:tab},'');}catch(_){}
+    if(historyEntry)try{history.pushState({superadminTab:tab},'','#/'+(tab==='accounts'?'usuarios':tab));}catch(_){}
     if(tab==='accounts'||tab==='reviews')ensurePeople();
     if(!section(tab).querySelector('.sa-section-body').hasChildNodes())renderSection(tab);
     load(tab);
-    requestAnimationFrame(()=>{perf.tabSwitchMs.push(Math.round(performance.now()-started));if(perf.tabSwitchMs.length>40)perf.tabSwitchMs.shift();});
+    requestAnimationFrame(()=>{window.scrollTo({top:state.scroll[tab]||0,behavior:'instant'});perf.tabSwitchMs.push(Math.round(performance.now()-started));if(perf.tabSwitchMs.length>40)perf.tabSwitchMs.shift();});
   }
   function invalidate(resources){
     const map={accounts:['accounts','approvals','overview'],finance:['finance','overview','insights'],advertising:['advertising','overview','insights'],
@@ -317,7 +328,7 @@ const SuperadminUI = (() => {
       else if(tab==='announcements')data=await readAdmin('apiAdminAnnouncements',{filter:view.filter,page:view.page});
       else data=await readAdmin('apiAdminAudit',view);
       if(epoch!==state.sessionEpoch||generation!==state.generations.get(tab))return;
-      state.cache.set(tab,{data,at:Date.now()});state.dirty.delete(tab);renderSection(tab);status(target,'');
+      state.cache.set(tab,{data,at:Date.now()});state.dirty.delete(tab);renderSection(tab);status(target,'');if(tab==='overview')updateBadges(data);
       return data;
     }catch(error){if(epoch!==state.sessionEpoch||generation!==state.generations.get(tab))return;
       if(isSessionError(error))return;
@@ -1678,6 +1689,7 @@ const SuperadminUI = (() => {
     const action=button.dataset.action;
     if(action==='toggle-menu'){openFloatingMenu(button);return;}
     closeFloatingMenu();
+    if(action==='collapse-nav'){const next=root.dataset.collapsed!=='true';root.dataset.collapsed=String(next);button.setAttribute('aria-pressed',String(next));button.setAttribute('aria-label',next?'Expandir menu lateral':'Recolher menu lateral');try{localStorage.setItem('agenda_sa_nav',next?'collapsed':'expanded');}catch(_){}return;}
     if(action&&(action.startsWith('u-')||action.startsWith('rv-'))){whenPeople(m=>m.action(action,button));return;}
     if(button.dataset.tab){navigate(button.dataset.tab);return;}
     if(String(action||'').startsWith('ann-')){await handleAnnouncementAction(button,action);return;}
