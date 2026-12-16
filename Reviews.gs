@@ -87,9 +87,25 @@ const Reviews = (()=>{
     const review=DB.readByKey('REVIEWS','appointment_id',appointmentId),professional=DB.readByKey('USERS','user_id',appointment.user_id);
     return card(appointment,review&&review.client_user_id===user.user_id?review:null,professional);
   }
+  /** Segmentos da tela de moderação: a regra é por exceção — o comentário com consentimento já nasce público; aqui só se vê o que exige atenção. */
+  const SEGMENTS=['all','published','private','flagged','hidden','invalid'];
+  const REVIEW_SORTS={newest:(a,b)=>String(b.created_at).localeCompare(String(a.created_at))||String(a.id).localeCompare(String(b.id)),
+    oldest:(a,b)=>String(a.created_at).localeCompare(String(b.created_at))||String(a.id).localeCompare(String(b.id)),
+    lowest:(a,b)=>(Reputation.reviewAverage(a)??6)-(Reputation.reviewAverage(b)??6)||String(b.created_at).localeCompare(String(a.created_at))||String(a.id).localeCompare(String(b.id)),
+    highest:(a,b)=>(Reputation.reviewAverage(b)??-1)-(Reputation.reviewAverage(a)??-1)||String(b.created_at).localeCompare(String(a.created_at))||String(a.id).localeCompare(String(b.id))};
+  const inSegment_=(row,segment,validRow)=>{
+    const v=visibility(row);
+    if(segment==='published')return validRow&&v==='public';
+    if(segment==='private')return row.review_status==='active'&&(v==='private'||v==='pending');
+    if(segment==='flagged')return v==='reported';
+    if(segment==='hidden')return v==='removed';
+    if(segment==='invalid')return !validRow;
+    return true;};
   function adminList(filters){
     const f=filters&&typeof filters==='object'&&!Array.isArray(filters)?filters:{};
-    const size=20,page=Math.max(1,Math.min(100000,Math.floor(Number(f.page)||1)));
+    const size=Number(f.limit)===50?50:20,page=Math.max(1,Math.min(100000,Math.floor(Number(f.page)||1)));
+    const segment=SEGMENTS.includes(f.segment)?f.segment:'all';
+    const sortKey=Object.prototype.hasOwnProperty.call(REVIEW_SORTS,f.sort)?f.sort:'newest';
     const start=f.start?Validation.validateDateStr(f.start,'Início'):'';
     const end=f.end?Validation.validateDateStr(f.end,'Fim'):'';
     if(start&&end&&end<start)Utils.throwError('Período inválido.','INVALID_DATE');
@@ -101,25 +117,30 @@ const Reviews = (()=>{
     const appointments=new Map(DB.readColumns('APPOINTMENTS',[
       'appointment_id','service_name','appointment_date','status','client_user_id','user_id'])
       .map(appointment=>[appointment.appointment_id,appointment]));
-    const all=DB.readAll('REVIEWS'),valid=all.filter(row=>{
-      const appointment=appointments.get(row.appointment_id);
-      return row.review_status==='active'&&appointment?.status==='completed'&&
-        appointment.client_user_id===row.client_user_id&&appointment.user_id===row.user_id;
-    });
+    const all=DB.readAll('REVIEWS');
+    const isValid=row=>{const appointment=appointments.get(row.appointment_id);
+      return row.review_status==='active'&&appointment?.status==='completed'&&appointment.client_user_id===row.client_user_id&&appointment.user_id===row.user_id;};
+    const valid=all.filter(isValid);
     const averages=valid.map(row=>Reputation.reviewAverage(row)).filter(value=>value!==null);
+    const counts={all:all.length,published:0,private:0,flagged:0,hidden:0,invalid:0};
+    all.forEach(row=>{const ok=isValid(row);SEGMENTS.slice(1).forEach(key=>{if(inSegment_(row,key,ok))counts[key]++;});});
     const summary={average:averages.length?Math.round(averages.reduce((a,b)=>a+b,0)/averages.length*10)/10:null,
-      count:valid.length,pending_comments:all.filter(row=>row.comment&&row.comment_status==='private'&&row.comment_public_opt_in==='true').length,
-      reported:all.filter(row=>row.comment_status==='reported').length,
+      count:valid.length,rated:averages.length,
+      awaiting_reconciliation:all.filter(row=>row.comment&&row.comment_status==='private'&&row.comment_public_opt_in==='true').length,
+      pending_comments:all.filter(row=>row.comment&&row.comment_status==='private'&&row.comment_public_opt_in==='true').length,
+      reported:counts.flagged,exceptions:counts.flagged,
+      with_comment:all.filter(row=>!!row.comment).length,
       positive_percent:averages.length?Math.round(averages.filter(value=>value>=4).length/averages.length*1000)/10:null};
     const rows=all.filter(row=>(!f.user_id||row.user_id===f.user_id)&&
       (!name||String(users.get(row.user_id)?.name||'').toLocaleLowerCase('pt-BR').includes(name))&&
+      inSegment_(row,segment,isValid(row))&&
       (!f.comment_status||row.comment_status===f.comment_status)&&(!f.review_status||row.review_status===f.review_status)&&
       (!start||row.created_at.slice(0,10)>=start)&&(!end||row.created_at.slice(0,10)<=end)&&
       (!['yes','true'].includes(String(f.has_comment))||!!row.comment)&&
       (!['no','false'].includes(String(f.has_comment))||!row.comment)&&
       (!f.category||Number(row[f.category])>=1&&Number(row[f.category])<=5)&&
       (stars===null||Math.round(Reputation.reviewAverage(row)||0)===stars))
-      .sort((a,b)=>b.created_at.localeCompare(a.created_at));
+      .sort(REVIEW_SORTS[sortKey]);
     const frequencies=new Map();rows.forEach(row=>{const key=row.user_id+'|'+row.client_user_id;
       frequencies.set(key,(frequencies.get(key)||0)+1);});
     const items=rows.slice((page-1)*size,page*size).map(row=>{
@@ -130,9 +151,9 @@ const Reviews = (()=>{
         average:Reputation.reviewAverage(row),
         scores:scoresOf_(row),comment:text_(row.comment),
         comment_status:row.comment_status,review_status:row.review_status,
-        comment_public_opt_in:row.comment_public_opt_in==='true',visibility:visibility(row),created_at:row.created_at,
+        comment_public_opt_in:row.comment_public_opt_in==='true',visibility:visibility(row),created_at:row.created_at,valid:isValid(row),
         risk_note:(frequencies.get(row.user_id+'|'+row.client_user_id)||0)>3?'Avaliações frequentes da mesma conta; verificar contexto.':''};});
-    return {items,summary,page,pages:Math.max(1,Math.ceil(rows.length/size)),total:rows.length};
+    return {items,summary,counts,segment,sort:sortKey,limit:size,page,pages:Math.max(1,Math.ceil(rows.length/size)),total:rows.length};
   }
   function history(id){return DB.readAll('REVIEW_CHANGES').filter(row=>row.review_id===id)
     .sort((a,b)=>b.created_at.localeCompare(a.created_at)).slice(0,50);}

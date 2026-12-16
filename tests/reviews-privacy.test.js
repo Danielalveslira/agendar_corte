@@ -515,3 +515,29 @@ test('P32: reconciliação dos comentários antigos — dry-run não grava, só 
   assert.equal(rb2.reverted, 1); assert.equal(row(eligible.id).comment_status, 'private');
   assert.equal(plain(api.Reviews.rollbackReconciliation({ apply: true })).reverted, 0, 'idempotente');
 });
+
+test('P33: lista administrativa por segmento (publicadas/privadas/sinalizadas/ocultadas/inválidas), contadores, ordenação e páginas 20/50', () => {
+  const { api, add, pub } = setup();
+  add('pro_1', pub({ comment: 'Publicada', comment_status: 'public', comment_public_opt_in: 'true' }));
+  add('pro_1', pub({ comment: 'Privada', comment_status: 'private', comment_public_opt_in: 'false' }));
+  add('pro_1', pub({ comment: 'Denunciada', comment_status: 'reported', comment_public_opt_in: 'true' }));
+  add('pro_1', pub({ comment: 'Oculta', comment_status: 'hidden', comment_public_opt_in: 'true' }));
+  add('pro_1', pub({ comment: 'Inválida', comment_status: 'private', comment_public_opt_in: 'false', review_status: 'invalid' }));
+  const all = plain(api.Reviews.adminList({}));
+  assert.equal(all.total, 5);
+  assert.deepEqual(all.counts, { all: 5, published: 1, private: 1, flagged: 1, hidden: 1, invalid: 1 });
+  const textOf = seg => plain(api.Reviews.adminList({ segment: seg })).items.map(i => i.comment).join();
+  assert.equal(textOf('published'), 'Publicada');
+  assert.equal(textOf('private'), 'Privada');
+  assert.equal(textOf('flagged'), 'Denunciada');
+  assert.equal(textOf('hidden'), 'Oculta');
+  assert.equal(textOf('invalid'), 'Inválida');
+  assert.equal(plain(api.Reviews.adminList({ segment: 'qualquer' })).segment, 'all', 'segmento desconhecido cai em Todas');
+  assert.equal(all.summary.exceptions, 1, 'exceções = sinalizadas, não "pendentes de aprovação"');
+  assert.equal(all.summary.awaiting_reconciliation, 0);
+  const sorted = plain(api.Reviews.adminList({ sort: 'oldest' }));
+  assert.equal(sorted.sort, 'oldest');
+  assert.equal(plain(api.Reviews.adminList({ sort: 'x;drop' })).sort, 'newest');
+  assert.equal(plain(api.Reviews.adminList({ limit: 50 })).limit, 50);
+  assert.equal(plain(api.Reviews.adminList({ limit: 7 })).limit, 20);
+});
