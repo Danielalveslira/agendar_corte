@@ -222,3 +222,40 @@ function instalarGatilhosAgenda() {
 function auditarGatilhosAgenda() { editorOwnerOnly_(); const rows = auditarGatilhos_(); editorReport_('Gatilhos da Agenda de Cortes', rows.map(item => (item.installed ? '[instalado] ' : '[AUSENTE]   ') + item.handler + ' — instalador: ' + item.installer)); return rows; }
 /** Inventário somente leitura de propriedades (nomes e tamanhos, nunca valores) e gatilhos, para backup da configuração. */
 function inventariarConfiguracao() { editorOwnerOnly_(); return inventarioConfiguracaoBackup_(); }
+
+/**
+ * Comentários antigos que ficaram "aguardando aprovação" antes da publicação automática (ver Reviews.reconcileLegacy).
+ * Duas funções, sem parâmetros (padrão deste arquivo): Simular (DRY-RUN: só conta elegíveis e excluídos por motivo, nada é gravado) e
+ * Aplicar (lotes de 50; repita até "restantes: 0"). Idempotente e auditado. Só o proprietário, no editor. Devolve apenas contagens.
+ */
+function reconciliarComentariosAntigosSimular() {
+  editorOwnerOnly_();
+  return reconciliarComentarios_(false);
+}
+function reconciliarComentariosAntigosAplicar() {
+  editorOwnerOnly_();
+  return reconciliarComentarios_(true);
+}
+function reconciliarComentarios_(apply) {
+  editorOwnerOnly_();
+  const r = Reviews.reconcileLegacy({ apply: apply, limit: 50, actor_id: 'editor' });
+  const ex = Object.keys(r.excluded).map(k => '  excluídos (' + k + '): ' + r.excluded[k]);
+  return editorReport_(r.dry_run ? 'Reconciliação de comentários antigos — DRY-RUN (nada foi gravado)' : 'Reconciliação de comentários antigos — APLICADA',
+    ['elegíveis: ' + r.eligible, 'aplicados neste lote: ' + r.applied, 'restantes: ' + r.remaining].concat(ex));
+}
+
+/** Desfaz a reconciliação apenas onde nada mudou depois (Simular = DRY-RUN). */
+function reverterReconciliacaoComentariosSimular() {
+  editorOwnerOnly_();
+  return reverterReconciliacao_(false);
+}
+function reverterReconciliacaoComentariosAplicar() {
+  editorOwnerOnly_();
+  return reverterReconciliacao_(true);
+}
+function reverterReconciliacao_(apply) {
+  editorOwnerOnly_();
+  const r = Reviews.rollbackReconciliation({ apply: apply, actor_id: 'editor' });
+  return editorReport_(r.dry_run ? 'Reversão da reconciliação — DRY-RUN' : 'Reversão da reconciliação — APLICADA',
+    ['reversíveis: ' + r.revertable, 'revertidos: ' + r.reverted, 'ignorados (mudaram depois): ' + r.skipped_changed_later]);
+}
