@@ -13,8 +13,8 @@ const SuperadminUI = (() => {
   function httpMode(){return !!(window.AgendaTransport&&window.AgendaTransport.mode==='http');}   // PWA: tokens em cookie HttpOnly; aqui só marcadores públicos
   const state = {
     token:httpMode()?window.AgendaTransport.marker():readSession(sessionKeys.token),admin:httpMode()?window.AgendaTransport.adminMarker():readSession(sessionKeys.admin),tab:'overview',navOpen:false,
-    scroll:{},sessionEpoch:0,readRevision:0,requests:new Map(),generations:new Map(),cache:new Map(),dirty:new Set(),
-    views:{overview:{},approvals:{page:1,queue:'pending'},accounts:{page:1,limit:20,sort:'newest',segment:'',queue_counts:false,query:'',role:'',state:'',city:'',account_status:'',approval_status:'',financial_status:'',start:'',end:''},
+    scroll:{},lastScroll:0,sessionEpoch:0,readRevision:0,requests:new Map(),generations:new Map(),cache:new Map(),dirty:new Set(),
+    views:{overview:{},approvals:{page:1,queue:'pending',query:'',sort:'newest',limit:20},accounts:{page:1,limit:20,sort:'newest',segment:'',queue_counts:false,query:'',role:'',state:'',city:'',account_status:'',approval_status:'',financial_status:'',start:'',end:''},
       finance:{page:1,product_type:'',start:'',end:'',query:'',method:'',kind:''},
       reviews:{page:1,limit:20,sort:'newest',segment:'',mode:'table',analytics:false,query:'',stars:'',category:'',comment_status:'',review_status:'',start:'',end:'',has_comment:''},
       advertising:{page:1,status:'',query:'',subtab:'campaigns',planEditor:null,campaignDraft:{}},
@@ -286,7 +286,7 @@ const SuperadminUI = (() => {
   }
   function navigate(tab,historyEntry=true){
     if(!titles[tab]||!state.token||!state.admin)return;
-    const started=performance.now();closeFloatingMenu();state.scroll[state.tab]=window.scrollY;state.tab=tab;root.dataset.navOpen='false';
+    const started=performance.now();closeFloatingMenu();state.scroll[state.tab]=state.lastScroll||0;   // lido do evento de rolagem: ler scrollY aqui forçaria um layout síncronostate.tab=tab;root.dataset.navOpen='false';
     const group=groups.find(g=>g[1].some(item=>item[0]===tab));
     const crumbGroup=root.querySelector('#sa-crumb-group'),crumbTab=root.querySelector('#sa-crumb-tab');if(crumbGroup)crumbGroup.textContent=group?group[0]:'';if(crumbTab)crumbTab.textContent=titles[tab];
     root.querySelector('#sa-title').textContent=titles[tab];
@@ -296,7 +296,7 @@ const SuperadminUI = (() => {
     if(tab==='accounts'||tab==='reviews')ensurePeople();
     if(!section(tab).querySelector('.sa-section-body').hasChildNodes())renderSection(tab);
     load(tab);
-    requestAnimationFrame(()=>{window.scrollTo({top:state.scroll[tab]||0,behavior:'instant'});perf.tabSwitchMs.push(Math.round(performance.now()-started));if(perf.tabSwitchMs.length>40)perf.tabSwitchMs.shift();});
+    requestAnimationFrame(()=>{{const y=state.scroll[tab]||0;if(Math.abs((state.lastScroll||0)-y)>1)window.scrollTo({top:y,behavior:'instant'});}perf.tabSwitchMs.push(Math.round(performance.now()-started));if(perf.tabSwitchMs.length>40)perf.tabSwitchMs.shift();});
   }
   function invalidate(resources){
     const map={accounts:['accounts','approvals','overview'],finance:['finance','overview','insights'],advertising:['advertising','overview','insights'],
@@ -318,7 +318,7 @@ const SuperadminUI = (() => {
     try{
       let data;
       if(tab==='overview')data=await readAdmin('apiAdminOverview');
-      else if(tab==='approvals')data=await readAdmin('apiAdminAccounts',{role:'professional',queue:view.queue||'pending',page:view.page});
+      else if(tab==='approvals')data=await readAdmin('apiAdminAccounts',{role:'professional',queue:view.queue||'pending',page:view.page,query:view.query||'',sort:view.sort||'newest',limit:Number(view.limit)===50?50:20});
       else if(tab==='accounts')data=await readAdmin('apiAdminAccounts',view);
       else if(tab==='finance')data=await readAdmin('apiAdminFinancial',view);
       else if(tab==='reviews')data=await readAdmin('apiAdminReviews',view);
@@ -341,9 +341,11 @@ const SuperadminUI = (() => {
     const latest=monthly.find(row=>row.month===month)||{};
     const revenue=data.monthly_received_cents??((Number(latest.subscription_cents)||0)+(Number(latest.advertising_cents)||0));
     const pending=Array.isArray(data.pending_actions)?data.pending_actions:[];
+    const net=data.monthly_net_cents??revenue,refunds=Math.max(0,revenue-net);
     return heading('Visão geral','Indicadores da plataforma em '+month)+
-      '<div class="sa-stack"><div class="sa-grid">'+metric('Receita recebida no mês',money(revenue),'Recebimentos da plataforma')+
+      '<div class="sa-stack"><div class="sa-grid">'+metric('Receita líquida da plataforma no mês',money(net),'Recebimentos menos estornos')+
       metric('Profissionais pagantes',data.paying??0)+metric('Profissionais publicados',data.published??0)+
+      metric('Novos clientes no mês',latest.clients??0)+metric('Agendamentos no mês',latest.bookings??0)+
       metric('Aprovações pendentes',data.pending_approvals??0)+'</div>'+
       '<div class="sa-grid two"><section class="sa-panel"><h3>Precisam de atenção</h3><div class="sa-list">'+
       (pending.some(item=>item.count>0)?pending.filter(item=>item.count>0).map(item=>
@@ -351,7 +353,7 @@ const SuperadminUI = (() => {
       '</div></section><section class="sa-panel"><h3>Receita por produto</h3><div class="sa-grid two">'+
       metric('Assinaturas',money(data.monthly_subscription_cents??latest.subscription_cents??0))+
       metric('Publicidade',money(data.monthly_ad_cents??latest.advertising_cents??0))+
-      metric('Líquida de estornos',money(data.monthly_net_cents??revenue))+
+      metric('Recebido (bruto)',money(revenue))+metric('Estornos',money(refunds))+metric('Líquida de estornos',money(net))+
       metric('Receita acumulada',money(data.accumulated_received_cents??data.received_cents??0))+
       '</div></section></div>'+
       '<div class="sa-grid two"><section class="sa-panel"><h3>Base de usuários</h3><div class="sa-grid two">'+
@@ -456,7 +458,9 @@ const SuperadminUI = (() => {
     const queueBar=approvals?'<div class="sa-segment" role="tablist" aria-label="Filas de aprovação">'+
       queueTabs.map(([key,lbl,cnt])=>'<button type="button" role="tab" data-action="approval-queue" data-queue="'+key+'" aria-selected="'+((view.queue||'pending')===key)+'">'+esc(lbl)+(cnt!=null?' ('+esc(cnt)+')':'')+'</button>').join('')+
       '</div>':'';
-    const filters='';
+    const filters=approvals?'<form id="sa-approvals-filter" class="sa-form-grid three" role="search">'+field('query','Buscar profissional',view.query||'','search','maxlength="100" autocomplete="off" placeholder="Nome, e-mail, telefone ou cidade"')+
+      select('sort','Ordenar por',[['newest','Mais recentes'],['oldest','Mais antigos'],['name','Nome (A–Z)'],['name_desc','Nome (Z–A)']],view.sort||'newest')+
+      select('limit','Itens por página',[['20','20'],['50','50']],String(view.limit||20))+'<div class="sa-actions"><button class="sa-button" type="submit">Aplicar</button></div></form>':'';
     const rows=data?.items||[];
     const emptyMsg=approvals
       ?({pending:'Nenhum cadastro aguardando análise inicial.',payment_pending:'Nenhum profissional ativo com pagamento pendente.',correction_requested:'Nenhuma correção pendente com profissionais.',resubmitted:'Nenhum cadastro reenviado aguardando análise.'}[view.queue||'pending']||'Nenhum registro nesta fila.')
@@ -1863,7 +1867,7 @@ const SuperadminUI = (() => {
     }
     if(modules().people&&modules().people.submit(form))return;
     const values=formData(form);
-    const filterTabs={'sa-finance-filter':'finance',
+    const filterTabs={'sa-approvals-filter':'approvals','sa-finance-filter':'finance',
       'sa-ad-filter':'advertising','sa-insights-filter':'insights','sa-audit-filter':'audit'};
     if(filterTabs[form.id]){
       const target=filterTabs[form.id];
@@ -1941,7 +1945,7 @@ const SuperadminUI = (() => {
   });
   document.addEventListener('keydown',event=>{if(event.key==='Escape')closeFloatingMenu();});
   document.addEventListener('submit',handleSubmit);
-  window.addEventListener('scroll',closeFloatingMenu,{passive:true});
+  window.addEventListener('scroll',()=>{state.lastScroll=window.scrollY;closeFloatingMenu();},{passive:true});
   const refreshOnFocus=()=>{if(state.token&&state.admin&&!document.hidden){const cached=state.cache.get(state.tab);if(!cached||Date.now()-cached.at>15000)load(state.tab,true);}};
   window.addEventListener('focus',refreshOnFocus);
   // O analisador Markdown (pacote sob demanda) chegou: redesenha o que estava como texto simples (respostas da IA em Insights).

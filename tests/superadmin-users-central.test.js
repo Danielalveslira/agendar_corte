@@ -189,7 +189,7 @@ test('U10 avaliações do usuário: recebidas/feitas, trecho limitado e visibili
 });
 
 test('U11 escala: leituras de planilha constantes por chamada e payload limitado (1k/10k/50k)', () => {
-  for (const n of [1000, 10000, 50000]) {
+  for (const n of process.env.MEASURE ? [1000, 10000, 50000, 100000] : [1000, 10000, 50000]) {
     const W = world();
     const rows = [];
     for (let i = 0; i < n; i++) rows.push({ user_id: 'u_' + String(i).padStart(6, '0'), name: 'Pessoa ' + i, email: 'p' + i + '@example.test', role: i % 5 ? 'client' : 'professional',
@@ -205,5 +205,24 @@ test('U11 escala: leituras de planilha constantes por chamada e payload limitado
     assert.ok(JSON.stringify(res).length < 40000, 'payload ~ 20 itens, nunca a base inteira (n=' + n + ')');
     assert.ok(reads <= 3, 'leituras constantes (n=' + n + ', leituras=' + reads + ')');
     if (process.env.MEASURE) console.log('users n=' + n + ' ms=' + ms + ' reads=' + reads + ' bytes=' + JSON.stringify(res).length);
+  }
+});
+
+test('U12 escala das avaliações: lista administrativa com leituras constantes e payload de uma página (1k/10k/50k)', () => {
+  for (const n of [1000, 10000, 50000]) {
+    const W = world();
+    W.addPro('pro_a');
+    const rows = [];
+    for (let i = 0; i < n; i++) rows.push({ id: 'rev_' + i, appointment_id: 'ap_' + i, user_id: 'pro_a', client_user_id: 'c_' + (i % 500), technical: '5', service: '4', comment: i % 3 ? 'texto ' + i : '',
+      comment_status: i % 7 ? 'public' : 'private', comment_public_opt_in: 'true', review_status: 'active', created_at: '2026-11-' + String(1 + (i % 28)).padStart(2, '0') + 'T10:00:00' });
+    W.w.DB.appendRows('REVIEWS', rows);
+    const before = W.w.DB.readCount();
+    const t0 = Date.now();
+    const res = W.plain(W.ctx.Reviews.adminList({ segment: 'invalid', limit: 20, analytics: true }));
+    const ms = Date.now() - t0, reads = W.w.DB.readCount() - before;
+    assert.ok(res.items.length <= 20);
+    assert.ok(JSON.stringify(res).length < 30000, 'payload de uma página, não da base (n=' + n + ')');
+    assert.ok(reads <= 4, 'leituras constantes (n=' + n + ', leituras=' + reads + ')');
+    if (process.env.MEASURE) console.log('reviews n=' + n + ' ms=' + ms + ' reads=' + reads + ' bytes=' + JSON.stringify(res).length);
   }
 });
