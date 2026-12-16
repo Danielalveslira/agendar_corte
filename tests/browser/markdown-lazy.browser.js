@@ -14,7 +14,6 @@ test('ML1: sem o analisador o assistente mostra texto simples; ao chegar o anali
   try {
     const {page} = app;
     await page.waitForSelector('#bottom-nav [data-tab="home"]');
-    await page.waitForSelector('#app-intro', {state: 'detached'}).catch(() => {});
     await page.waitForTimeout(500);
     const had = await page.evaluate(() => { window.__marked = window.marked; try { delete window.marked; } catch (_) {} return typeof window.__marked; });
     assert.notEqual(had, 'undefined', 'o ambiente de teste traz o analisador no legado');

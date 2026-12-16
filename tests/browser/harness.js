@@ -108,16 +108,13 @@ async function open(options) {
   });
   await page.addInitScript(RPC_STUB);
   if (options.init) await page.addInitScript(options.init);
-  // A introdução animada cobre a tela por alguns segundos: os testes a tratam como já vista, salvo `intro: true`.
   const sessionSeed = Object.assign({}, options.session || {});
   const localSeed = Object.assign({}, options.local || {});
   await page.addInitScript(({session, local, theme}) => {
     try { for (const [key, value] of Object.entries(session || {})) sessionStorage.setItem(key, value); } catch (_) { /* armazenamento bloqueado de propósito */ }
     try { for (const [key, value] of Object.entries(local || {})) localStorage.setItem(key, value); if (theme) localStorage.setItem('agenda_corte_theme', theme); } catch (_) {}
   }, {session: sessionSeed, local: localSeed, theme: options.theme});
-  // A introdução cobre o app a cada carga (comportamento do produto). Os testes a ocultam por CSS, salvo `intro: true`; ela continua rodando por baixo.
-  const html0 = render(options.template, options.variables);
-  const html = options.intro ? html0 : html0.replace('<head>', '<head><style id="__test_hide_intro">#app-intro{display:none!important}</style>');
+  const html = render(options.template, options.variables);
   await page.route(ORIGIN + '/**', route => route.fulfill({status: 200, contentType: 'text/html; charset=utf-8', body: html}));
   try {
     await page.goto(ORIGIN + '/' + (options.hash || ''));

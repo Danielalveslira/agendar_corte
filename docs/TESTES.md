@@ -59,7 +59,7 @@ Chrome/Edge headless via Playwright, com backend simulado (o Apps Script entra c
 
 | Tema | Arquivos (padrão de nome) |
 |---|---|
-| PWA e infraestrutura do navegador | `pwa` (manifest, ícones, headers, CSP sem violações, Service Worker, offline, instalação, aviso de atualização, kill switch, CSRF, sessão adulterada, multi-aba, o pacote do painel só baixa ao abrir o painel), `intro` |
+| PWA e infraestrutura do navegador | `pwa` (manifest, ícones, headers, CSP sem violações, Service Worker, offline, instalação, aviso de atualização, kill switch, CSRF, sessão adulterada, multi-aba, o pacote do painel só baixa ao abrir o painel), `intro` (abertura sem apresentação: nada cobre a tela, interação imediata) |
 | Autenticação e cliente | `auth`, `auth-redesign` (login, cadastro em 2 etapas, recuperação em 3 etapas, 320–430 px, claro/escuro), `client-mobile`, `home-quick-booking` (reserva rápida na Início, 2 toques, rascunho após login), `markdown-lazy`, `chat`, `reviews-redesign` |
 | Desempenho móvel | `mobile-performance` (CLS, troca de aba, chamadas até a Início; LCP/INP só registrados, ver `docs/MELHORIAS_MOBILE.md`) |
 | Painel profissional | `professional-panel`, `panel-refresh`, `pro-reviews-dashboard`, `analytics`, `home-and-tv-settings`, `activation-center`, `commercial-onboarding` |
@@ -95,7 +95,6 @@ Scripts **sintéticos**, para comparar antes e depois de uma mudança. Não são
 | `node tests/measure-tv.js` | Leituras de planilha por sincronização da TV (cache frio e aquecido), tamanho do payload e peso da página |
 | `node tests/measure-tv-capacity.js` | Recusas por limite, maior intervalo entre dados recebidos e leituras para 1 a 12 TVs, com relógio simulado |
 | `RUNS=7 CPU=4 node tests/browser/measure-panel.js` | Tempo do painel profissional em Chrome com CPU limitada (`RUNS` = repetições, `CPU` = fator de lentidão) |
-| `RUNS=7 CPU=4 node tests/browser/measure-intro.js` | Custo da introdução animada: tempo até renderizar, tarefas longas e quadros perdidos |
 
 Para números reais, use o aparelho (seção 6, parte E) e a aba Execuções do Apps Script.
 
@@ -213,9 +212,9 @@ Android recente (Chrome), de preferência também um Android de entrada (até 3 
 
 | # | Verificação | Esperado |
 |---|---|---|
-| I1 | Abrir o app | Introdução da tesoura; tocar em qualquer ponto pula; sem toque termina em cerca de 1,5 s |
-| I2 | Recarregar, abrir nova sessão, entrar e sair | A introdução toca a cada carga (não depende de localStorage nem cookies). Exceção deliberada: link de consulta (`?code=`) abre direto |
-| I3 | "Reduzir movimento" no sistema | Introdução estática e curta (cerca de 1 s) |
+| I1 | Abrir o app | Sem apresentação animada: a Início (ou o esqueleto de carregamento) aparece direto e responde ao toque de imediato |
+| I2 | Recarregar, abrir nova sessão, entrar e sair | Sempre direto ao conteúdo; link de consulta (`?code=`) também |
+| I3 | "Reduzir movimento" no sistema | Nenhuma animação decorativa atrasa nem esconde o conteúdo |
 | I4 | Cliente: Início, Agenda, dia e horário, confirmar | Fluxo completo; barra inferior visível; nada atrás do notch ou da barra de gestos |
 | I5 | Cliente: campo do Assistente com teclado aberto | Campo visível acima do teclado; a barra inferior some com o teclado e volta ao fechar |
 | I6 | Cliente: Perfil, editar dados | Campo focado nunca coberto; Salvar alcançável |
@@ -233,7 +232,7 @@ Leitor de tela (TalkBack, VoiceOver; NVDA ou VoiceOver no desktop):
 
 | # | Verificação | Esperado |
 |---|---|---|
-| I16 | Abrir o app | A introdução (decorativa) **não é narrada**; vai direto ao conteúdo |
+| I16 | Abrir o app | O leitor de tela vai direto ao conteúdo (não há camada decorativa) |
 | I17 | Barra inferior | Cada aba com nome e "selecionado" na atual |
 | I18 | Agenda do profissional | Cada atendimento como botão, com cliente, horário e situação |
 | I19 | Abrir e fechar modal | Foco entra no modal, o título é anunciado, fechar devolve o foco ao item de origem |
@@ -242,7 +241,7 @@ Leitor de tela (TalkBack, VoiceOver; NVDA ou VoiceOver no desktop):
 | I22 | Avisos (toast) e erros | Anunciados sem mover o foco |
 | I23 | Gráficos de Resultados | Há alternativa textual (totais, média) |
 
-Teclado (desktop): `Tab` em todas as telas com ordem lógica e foco sempre visível; `Esc` fecha modal e devolve o foco; `Enter`/`Espaço` pulam a introdução; zoom de 200% e 400% sem rolagem horizontal nem perda de função.
+Teclado (desktop): `Tab` em todas as telas com ordem lógica e foco sempre visível; `Esc` fecha modal e devolve o foco; zoom de 200% e 400% sem rolagem horizontal nem perda de função.
 
 ### Parte J. Modo TV em ambiente real
 

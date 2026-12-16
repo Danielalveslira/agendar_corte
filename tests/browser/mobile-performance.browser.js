@@ -62,7 +62,6 @@ async function measure({ cpu = 1, network = null, label }) {
   await page.goto(env.url + '/', { waitUntil: 'load' });
   await page.waitForSelector('[data-action="home-book"]', { timeout: 30000 });
   const usableMs = Date.now() - t0;
-  await page.waitForSelector('#app-intro', { state: 'detached', timeout: 10000 }).catch(() => {});
   await page.waitForTimeout(800);
   const apiUntilHome = requests.slice();
   // troca de abas e escolha de dia/horário (interações locais)

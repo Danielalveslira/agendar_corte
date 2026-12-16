@@ -40,7 +40,6 @@ async function session(e, options) {
 async function ready(page, url, query) {
   await page.goto(url + '/' + (query || ''), { waitUntil: 'load' });
   await page.waitForFunction(() => window.__BOOT__ && document.getElementById('topbar') && document.getElementById('topbar').children.length > 0, null, { timeout: 15000 });
-  await page.waitForSelector('#app-intro', { state: 'detached', timeout: 8000 }).catch(() => {});
 }
 const person = email => ({ role: 'client', name: 'Maria Teste', email, phone: '(84) 99888-7766', birth_date: '1998-06-15', state: 'RN', city: 'Natal', ibge_city_code: '2408102', password: 'senhasegura123' });
 async function signUp(page, email) {
@@ -224,7 +223,6 @@ test('P08 atualização: aviso discreto, "Depois" respeitado, bloqueio com opera
   await s.page.waitForSelector('.pwa-update', { timeout: 10000 });
   assert.match(await s.page.textContent('.pwa-update'), /Uma nova versão está disponível/);
   assert.equal(await versionOf(), before, 'a versão antiga continua ativa até o usuário aceitar (sem skipWaiting)');
-  await s.page.waitForSelector('#app-intro', { state: 'detached', timeout: 8000 }).catch(() => {});   // a abertura animada some antes da captura
   await s.page.screenshot({ path: evidence('pwa-update-390.png') });
   await s.page.click('.pwa-update .pwa-secondary');
   assert.equal(await s.page.locator('.pwa-update').count(), 0);

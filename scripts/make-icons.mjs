@@ -1,4 +1,4 @@
-// Gera os ícones da PWA a partir do logotipo real do app (tesoura da abertura, Intro.html). Executar só quando o logotipo mudar:
+// Gera os ícones da PWA a partir do logotipo real do app (a tesoura, em frontend/icons/logo.svg). Executar só quando o logotipo mudar:
 //   node scripts/make-icons.mjs        (usa o Chrome/Edge local via playwright-core; saída em frontend/icons/)
 // Os PNG gerados ficam versionados: o build (scripts/build.mjs) apenas os copia e não depende de navegador.
 import { createRequire } from 'node:module';
@@ -11,7 +11,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'frontend', 'icons');
 const BG = '#0B1019', ICON = '#8fa0f6';
 
-// Marca: as mesmas formas da abertura do app (viewBox 24×24), traço arredondado.
+// Marca: as formas da tesoura do app (viewBox 24×24), traço arredondado.
 const MARK = '<g fill="none" stroke="' + ICON + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
   '<circle cx="6" cy="18" r="3"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M14.47 14.48 20 20"/></g>';
 
