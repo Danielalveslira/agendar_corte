@@ -1008,6 +1008,106 @@ const ProUI = (function () {
     }
   }
 
-  return { NAV, ROUTES, isRoute, groupOf, parentOf, weekStart, copyPreview, renderHeader, renderNav, renderStatusSlot, renderPanel, renderContent, renderSheet, findAppt, renderTvBody, TV_FLAGS, scoreTone, reviewDistribution, reviewInsights };
+  /** Faixa de situação cadastral/comercial (aprovação, correção, vigência). */
+  function renderProfessionalStatusBanner(commercial) {
+    const c = commercial || null;
+    if (!c) return '';
+    if (c.published && !c.expiring_soon) return '';
+
+    const approval = c.approval || c.registration_state || 'pending';
+    const contract = c.contract_state || c.financial || 'pending';
+    const payment = c.payment_state || (contract === 'confirmed' ? 'confirmed' : 'pending');
+    const missing = Array.isArray(c.missing_requirements) ? c.missing_requirements : [];
+    const hasActiveSubscription = ['confirmed', 'trial', 'exempt'].includes(contract);
+    const cards = [];
+
+    if (c.published && c.expiring_soon) {
+      cards.push('<div class="pro-status-notice tone-warn">' +
+        '<div class="pro-status-head"><strong>Contratação próxima do vencimento</strong><span class="badge badge-expired">Vigência até ' + esc(formatDateBr(c.expires_on)) + '</span></div>' +
+        '<p>' + esc(c.instructions || 'Renove sua assinatura para manter seu perfil publicado sem interrupção.') + '</p>' +
+        (c.pix_key ? '<p class="pro-status-meta">Chave Pix: <strong>' + esc(c.pix_key) + '</strong></p>' : '') +
+      '</div>');
+      return '<section class="pro-status-stack" aria-label="Situação cadastral e comercial">' + cards.join('') + '</section>';
+    }
+
+    if (approval === 'correction_requested') {
+      cards.push('<div class="pro-status-notice tone-warn">' +
+        '<div class="pro-status-head"><strong>Correção necessária no cadastro</strong><span class="badge badge-expired">Pendente de ajuste</span></div>' +
+        '<p>' + esc(c.approval_note || 'Precisamos que você revise e atualize as informações do seu cadastro profissional.') + '</p>' +
+        '<div class="pro-status-actions">' +
+          '<button type="button" class="btn btn-outline btn-sm" data-action="admin-tab" data-tab="profile">Corrigir cadastro</button>' +
+          '<button type="button" class="btn btn-success btn-sm" data-action="resubmit-registration">Reenviar para análise</button>' +
+        '</div>' +
+      '</div>');
+    } else if (approval === 'resubmitted') {
+      cards.push('<div class="pro-status-notice tone-info">' +
+        '<div class="pro-status-head"><strong>Cadastro reenviado para análise</strong><span class="badge badge-scheduled">Em revisão</span></div>' +
+        '<p>Recebemos suas correções. Assim que a equipe administrativa concluir a análise, o estado será atualizado automaticamente.</p>' +
+      '</div>');
+    } else if (approval === 'pending') {
+      cards.push('<div class="pro-status-notice tone-info">' +
+        '<div class="pro-status-head"><strong>Cadastro em análise</strong><span class="badge badge-scheduled">Aguardando aprovação</span></div>' +
+        '<p>Seu cadastro está aguardando aprovação administrativa. Você já pode configurar serviços, horários e apresentação.</p>' +
+      '</div>');
+    } else if (approval === 'rejected') {
+      cards.push('<div class="pro-status-notice tone-danger">' +
+        '<div class="pro-status-head"><strong>Cadastro reprovado</strong><span class="badge badge-cancelled">Reprovado</span></div>' +
+        '<p>' + esc(c.approval_note || 'Revise seus dados cadastrais e reenvie para nova avaliação.') + '</p>' +
+        '<div class="pro-status-actions">' +
+          '<button type="button" class="btn btn-outline btn-sm" data-action="admin-tab" data-tab="profile">Revisar perfil</button>' +
+          '<button type="button" class="btn btn-success btn-sm" data-action="resubmit-registration">Reenviar para análise</button>' +
+        '</div>' +
+      '</div>');
+    } else if (approval === 'suspended') {
+      cards.push('<div class="pro-status-notice tone-danger">' +
+        '<div class="pro-status-head"><strong>Perfil suspenso</strong><span class="badge badge-cancelled">Suspenso</span></div>' +
+        '<p>' + esc(c.approval_note || 'Sua publicação encontra-se suspensa. Entre em contato com a administração para regularização.') + '</p>' +
+      '</div>');
+    } else if (approval === 'approved' && !c.published) {
+      cards.push('<div class="pro-status-notice tone-ok">' +
+        '<div class="pro-status-head"><strong>Cadastro aprovado</strong><span class="badge badge-confirmed">Aprovado</span></div>' +
+        '<p>' + (hasActiveSubscription && missing.length
+          ? 'Falta apenas concluir os seguintes itens para publicar sua agenda: ' + esc(missing.join(', ')) + '.'
+          : 'Seu perfil está aprovado. Confira abaixo a situação da sua assinatura.') + '</p>' +
+        (hasActiveSubscription && missing.length
+          ? '<div class="pro-status-actions">' +
+              (missing.some(function(m){return m.indexOf('serviço')!==-1;})
+                ? '<button type="button" class="btn btn-outline btn-sm" data-action="admin-tab" data-tab="services">Configurar serviços</button>'
+                : '') +
+              '<button type="button" class="btn btn-outline btn-sm" data-action="admin-tab" data-tab="profile">Revisar perfil</button>' +
+            '</div>'
+          : '') +
+      '</div>');
+    }
+
+    if (hasActiveSubscription && !c.published) {
+      const subLabel = contract === 'trial' ? 'Período gratuito vigente' : contract === 'exempt' ? 'Isenção vigente' : 'Pagamento confirmado';
+      cards.push('<div class="pro-status-notice tone-ok">' +
+        '<div class="pro-status-head"><strong>' + esc(subLabel) + '</strong><span class="badge badge-confirmed">Ativa' + (c.expires_on ? ' até ' + esc(formatDateBr(c.expires_on)) : '') + '</span></div>' +
+        '<p>Sua situação comercial está regularizada.</p>' +
+      '</div>');
+    } else if (contract === 'expired') {
+      cards.push('<div class="pro-status-notice tone-danger">' +
+        '<div class="pro-status-head"><strong>Assinatura vencida</strong><span class="badge badge-cancelled">Vencida</span></div>' +
+        '<p>Regularize sua assinatura para continuar recebendo novos agendamentos.' + (c.instructions ? ' ' + esc(c.instructions) : '') + '</p>' +
+        (c.pix_key ? '<p class="pro-status-meta">Chave Pix: <strong>' + esc(c.pix_key) + '</strong></p>' : '') +
+      '</div>');
+    } else if (contract === 'suspended' || contract === 'reversed') {
+      cards.push('<div class="pro-status-notice tone-danger">' +
+        '<div class="pro-status-head"><strong>Contratação ' + (contract === 'reversed' ? 'estornada' : 'suspensa') + '</strong></div>' +
+        '<p>' + esc(c.instructions || 'Regularize sua contratação comercial junto à administração.') + '</p>' +
+      '</div>');
+    } else if (!hasActiveSubscription && approval !== 'rejected') {
+      cards.push('<div class="pro-status-notice tone-warn">' +
+        '<div class="pro-status-head"><strong>Pagamento pendente</strong><span class="badge badge-expired">Aguardando confirmação</span></div>' +
+        '<p>' + esc(c.instructions || 'Aguardamos a confirmação do seu pagamento para liberar a publicação comercial.') + '</p>' +
+        (c.pix_key ? '<p class="pro-status-meta">Chave Pix: <strong>' + esc(c.pix_key) + '</strong></p>' : '') +
+      '</div>');
+    }
+
+    return cards.length ? '<section id="pro-commercial-banner" class="pro-status-stack" aria-label="Situação cadastral e comercial">' + cards.join('') + '</section>' : '';
+  }
+
+  return { NAV, ROUTES, isRoute, groupOf, parentOf, weekStart, copyPreview, renderHeader, renderNav, renderStatusSlot, renderPanel, renderContent, renderSheet, findAppt, renderTvBody, TV_FLAGS, scoreTone, reviewDistribution, reviewInsights, renderProfessionalStatusBanner };
 })();
 </script>

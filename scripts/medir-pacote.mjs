@@ -21,6 +21,9 @@ const groups = {
   'cliente (inicial)': meta.assets.filter(a => a.page === 'client' || a.page === 'all'),
   'cliente (adiado: analisador Markdown)': meta.assets.filter(a => a.page === 'client-md'),
   'cliente (adiado: painel profissional)': meta.assets.filter(a => a.page === 'client-pro'),
+  'cliente (adiado: conta e cadastro)': meta.assets.filter(a => a.page === 'client-account'),
+  'cliente (adiado: perfil público)': meta.assets.filter(a => a.page === 'client-public'),
+  'cliente (adiado: assistente)': meta.assets.filter(a => a.page === 'client-assistant'),
   'superadmin': meta.assets.filter(a => a.page === 'superadmin' || a.page === 'all'),
   'tv': meta.assets.filter(a => a.page === 'tv' || a.page === 'all')
 };

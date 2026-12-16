@@ -77,32 +77,43 @@ const PAGES = [
 if (!read('Code.gs').includes(CLIENT_VIEWPORT)) console.warn('AVISO: viewport do cliente em Code.gs difere do build.');
 void viewportOf;
 
-// Pacote profissional (só na página do cliente): baixado sob demanda por AgendaLazy.ensure('pro') quando um profissional abre o painel.
-// Clientes e visitantes nunca o baixam; o Service Worker também não o pré-cacheia (só entra no cache quando é usado).
-const PRO_LABELS = ['StylesPro', 'TvStyles', 'Analytic', 'ProfileUI', 'TvQr', 'TvView', 'ProPanel', 'ProController'];   // StylesPro/TvStyles: só CSS (o painel os carrega junto com o JS)
-// Analisador Markdown (só o cliente): baixado quando o primeiro texto formatado aparece (assistente/painel); MarkdownRenderer mostra texto simples até lá.
-const MD_LABELS = ['MarkdownVendor'];
+// Os pacotes só existem na página do cliente. Quem precisa de um pede por AgendaLazy.ensure(nome); o Service Worker não os pré-cacheia
+// (só entram no cache quando usados) e os arquivos têm hash no nome, então cada versão do app só mistura arquivos da mesma versão.
+// Pacotes sob demanda do cliente (nome do pacote → includes do template que o formam). O CSS de cada pacote chega junto com o JS (AgendaLazy).
+//   pro        painel profissional (JS + CSS exclusivo + TV)
+//   md         analisador Markdown
+//   account    cadastro, recuperação de senha, confirmação de e-mail, edição de dados, minhas avaliações
+//   public     detalhes do profissional e página pública de avaliações
+//   assistant  conversa com o assistente
+const LAZY_CHUNKS = {
+  pro: ['StylesPro', 'TvStyles', 'Analytic', 'ProfileUI', 'TvQr', 'TvView', 'ProPanel', 'ProController'],
+  md: ['MarkdownVendor'],
+  account: ['StylesAccount', 'ComponentsAccount'],
+  public: ['StylesPublic', 'ComponentsPublic'],
+  assistant: ['StylesAssistant', 'ComponentsAssistant']
+};
+const chunkOf = label => Object.keys(LAZY_CHUNKS).find(name => LAZY_CHUNKS[name].includes(label)) || '';
 const built = [];
 for (const page of PAGES) {
   const { html: shell, blocks } = await expand(page.template, page.id);
-  const styles = [], proStyles = [], staticScripts = [], appScripts = [], proScripts = [], mdScripts = [];
+  const styles = [], staticScripts = [], appScripts = [], lazy = {};   // lazy[pacote] = { styles: [], scripts: [] }
   const counters = {};
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     counters[b.label + b.kind] = (counters[b.label + b.kind] || 0) + 1;
     const label = b.label + (counters[b.label + b.kind] > 1 ? '-' + counters[b.label + b.kind] : '');
+    const chunk = page.id === 'client' ? chunkOf(b.label) : '';
+    const bucket = chunk ? (lazy[chunk] = lazy[chunk] || { styles: [], scripts: [] }) : null;
+    const where = chunk ? 'client-' + chunk : page.id;
     if (b.kind === 'style') {
-      const lazyCss = page.id === 'client' && PRO_LABELS.includes(b.label);
-      const url = emit(label, 'css', await minifyCss(b.code), lazyCss ? 'client-pro' : page.id);
-      (lazyCss ? proStyles : styles).push(url);
+      const url = emit(label, 'css', await minifyCss(b.code), where);
+      (bucket ? bucket.styles : styles).push(url);
     } else {
-      const lazyPro = page.id === 'client' && PRO_LABELS.includes(b.label);
-      const lazyMd = page.id === 'client' && MD_LABELS.includes(b.label);
-      const url = emit(label, 'js', await minifyJs(b.code, page.target), lazyPro ? 'client-pro' : lazyMd ? 'client-md' : page.id);
-      (b.label === 'Transport' ? staticScripts : lazyPro ? proScripts : lazyMd ? mdScripts : appScripts).push(url);
+      const url = emit(label, 'js', await minifyJs(b.code, page.target), where);
+      (b.label === 'Transport' ? staticScripts : bucket ? bucket.scripts : appScripts).push(url);
     }
   }
-  built.push({ page, shell, styles, proStyles, staticScripts, appScripts, proScripts, mdScripts });
+  built.push({ page, shell, styles, staticScripts, appScripts, lazy });
 }
 
 /* ---------- arquivos da PWA (config, loader, pwa.js/css) ---------- */
@@ -110,9 +121,10 @@ const pwaJs = emit('pwa', 'js', await minifyJs(read('frontend/pwa.js'), 'es2020'
 const pwaCss = emit('pwa', 'css', await minifyCss(read('frontend/pwa.css')), 'client');
 const contentHash = sha(assets.map(a => a.url).sort().join('|'), 12);
 const BUILD_ID = contentHash;
-const proChunk = built.find(b => b.page.id === 'client').proStyles.concat(built.find(b => b.page.id === 'client').proScripts);   // CSS primeiro: AgendaLazy o carrega como <link>
-const mdChunk = built.find(b => b.page.id === 'client').mdScripts;
-const configUrl = emit('config', 'js', 'window.__AGENDA_CONFIG__=' + JSON.stringify({ transport: 'http', apiBase: '/api/v1', build: BUILD_ID, chunks: { pro: proChunk, md: mdChunk } }) + ';', 'all');
+const clientLazy = built.find(b => b.page.id === 'client').lazy;
+const chunks = Object.fromEntries(Object.keys(LAZY_CHUNKS).map(name => [name, (clientLazy[name] ? clientLazy[name].styles.concat(clientLazy[name].scripts) : [])]));   // CSS primeiro: AgendaLazy o carrega como <link>
+for (const [name, list] of Object.entries(chunks)) if (!list.length) throw new Error('pacote sob demanda vazio: ' + name);
+const configUrl = emit('config', 'js', 'window.__AGENDA_CONFIG__=' + JSON.stringify({ transport: 'http', apiBase: '/api/v1', build: BUILD_ID, chunks }) + ';', 'all');
 
 for (const item of built) {
   const loaderSrc = read('frontend/loader.js').replace('__PAGE__', item.page.id).replace('__SCRIPTS__', JSON.stringify(item.appScripts.concat(item.page.pwa ? [pwaJs] : [])));
@@ -205,5 +217,5 @@ fs.writeFileSync(path.join(META_DIR, 'build-manifest.json'), JSON.stringify(repo
 const total = page => assets.filter(a => a.page === page || a.page === 'all').reduce((n, a) => n + a.bytes, 0);
 console.log('Build ' + BUILD_ID + (KILL_SW ? ' (KILL-SW)' : '') + ' → ' + path.relative(ROOT, OUT) + (esbuild ? ' (minificado)' : ' (sem minificar)'));
 ['client', 'superadmin', 'tv'].forEach(id => console.log('  ' + id.padEnd(11) + (total(id) / 1024).toFixed(1) + ' KB de JS+CSS' + (id === 'client' ? ' (inicial)' : '')));
-console.log('  ' + 'md (lazy)'.padEnd(11) + (assets.filter(a => a.page === 'client-md').reduce((n, a) => n + a.bytes, 0) / 1024).toFixed(1) + ' KB (só quando um texto formatado aparece)');
-console.log('  ' + 'pro (lazy)'.padEnd(11) + (assets.filter(a => a.page === 'client-pro').reduce((n, a) => n + a.bytes, 0) / 1024).toFixed(1) + ' KB (só quando um profissional abre o painel)');
+const LAZY_NOTES = { pro: 'só quando um profissional abre o painel', md: 'só quando um texto formatado aparece', account: 'só ao cadastrar, recuperar senha, editar dados ou ver avaliações', public: 'só ao abrir um perfil público', assistant: 'só ao abrir o assistente' };
+for (const name of Object.keys(LAZY_CHUNKS)) console.log('  ' + (name + ' (lazy)').padEnd(16) + (assets.filter(a => a.page === 'client-' + name).reduce((n, a) => n + a.bytes, 0) / 1024).toFixed(1) + ' KB (' + LAZY_NOTES[name] + ')');

@@ -572,7 +572,7 @@ test('C-svc: alterar duração/preço/nome preserva agendamentos e recebimentos 
 });
 
 test('C-svc: o painel não usa mais a substituição total (Rules.saveServices) e cada mutação toca só o serviço citado', () => {
-  for (const file of ['ProPanel.html', 'ProController.html', 'Scripts.html', 'Components.html', 'ClientServices.html']) {
+  for (const file of ['ProPanel.html', 'ProController.html', 'Scripts.html', 'Components.html', 'ComponentsAccount.html', 'ComponentsPublic.html', 'ComponentsAssistant.html', 'ClientServices.html']) {
     const text = readProjectFile(file);
     assert.equal(/saveServices|apiSaveServices/.test(text), false, file + ' não deve chamar a substituição total do catálogo');
   }
@@ -1002,6 +1002,6 @@ test('limpeza: wrappers sem consumidor saem do front, mas os endpoints do backen
   for (const name of ['getMyActiveAppointment', 'saveBusinessHours', 'saveServices']) assert.equal(new RegExp('\\b' + name + '\\s*:').test(client), false, 'Api.' + name + ' removido do front');
   for (const endpoint of ['apiGetMyActiveAppointment', 'apiSaveBusinessHours', 'apiSaveServices']) {
     assert.equal(new RegExp('function ' + endpoint + '\\(').test(code_), true, endpoint + ' preservado no backend');
-    for (const file of ['ProPanel.html', 'Scripts.html', 'Components.html', 'ClientServices.html', 'SuperadminClient.html']) assert.equal(readProjectFile(file).includes(endpoint), false, file + ' não referencia ' + endpoint);
+    for (const file of ['ProPanel.html', 'ProController.html', 'Scripts.html', 'Components.html', 'ComponentsAccount.html', 'ComponentsPublic.html', 'ComponentsAssistant.html', 'ClientServices.html', 'SuperadminClient.html']) assert.equal(readProjectFile(file).includes(endpoint), false, file + ' não referencia ' + endpoint);
   }
 });

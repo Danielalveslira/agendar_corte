@@ -1,0 +1,80 @@
+<script>
+/**
+ * ComponentsAssistant.html — assistente (conversa, horários verificados, perguntas rápidas).
+ * Módulo de interface sob demanda do cliente: registra suas funções em UI (UI.register) e usa só o que Components.html exporta.
+ * PWA: pacote "assistant" baixado quando a tela aparece (AgendaLazy). Apps Script (legado): já vem na página.
+ */
+(function () {
+  'use strict';
+  const { capitalize, esc, formatDateBr, formatDateLong, icon, renderAvatar, renderLoadError, renderSkeletonHome, reviewPendingCount } = UI;
+
+    /* ---------- Assistente ---------- */
+    const SLOT_DATE = /^\d{4}-\d{2}-\d{2}$/, SLOT_TIME = /^([01]\d|2[0-3]):[0-5]\d$/, SLOT_SLUG = /^[a-z0-9][a-z0-9_-]{0,79}$/, SLOT_SERVICE = /^[A-Za-z0-9_-]{1,80}$/;
+    function renderVerifiedSlots(slots, meta) {
+      if (!Array.isArray(slots) || !slots.length) return '';
+      const groups = Object.create(null), order = [];
+      slots.slice(0, 20).forEach(x => {
+        if (!x || !SLOT_DATE.test(x.date) || !SLOT_TIME.test(x.time)) return;
+        if (!groups[x.date]) { groups[x.date] = []; order.push(x.date); }
+        groups[x.date].push(x);
+      });
+      if (!order.length) return '';
+      return '<div class="cx-vslots" role="group" aria-label="Horários verificados">' + order.map(date =>
+        '<div class="cx-vday"><strong>' + esc(capitalize(formatDateLong(date))) + '</strong><div class="cx-vrow">' + groups[date].map(x =>
+          '<button type="button" class="cx-vslot" data-action="chat-slot" data-date="' + esc(x.date) + '" data-time="' + esc(x.time) + '"' +
+          (typeof x.slug === 'string' && SLOT_SLUG.test(x.slug) ? ' data-slug="' + esc(x.slug) + '"' : '') +
+          (typeof x.service_id === 'string' && SLOT_SERVICE.test(x.service_id) ? ' data-service="' + esc(x.service_id) + '"' : '') +
+          ' aria-label="' + esc(x.time + ', ' + formatDateLong(x.date)) + '">' + esc(x.time) + '</button>').join('') + '</div></div>').join('') +
+        (meta ? '<span class="cx-vmeta">' + esc(meta) + '</span>' : '') +
+        '<button type="button" class="cx-vmore" data-action="go-tab" data-tab="agenda">Ver outros horários na agenda</button></div>';
+    }
+    function renderChatMessage(m) {
+      const ad = m.sponsored;
+      const sponsored = ad ? '<aside class="chat-sponsored" data-ad-token="' + esc(ad.token) + '" data-ad-campaign="' + esc(ad.campaign_id) + '" data-ad-slug="' + esc(ad.slug) + '"><strong>Sugestão patrocinada</strong><p>' + esc(ad.name) +
+        (ad.review_count ? ' · ★ ' + esc(ad.rating) + ' em ' + esc(ad.review_count) + ' avaliações' : ' · Ainda sem avaliações') +
+        (ad.service ? ' · ' + esc(ad.service) : '') + (ad.available === true ? ' · Horário verificado em ' + esc(formatDateBr(ad.date)) : '') + '</p>' +
+        '<button type="button" class="btn btn-outline btn-sm" data-action="select-sponsored" data-slug="' + esc(ad.slug) + '" data-token="' + esc(ad.token) + '">Ver agenda</button></aside>' : '';
+      return '<div class="chat-message ' + (m.role === 'user' ? 'chat-user' : 'chat-assistant') + (m.notice ? ' chat-notice' : '') + '">' + (m.role === 'user' ? esc(m.text) : MarkdownRenderer.render(m.text)) +
+        renderVerifiedSlots(m.slots, m.slotMeta) + sponsored +
+        (m.contact && /^\d{10,15}$/.test(m.contact.whatsapp) ? '<a class="chat-contact" href="https://wa.me/' + esc(m.contact.whatsapp) + '" target="_blank" rel="noopener noreferrer">Abrir WhatsApp de ' + esc(m.contact.name) + '</a>' : '') + '</div>';
+    }
+    function renderChatTransient(chat) {
+      return (chat.loading ? '<div class="chat-message chat-assistant chat-thinking" role="status">Consultando…</div>' : '') +
+        (!chat.loading && chat.retry ? '<button class="btn btn-outline btn-sm chat-retry" type="button" data-action="retry-chat">Tentar novamente</button>' : '');
+    }
+    function renderChatMessages(chat) { return (chat.messages || []).map(renderChatMessage).join('') + renderChatTransient(chat); }
+    function renderQuickQuestions(state) {
+      const booking = !!state.activeBooking, reviews = reviewPendingCount(state) > 0;
+      const options = booking ? [['my_booking', 'Meu próximo corte'], ['go_reschedule', 'Remarcar horário'], ['go_cancel', 'Cancelar']]
+        : [['today', 'Hoje'], ['tomorrow', 'Amanhã'], ['prices', 'Ver preços']];
+      if (reviews) options.unshift(['review', 'Avaliar atendimento']);
+      return '<div id="chat-suggestions" class="chat-suggestions" aria-label="Sugestões">' + options.slice(0, 4).map(it =>
+        '<button type="button" class="chat-suggestion" data-action="quick-chat" data-quick="' + it[0] + '">' + esc(it[1]) + '</button>').join('') + '</div>';
+    }
+    function renderChatMode(chat) {
+      return '<strong>Atendimento automático limitado</strong><span>Você ainda pode consultar horários e agendar normalmente.</span><div class="cx-mode-actions">' +
+        '<button type="button" class="btn" data-action="go-tab" data-tab="agenda">Abrir agenda</button>' +
+        (chat && chat.retry ? '<button type="button" class="btn btn-outline" data-action="retry-chat">Tentar novamente</button>' : '') + '</div>';
+    }
+    function renderAiBox(chat, state) {
+      return '<section class="chat-panel" aria-label="Assistente de agendamento"><div id="chat-mode" class="chat-mode" role="status" ' + (chat.aiAvailable === false ? '' : 'hidden') + '>' + (chat.aiAvailable === false ? renderChatMode(chat) : '') + '</div>' +
+        '<div id="chat-messages" class="chat-messages" role="log" aria-live="polite" aria-relevant="additions">' + renderChatMessages(chat) + '</div>' +
+        '<button id="chat-latest" class="chat-latest hidden" type="button" data-action="chat-latest">Mensagens recentes ↓</button>' +
+        renderQuickQuestions(state) +
+        '<form id="form-ai" class="chat-compose" autocomplete="off" aria-busy="' + !!chat.loading + '"><label class="sr-only" for="chat-input">Sua mensagem</label>' +
+        '<textarea id="chat-input" class="ai-input" name="prompt" rows="1" maxlength="500" enterkeyhint="send" placeholder="Digite sua mensagem…" required></textarea>' +
+        '<button class="btn chat-send" type="submit" aria-label="Enviar mensagem" ' + (chat.loading ? 'disabled' : '') + '>' + icon('send', 20) + '</button></form></section>';
+    }
+    function renderAssistant(s) {
+      const schedule = s.schedule;
+      if (!schedule || !schedule.professional) return s.publicError ? renderLoadError(s) : renderSkeletonHome();
+      const pro = schedule.professional, service = (schedule.services || []).find(x => x.id === schedule.serviceId);
+      const head = '<div class="cx-as-head"><h1>Assistente</h1><div class="cx-as-pro">' + renderAvatar(pro, 'cx-avatar is-sm') + '<span>' + esc(pro.name) + (service ? ' · ' + esc(service.name) : '') + '</span></div>' +
+        ((schedule.professionals || []).length > 1 ? '<button type="button" class="cx-link" data-action="open-picker">Trocar</button>' : '') + '</div>';
+      return head + renderAiBox(s.chat, s);
+    }
+
+
+  UI.register('assistant', { renderVerifiedSlots, renderChatMessage, renderChatTransient, renderChatMessages, renderQuickQuestions, renderChatMode, renderAiBox, renderAssistant });
+})();
+</script>

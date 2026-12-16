@@ -2007,6 +2007,7 @@
         if(!state.chat.loading&&(publicDirty||!state.schedule||Date.now()-publicLoadedAt>=30000)) {publicDirty=false;await refreshClientBoot();if(state.view==='client')render();}
         return;
 
+      case 'retry-module':UI.retryModule(btn.dataset.module);render();return;
       case 'retry-public': if(!state.chat.loading&&!manualBusy){await Api.withButtonLoading(btn,'Atualizando…',async()=>{await refreshClientBoot();if(state.view==='client')render();});}return;
       case 'prev-month': await changeMonth(-1); return;
       case 'next-month': await changeMonth(1);  return;
@@ -2334,6 +2335,8 @@
     document.addEventListener('agenda:markdown-ready',()=>{
       if(state.view==='client'&&state.clientTab==='assistant'){chatRenderedMessages=[];refreshChatDom();}
     });
+    // Um módulo de interface (conta, perfil público, assistente) chegou — ou falhou e mostra "Tentar novamente": renderiza de novo.
+    document.addEventListener('agenda:ui-module',()=>{chatRenderedMessages=[];render();});
     window.addEventListener('offline',()=>setOnline(false));
     window.addEventListener('online',()=>setOnline(true));
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshOnReturn();});

@@ -1,0 +1,48 @@
+<style>
+  /* Estilos exclusivos de: perfil público do profissional (detalhes e página de avaliações).
+     Pacote sob demanda "public" (a PWA baixa o CSS junto com o módulo; o Apps Script inclui tudo na página). Gerado por separação de Styles.html:
+     regras cujas classes só aparecem neste módulo; blocos @media são divididos regra a regra, preservando a ordem. */
+
+  /* Perfil compacto, reputação e página pública de avaliações */
+  .cx-h3 { font-size: .95rem; font-weight: 700; margin: 0 0 8px; }
+  .cx-prof-id { margin: 0 0 10px; }
+  .cx-clamp { margin: 0 0 6px; white-space: pre-line; overflow-wrap: anywhere; font-size: .92rem; line-height: 1.5; }
+  .cx-clamp[data-clamped="true"]:not(.is-open) { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+  .cx-more { padding: 0; justify-content: flex-start; }
+  .cx-rep-main, .cx-pr-big { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+  .cx-rep-num { font-size: 2rem; line-height: 1; font-weight: 800; }
+  .cx-rep-link, .cx-loc-link { justify-content: flex-start; padding: 0; }
+  .cx-bar { display: block; height: 8px; min-width: 0; border-radius: 99px; background: var(--surface-subtle); border: 1px solid var(--border-strong); overflow: hidden; }
+  .cx-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+  .cx-dist, .cx-cats { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+  .cx-dist li { display: grid; grid-template-columns: 3.4em minmax(0, 1fr) 2.6em; align-items: center; gap: 8px; font-size: .88rem; }
+  .cx-dist-c { text-align: right; color: var(--text-muted); }
+  .cx-cats li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; font-size: .9rem; }
+  .cx-cats .cx-bar { grid-column: 1 / -1; }
+  .cx-cat-val { font-weight: 700; }
+  .cx-fine { font-size: .8rem; margin: -6px 0 12px; }
+  .cx-pr-bar { position: sticky; top: -18px; z-index: 5; display: flex; align-items: center; justify-content: space-between; background: var(--surface); padding: 6px 0; margin: 0; }
+  .cx-pr-title { margin: 0; font-size: 1.35rem; }
+  .cx-pr-title:focus { outline: none; }
+  .cx-pr-sub { margin: 0 0 4px; }
+  .cx-pr-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .cx-pr-sum, .cx-pr-com { min-width: 0; }
+  .cx-pr-big { margin: 0 0 12px; }
+  .cx-pr-comhead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 10px; }
+  .cx-pr-comhead .cx-h3 { margin: 0; }
+  .cx-sort { display: flex; align-items: center; gap: 8px; font-size: .88rem; color: var(--text-muted); }
+  .cx-sort select { min-height: 44px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface-subtle); color: var(--text); font: inherit; font-size: 16px; }
+  .cx-pr-cardhead { display: flex; align-items: flex-start; gap: 10px; }
+  .cx-pr-cardhead > div:first-child { flex: 1 1 auto; min-width: 0; }
+  .cx-pr-cardhead strong { display: block; }
+  .cx-pr-date { color: var(--text-muted); font-size: .85rem; }
+  .cx-pr-score { display: flex; align-items: center; gap: 6px; font-weight: 700; flex: 0 0 auto; }
+  .cx-pr-text { margin: 8px 0 4px; }
+  .cx-menuitem { display: block; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+  .cx-menuitem:hover, .cx-menuitem:focus-visible { background: var(--surface-subtle); outline: 2px solid var(--link); outline-offset: -2px; }
+  .cx-pr-more { width: 100%; min-height: 48px; }
+  .cx-pr-end, .cx-pr-empty { text-align: center; }@media (min-width: 900px) {
+
+    .cx-pr-grid { grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); align-items: start; }
+    .cx-pr-sum { position: sticky; top: 48px; }
+}</style>

@@ -158,6 +158,8 @@ function createFullPlatformWorld() {
   }
   const compCode = fs.readFileSync(path.join(__dirname, '..', 'Components.html'), 'utf8').replace(/<\/?script[^>]*>/gi, '');
   vm.runInContext(compCode, context, { filename: 'Components.html' });
+  // a faixa de situação cadastral é do painel profissional (ProPanel.html): carregada sobre o mesmo contexto
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'ProPanel.html'), 'utf8').replace(/<\/?script[^>]*>/gi, '') , context, { filename: 'ProPanel.html' });
 
   vm.runInContext(`
     Password.hash = function(pw) { return 'pbkdf2-sha256$600000$00112233445566778899aabbccddeeff$' + Security.digest('pw:' + pw); };
@@ -165,7 +167,7 @@ function createFullPlatformWorld() {
     this.exports = {
       DB, Utils, AppCache, Auth, AdminAuth, Users, Rules, Schedule, Availability, Appointments,
       CommercialPolicy, PlatformCommerce, PlatformAdmin, Advertising, AdEvents,
-      OperationalIntegrity, PlatformDiagnostics, Recommendations, UI
+      OperationalIntegrity, PlatformDiagnostics, Recommendations, UI, ProUI
     };
   `, context);
 
@@ -274,7 +276,7 @@ test('E2E Flows A, B, C, D, E, G: Registration -> Correction -> Resubmit -> Paym
   assert.match(proNotice1.approval_note, /Endereço\/Localização/);
   assert.match(proNotice1.approval_note, /Informe o número do estabelecimento/);
 
-  const bannerHtml1 = w.UI.renderProfessionalStatusBanner(proNotice1);
+  const bannerHtml1 = w.ProUI.renderProfessionalStatusBanner(proNotice1);
   assert.match(bannerHtml1, /Correção necessária no cadastro/);
   assert.match(bannerHtml1, /data-action="resubmit-registration"/);
 
@@ -329,7 +331,7 @@ test('E2E Flows A, B, C, D, E, G: Registration -> Correction -> Resubmit -> Paym
   const proNoticeLive = w.PlatformAdmin.professionalNotice(proReg.authToken);
   assert.equal(proNoticeLive.published, true);
   assert.equal(proNoticeLive.financial, 'confirmed');
-  assert.equal(w.UI.renderProfessionalStatusBanner(proNoticeLive), '');
+  assert.equal(w.ProUI.renderProfessionalStatusBanner(proNoticeLive), '');
 
   // Public site lists professional and allows real appointment booking!
   assert.equal(w.Users.publicProfessionals().some(u => u.user_id === proId), true);
