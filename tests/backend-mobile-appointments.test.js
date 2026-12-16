@@ -139,16 +139,36 @@ test('boot: um horário reservado deixa de aparecer na janela rápida', () => {
 test('bootstrap público: leituras de planilha controladas — a janela rápida não custa leitura extra e o cache de 15 s zera as leituras', () => {
   const { api } = setup();
   const reads = fn => { const before = api.DB.readCount(); fn(); return api.DB.readCount() - before; };
-  const boot = () => api.Availability.getPublicScheduleBoot('rafael', null, null, false, 'rafael');
+  // Caminho real: o doPost de leitura roda dentro de DB.withReadMemo (uma leitura por aba e faixa de colunas por requisição).
+  const boot = () => api.DB.withReadMemo(() => api.Availability.getPublicScheduleBoot('rafael', null, null, false, 'rafael'));
   const cold = reads(boot);
   const warm = reads(boot);
-  const withCalendar = reads(() => api.Availability.getPublicScheduleBoot('rafael', null, null, true, 'rafael'));
-  const nextAvail = reads(() => api.Availability.nextAvailable('rafael', 'svc_pro_1'));
+  const withCalendar = reads(() => api.DB.withReadMemo(() => api.Availability.getPublicScheduleBoot('rafael', null, null, true, 'rafael')));
+  const nextAvail = reads(() => api.DB.withReadMemo(() => api.Availability.nextAvailable('rafael', 'svc_pro_1')));
   console.log('[leituras de planilha] bootstrap frio=' + cold + ' quente=' + warm + ' com calendário=' + withCalendar + ' nextAvailable=' + nextAvail);
   assert.ok(warm <= cold, 'o bootstrap repetido não lê mais do que o primeiro');
-  assert.ok(cold <= 12, 'bootstrap frio dentro do orçamento de leituras (' + cold + ')');
+  assert.ok(cold <= 8, 'bootstrap frio dentro do orçamento de leituras (' + cold + ')');
+  assert.ok(warm <= 1, 'bootstrap quente: só a leitura de USERS que valida o link/elegibilidade (' + warm + ')');
   assert.ok(nextAvail <= cold, 'nextAvailable (com janela rápida) não lê mais que o bootstrap frio');
   assert.ok(boot().quick && boot().quick.days.length >= 1);
+});
+
+test('readColumns: faixa de colunas já lida na requisição é reaproveitada, dá o mesmo resultado e uma escrita invalida', () => {
+  const { api, DB } = setup();
+  const wide = ['appointment_id', 'user_id', 'client_user_id', 'status', 'service_id', 'service_name'];
+  const narrow = ['appointment_id', 'user_id', 'appointment_date', 'start_time', 'end_time', 'status'];
+  const truthNarrow = plain(DB.readColumns('APPOINTMENTS', narrow)), truthWide = plain(DB.readColumns('APPOINTMENTS', wide));
+  const before = DB.readCount();
+  DB.withReadMemo(() => {
+    assert.deepEqual(plain(DB.readColumns('APPOINTMENTS', wide)), truthWide);
+    assert.deepEqual(plain(DB.readColumns('APPOINTMENTS', narrow)), truthNarrow, 'subconjunto vindo da faixa já lida');
+  });
+  assert.equal(DB.readCount() - before, 1, 'uma única leitura da planilha para as duas consultas');
+  DB.withReadMemo(() => {
+    DB.readColumns('APPOINTMENTS', narrow);
+    DB.appendRows('APPOINTMENTS', [{ appointment_id: 'apt_span', user_id: 'pro_1', appointment_date: api.Utils.addDays(api.Utils.todayStr(), 9), start_time: '10:00', end_time: '10:30', status: 'scheduled' }]);
+    assert.ok(DB.readColumns('APPOINTMENTS', narrow).some(r => r.appointment_id === 'apt_span'), 'a escrita invalida a faixa memorizada');
+  });
 });
 
 /* ---------- breakStart / breakEnd ---------- */

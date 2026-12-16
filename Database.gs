@@ -419,11 +419,18 @@ const DB = (function () {
     if(readMemo_&&Object.prototype.hasOwnProperty.call(readMemo_,memoKey)) return readMemo_[memoKey].map(row=>Object.assign({},row));
     const sheet=getSheet_(sheetName),lastRow=sheet.getLastRow();
     if(lastRow<=1)return [];
-    const first=Math.min(...columns),last=Math.max(...columns);
-    const values=sheet.getRange(2,first+1,lastRow-1,last-first+1).getValues();sheetReads_++;
+    let first=Math.min(...columns),last=Math.max(...columns),values=null,base=0;
+    // Na mesma requisição, uma leitura anterior da aba cuja faixa de colunas já cobre esta é reaproveitada (sem nova leitura da planilha).
+    const spanKey='cols:'+sheetName+':#span',span=readMemo_?readMemo_[spanKey]:null;
+    if(span&&span.first<=first&&span.last>=last&&span.rows===lastRow-1){values=span.values;base=span.first;}
+    else {
+      if(span&&span.rows===lastRow-1){first=Math.min(first,span.first);last=Math.max(last,span.last);}
+      values=sheet.getRange(2,first+1,lastRow-1,last-first+1).getValues();sheetReads_++;base=first;
+      if(readMemo_)readMemo_[spanKey]={first:first,last:last,values:values,rows:lastRow-1};
+    }
     const tz=Utils.getTimezone();
     const rows=values.map(row=>{
-      const result=Object.fromEntries(fields.map((field,index)=>[field,normalizeCellValue_(field,row[columns[index]-first],tz)]));
+      const result=Object.fromEntries(fields.map((field,index)=>[field,normalizeCellValue_(field,row[columns[index]-base],tz)]));
       return result;
     });
     if(readMemo_) readMemo_[memoKey]=rows;
