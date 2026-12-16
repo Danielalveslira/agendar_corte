@@ -53,7 +53,8 @@ test('pickerRows e renderSlotsBlock escapam texto vindo do servidor', () => {
 
 test('contratos do cliente: ações novas existem no roteador e nenhuma ação renderizada fica sem tratamento', () => {
   const components = fs.readFileSync(path.join(__dirname, '..', 'Components.html'), 'utf8');
-  const scripts = fs.readFileSync(path.join(__dirname, '..', 'Scripts.html'), 'utf8');
+  // o roteador de ações vive no núcleo (Scripts.html) e no controlador do painel profissional (ProController.html)
+  const scripts = ['Scripts.html', 'ProController.html'].map(n => fs.readFileSync(path.join(__dirname, '..', n), 'utf8')).join('\n');
   const emitted = new Set([...components.matchAll(/data-action="([a-z-]+)"/g)].map(m => m[1]));
   const handled = new Set([...scripts.matchAll(/case '([a-z-]+)'/g)].map(m => m[1]));
   const missing = [...emitted].filter(a => !handled.has(a));

@@ -79,7 +79,7 @@ void viewportOf;
 
 // Pacote profissional (só na página do cliente): baixado sob demanda por AgendaLazy.ensure('pro') quando um profissional abre o painel.
 // Clientes e visitantes nunca o baixam; o Service Worker também não o pré-cacheia (só entra no cache quando é usado).
-const PRO_LABELS = ['StylesPro', 'TvStyles', 'Analytic', 'ProfileUI', 'TvQr', 'TvView', 'ProPanel'];   // StylesPro/TvStyles: só CSS (o painel os carrega junto com o JS)
+const PRO_LABELS = ['StylesPro', 'TvStyles', 'Analytic', 'ProfileUI', 'TvQr', 'TvView', 'ProPanel', 'ProController'];   // StylesPro/TvStyles: só CSS (o painel os carrega junto com o JS)
 // Analisador Markdown (só o cliente): baixado quando o primeiro texto formatado aparece (assistente/painel); MarkdownRenderer mostra texto simples até lá.
 const MD_LABELS = ['MarkdownVendor'];
 const built = [];
