@@ -649,6 +649,32 @@
 
   // Revalidate the public directory on return to the page, without rebuilding
   // the chat or reading private booking information.
+  /** Depois do login: só o que é privado (conta, agendamentos, resumo de avaliações, catálogo já ordenado para quem está logado).
+   *  A agenda pública (serviços, horários, janela rápida) já está na tela e não muda com o login: nada de recalculá-la no servidor.
+   *  Sem agenda carregada, ou se a consulta falhar, cai no bootstrap completo (comportamento anterior). */
+  async function refreshClientSession() {
+    if(!state.schedule||state.publicError)return refreshClientBoot();
+    const generation=++calendarGeneration;
+    if(state.ag)agSync();
+    try {
+      const data=await Api.getSessionBoot(originSlug);
+      if(generation!==calendarGeneration)return;
+      if(!data.user)throw Object.assign(new Error('sessão não confirmada'),{code:'UNAUTHORIZED'});
+      state.user=data.user;state.sessionPending=false;
+      state.activeBooking=data.activeBooking||null;
+      state.bookings=data.bookings||(state.activeBooking?[state.activeBooking]:[]);
+      if(data.reviewSummary&&state.user.role==='client'){reviewCenter().summary=data.reviewSummary;reviewSummaryLoadedAt=Date.now();}
+      if(Array.isArray(data.catalog)&&data.catalog.length){
+        state.schedule.professionals=data.catalog;
+        const mine=data.catalog.find(p=>p.slug===state.slug);if(mine)state.schedule.professional=Object.assign({},state.schedule.professional,mine);
+      }
+      state.publicError='';
+      initChat();
+    } catch(err) {
+      if(generation!==calendarGeneration)return;
+      return refreshClientBoot();
+    }
+  }
   async function refreshCatalog(force=false) {
     if(catalogPending||state.view!=='client'||state.chat.loading||manualBusy||BOOT.initialCode||
       !force&&Date.now()-catalogLoadedAt<60000)return false;
@@ -1271,17 +1297,17 @@
   async function afterLoginFlow() {
     clearAdSessionState();
     if(state.chat.resume) {
-      state.chat.resume=false;await refreshClientBoot();render();await sendChat('Retomar atendimento',true);
+      state.chat.resume=false;await refreshClientSession();render();await sendChat('Retomar atendimento',true);
     } else if(state.pendingConfirm) {
       state.pendingConfirm=false;   // o resumo de avaliações já vem no bootstrap abaixo: nada de segunda leitura
       // O rascunho (dia/horário) pertence à conta anônima: a chave da agenda muda com o login, então é guardado e restaurado.
       const draft=state.ag&&state.ag.mode==='new'&&state.ag.date&&state.ag.time?{date:state.ag.date,time:state.ag.time,slug:state.slug,service:state.schedule&&state.schedule.serviceId}:null;
-      await refreshClientBoot();agSync();
+      await refreshClientSession();agSync();
       if(draft&&!state.activeBooking&&state.slug===draft.slug&&state.schedule&&state.schedule.serviceId===draft.service&&state.ag.mode==='new'&&!state.ag.time){state.ag.date=draft.date;state.ag.time=draft.time;}
       if(state.activeBooking){state.ag=newAg();state.clientTab='home';render();toast('Você já possui um agendamento ativo. Remarque ou cancele para escolher outro horário.');return;}
       render();
       await resumeAfterLogin();
-    } else {await refreshClientBoot();render();}
+    } else {await refreshClientSession();render();}
   }
   function reviewCenter(){if(state.clientReviews?.owner!==state.user?.user_id)state.clientReviews=null;
     return state.clientReviews||(state.clientReviews={owner:state.user?.user_id,summary:{pending:0,history:0},

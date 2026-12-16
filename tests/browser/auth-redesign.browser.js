@@ -279,9 +279,10 @@ for (const theme of ['light', 'dark']) {
   }
 }
 
-test('AR9: após o login há um único bootstrap, sem leitura duplicada de avaliações ou sessão', {skip}, async () => {
+test('AR9: após o login há uma única consulta privada (sessão), sem refazer dados públicos nem ler avaliações em duplicidade', {skip}, async () => {
   const boot = {schedule: publicBoot().publicData, user: client, activeBooking: null, bookings: [], reviewSummary: {pending: 0, history: 0}};
-  const app = await launch({apiLogin: () => ok({authToken: 'tok.sig', user: client}), apiGetAppBoot: () => ok(boot)});
+  const app = await launch({apiLogin: () => ok({authToken: 'tok.sig', user: client}), apiGetAppBoot: () => ok(boot),
+    apiGetSessionBoot: () => ok({user: client, activeBooking: null, bookings: [], reviewSummary: {pending: 0, history: 0}, catalog: null})});
   try {
     const {page} = app;
     await page.waitForTimeout(400);
@@ -294,8 +295,9 @@ test('AR9: após o login há um único bootstrap, sem leitura duplicada de avali
     await page.waitForTimeout(500);
     const after = app.rpcCalls.slice(before);
     assert.equal(after[0], 'apiLogin');
-    assert.equal(after.filter(n => n === 'apiGetAppBoot').length, 1, 'um bootstrap: ' + after.join(','));
-    assert.equal(after.filter(n => /ReviewOverview|SessionBoot/.test(n)).length, 0, 'sem leitura duplicada de avaliações/sessão: ' + after.join(','));
+    assert.equal(after.filter(n => n === 'apiGetSessionBoot').length, 1, 'uma consulta privada: ' + after.join(','));
+    assert.equal(after.filter(n => /^apiGet(AppBoot|PublicCatalog|NextAvailable|MonthAvailability|PublicDaySlots)$/.test(n)).length, 0, 'sem consultas públicas repetidas: ' + after.join(','));
+    assert.equal(after.filter(n => /ReviewOverview/.test(n)).length, 0, 'sem leitura duplicada de avaliações: ' + after.join(','));
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }
 });
