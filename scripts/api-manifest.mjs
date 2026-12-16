@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 /** Leituras sem efeito colateral (podem ser repetidas com segurança em falha de transporte). */
-const READ_ADMIN = /^apiAdmin(Overview|Accounts|Detail|Financial|Audit|Insights|Settings|Diagnostics|NotificationsOverview|NotificationsHistory|NotificationsIssues|NotificationsPreview|AiUsage|Reviews|ReviewHistory|Advertising|Announcements|Announcement|AnnouncementRecipients|GetOperation)$/;
+const READ_ADMIN = /^apiAdmin(Overview|Accounts|UserSummary|UserSection|Detail|Financial|Audit|Insights|Settings|Diagnostics|NotificationsOverview|NotificationsHistory|NotificationsIssues|NotificationsPreview|AiUsage|Reviews|ReviewHistory|Advertising|Announcements|Announcement|AnnouncementRecipients|GetOperation)$/;
 /** Rotas que emitem credencial de sessão: o Worker guarda o valor em cookie HttpOnly e NUNCA o devolve ao navegador. */
 const ISSUES = { apiLogin: ['authToken'], apiVerifyEmail: ['authToken'], apiAdminLogin: ['admin_token'] };
 const REVOKES = { apiLogout: 'session', apiAdminLogout: 'admin' };

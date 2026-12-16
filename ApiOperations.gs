@@ -64,6 +64,8 @@ const ApiOperations = (function () {
     apiAdminLogout: Object.freeze({ run: function () { return apiAdminLogout.apply(null, arguments); }, params: 1, session: -1, admin: 0, read: false, bucket: 'write' }),
     apiAdminOverview: Object.freeze({ run: function () { return apiAdminOverview.apply(null, arguments); }, params: 2, session: 0, admin: 1, read: true, bucket: 'read' }),
     apiAdminAccounts: Object.freeze({ run: function () { return apiAdminAccounts.apply(null, arguments); }, params: 3, session: 0, admin: 1, read: true, bucket: 'read' }),
+    apiAdminUserSummary: Object.freeze({ run: function () { return apiAdminUserSummary.apply(null, arguments); }, params: 3, session: 0, admin: 1, read: true, bucket: 'read' }),
+    apiAdminUserSection: Object.freeze({ run: function () { return apiAdminUserSection.apply(null, arguments); }, params: 5, session: 0, admin: 1, read: true, bucket: 'read' }),
     apiAdminDetail: Object.freeze({ run: function () { return apiAdminDetail.apply(null, arguments); }, params: 3, session: 0, admin: 1, read: true, bucket: 'read' }),
     apiAdminFinancial: Object.freeze({ run: function () { return apiAdminFinancial.apply(null, arguments); }, params: 3, session: 0, admin: 1, read: true, bucket: 'read' }),
     apiAdminAudit: Object.freeze({ run: function () { return apiAdminAudit.apply(null, arguments); }, params: 3, session: 0, admin: 1, read: true, bucket: 'read' }),

@@ -41,7 +41,7 @@ function createAnnouncementsWorld(options = {}) {
   vm.runInContext(`AdminAuth.requireAdmin = AdminAuthReal.requireAdmin;
     this.exports2 = { Announcements, apis: { apiGetProfessionalAnnouncements, apiGetProfessionalAnnouncement, apiMarkAnnouncementRead,
       apiAdminAnnouncements, apiAdminAnnouncement, apiAdminAnnouncementRecipients, apiAdminSaveAnnouncement, apiAdminPublishAnnouncement,
-      apiAdminCloseAnnouncement, apiAdminMutate, apiGetAdminBoot, apiAdminGetOperation } };`, ctx);
+      apiAdminCloseAnnouncement, apiAdminMutate, apiGetAdminBoot, apiAdminGetOperation, apiAdminUserSummary, apiAdminUserSection } };`, ctx);
   const { Announcements, apis } = ctx.exports2;
 
   const ADMIN_TOKEN = 'admin-session-token-0001';

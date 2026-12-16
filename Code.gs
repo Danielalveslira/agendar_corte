@@ -499,9 +499,11 @@ function apiAdminReauth(token,adminToken,password){return executeApi_(()=>AdminA
 function apiAdminLogout(adminToken){return executeApi_(()=>AdminAuth.logout(adminToken),false,'apiAdminLogout');}
 function apiAdminOverview(token,adminToken){return executeApi_(()=>{AdminAuth.requireAdmin(token,adminToken);return PlatformAdmin.overview();},true,'apiAdminOverview');}
 function apiAdminAccounts(token,adminToken,filters){return executeApi_(()=>{AdminAuth.requireAdmin(token,adminToken);return PlatformAdmin.people(filters);},true,'apiAdminAccounts');}
+function apiAdminUserSummary(token,adminToken,id){return executeApi_(()=>{AdminAuth.requireAdmin(token,adminToken);return PlatformAdmin.userSummary(id);},true,'apiAdminUserSummary');}
+function apiAdminUserSection(token,adminToken,id,section,filters){return executeApi_(()=>{AdminAuth.requireAdmin(token,adminToken);return PlatformAdmin.userSection(id,section,filters);},true,'apiAdminUserSection');}
 function apiAdminDetail(token,adminToken,id){return executeApi_(()=>{AdminAuth.requireAdmin(token,adminToken);return PlatformAdmin.detail(id);},true,'apiAdminDetail');}
 function apiAdminFinancial(token,adminToken,filters){return executeApi_(()=>{AdminAuth.requireAdmin(token,adminToken);return PlatformAdmin.finance(filters);},true,'apiAdminFinancial');}
-function apiAdminAudit(token,adminToken,filters){return executeApi_(()=>{AdminAuth.requireAdmin(token,adminToken);return AdminAudit.list(filters,20);},true,'apiAdminAudit');}
+function apiAdminAudit(token,adminToken,filters){return executeApi_(()=>{AdminAuth.requireAdmin(token,adminToken);return AdminAudit.list(filters,filters&&Number(filters.limit)===50?50:20);},true,'apiAdminAudit');}
 function apiAdminInsights(token,adminToken,filters){return executeApi_(()=>{AdminAuth.requireAdmin(token,adminToken);return PlatformAnalytics.get(filters);},true,'apiAdminInsights');}
 function apiAdminAskAI(token,adminToken,filters,question){return executeApi_(()=>{AdminAuth.requireAdmin(token,adminToken);return PlatformAI.ask(filters,question);},true,'apiAdminAskAI');}
 function apiAdminSettings(token,adminToken){return executeApi_(()=>{AdminAuth.requireAdmin(token,adminToken);

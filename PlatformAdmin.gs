@@ -56,45 +56,201 @@ const PlatformAdmin = (()=>{
     const limit=Math.min(50,Math.max(1,Number(size)||20)),current=Math.max(1,Number(number)||1);
     return {items:items.slice((current-1)*limit,current*limit),page:current,total:items.length,pages:Math.max(1,Math.ceil(items.length/limit))};
   }
+  /* ---------- Central de Usuários: diretório paginado no servidor ----------
+   * Filtros baratos (texto, papel, UF, cidade, conta, aprovação, datas) rodam sobre as linhas cruas de USERS; a situação comercial
+   * (contratos/pagamentos) só é calculada quando um filtro a exige e, no resto, apenas para os itens da página devolvida. O navegador
+   * recebe 20 ou 50 itens, o total e os contadores; nunca a base inteira. USERS continua sendo lida inteira (limite do Sheets). */
+  const normText_=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+  const isBlockedOrSuspended_=user=>(user.status||'active')==='blocked'||(user.role==='professional'&&user.approval_status==='suspended');
+  const USER_SORTS={
+    newest:(a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''))||String(a.user_id).localeCompare(String(b.user_id)),
+    oldest:(a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||''))||String(a.user_id).localeCompare(String(b.user_id)),
+    name:(a,b)=>String(a.name||'').localeCompare(String(b.name||''),'pt-BR')||String(a.user_id).localeCompare(String(b.user_id)),
+    name_desc:(a,b)=>String(b.name||'').localeCompare(String(a.name||''),'pt-BR')||String(a.user_id).localeCompare(String(b.user_id))};
   function people(filters){
-    const f=filters&&typeof filters==='object'?filters:{};
-    const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
-    const users=DB.readAll('USERS'),context=CommercialPolicy.context(users,true),settings=commercialSettings(context);
-    const query=String(f.query||'').trim().toLowerCase().slice(0,100);
-    const stateFilter=String(f.state||'').trim().toUpperCase().slice(0,2);
-    const cityFilter=norm(f.city).slice(0,80);
-    const queue=String(f.queue||'').trim();
-    const warningEnd=f.financial_status==='expiring'?Utils.addDays(context.today,PlatformCommerce.settings().warning_days):'';
-    const mapped=users.map(user=>safeUser(user,CommercialPolicy.status(user,context),context,settings));
-    const proQueueBase=mapped.filter(u=>u.role==='professional'&&u.account_status!=='archived');
-    const queueCounts={
-      pending:proQueueBase.filter(u=>u.approval_status==='pending').length,
-      payment_pending:proQueueBase.filter(u=>u.account_status==='active'&&!['confirmed','trial','exempt'].includes(u.financial_status)&&u.approval_status!=='rejected').length,
-      correction_requested:proQueueBase.filter(u=>u.approval_status==='correction_requested').length,
-      resubmitted:proQueueBase.filter(u=>u.approval_status==='resubmitted').length
-    };
-    const list=mapped
-      .filter(user=>!query||[user.name,user.email,user.phone,user.city].some(value=>String(value||'').toLowerCase().includes(query)))
-      .filter(user=>!f.role||(f.role==='superadmin'?user.is_superadmin:(user.role===f.role&&!(user.is_superadmin&&user.role!=='professional'))))
-      .filter(user=>!stateFilter||String(user.state||'').toUpperCase()===stateFilter)
-      .filter(user=>!cityFilter||norm(user.city).includes(cityFilter))
-      .filter(user=>!f.account_status||user.account_status===f.account_status)
-      .filter(user=>{
-        if(queue==='pending')return user.role==='professional'&&user.account_status!=='archived'&&user.approval_status==='pending';
-        if(queue==='payment_pending')return user.role==='professional'&&user.account_status==='active'&&!['confirmed','trial','exempt'].includes(user.financial_status)&&user.approval_status!=='rejected';
-        if(queue==='correction_requested')return user.role==='professional'&&user.account_status!=='archived'&&user.approval_status==='correction_requested';
-        if(queue==='resubmitted')return user.role==='professional'&&user.account_status!=='archived'&&user.approval_status==='resubmitted';
-        return !f.approval_status||user.approval_status===f.approval_status;
-      })
-      .filter(user=>{
-        if(f.financial_status==='expiring')return expiringSoon_(user.user_id,context,warningEnd);
-        return !f.financial_status||user.financial_status===f.financial_status;
-      })
-      .filter(user=>!f.start||user.created_at.slice(0,10)>=f.start)
-      .filter(user=>!f.end||user.created_at.slice(0,10)<=f.end);
-    const order=f.order==='oldest'?1:-1;
-    list.sort((a,b)=>order*a.created_at.localeCompare(b.created_at)||a.name.localeCompare(b.name,'pt-BR'));
-    return Object.assign(page(list,f.page,f.limit),{queue_counts:queueCounts});
+    const f=filters&&typeof filters==='object'&&!Array.isArray(filters)?filters:{};
+    const users=DB.readAll('USERS');
+    const query=normText_(f.query).slice(0,100),stateFilter=String(f.state||'').trim().toUpperCase().slice(0,2),cityFilter=normText_(f.city).slice(0,80);
+    const queue=String(f.queue||'').trim(),segment=String(f.segment||'').trim();
+    const limit=Math.min(50,Math.max(1,Math.floor(Number(f.limit))||20));
+    const sortKey=Object.prototype.hasOwnProperty.call(USER_SORTS,f.sort)?f.sort:(f.order==='oldest'?'oldest':'newest');
+    if(f.start)Validation.validateDateStr(f.start,'Início');if(f.end)Validation.validateDateStr(f.end,'Fim');
+    const isPro=u=>u.role==='professional',acct=u=>u.status||'active',approval=u=>isPro(u)?(u.approval_status||'pending'):'not_applicable';
+    const counts={total:0,clients:0,professionals:0,blocked:0};
+    users.forEach(u=>{if(isCustomerAccount(u))counts.clients++;if(isPro(u))counts.professionals++;if(isBlockedOrSuspended_(u))counts.blocked++;
+      if(isCustomerAccount(u)||isPro(u))counts.total++;});
+    let context=null,settings=null;
+    const need=()=>{if(!context){context=CommercialPolicy.context(users,true);settings=commercialSettings(context);}return context;};
+    const decorate=u=>{need();return safeUser(u,CommercialPolicy.status(u,context),context,settings);};
+    const needsFinancial=!!f.financial_status||queue==='payment_pending';
+    let list=users.filter(user=>{
+      if(query&&![user.name,user.email,user.phone,user.city].some(value=>normText_(value).includes(query)))return false;
+      if(segment==='clients'&&!isCustomerAccount(user))return false;
+      if(segment==='professionals'&&!isPro(user))return false;
+      if(segment==='blocked'&&!isBlockedOrSuspended_(user))return false;
+      if(f.role&&!(f.role==='superadmin'?user.platform_role==='superadmin':(user.role===f.role&&!(user.platform_role==='superadmin'&&user.role!=='professional'))))return false;
+      if(stateFilter&&String(user.state||'').toUpperCase()!==stateFilter)return false;
+      if(cityFilter&&!normText_(user.city).includes(cityFilter))return false;
+      if(f.account_status&&acct(user)!==f.account_status)return false;
+      if(queue==='pending')return isPro(user)&&acct(user)!=='archived'&&approval(user)==='pending';
+      if(queue==='correction_requested')return isPro(user)&&acct(user)!=='archived'&&approval(user)==='correction_requested';
+      if(queue==='resubmitted')return isPro(user)&&acct(user)!=='archived'&&approval(user)==='resubmitted';
+      if(queue==='payment_pending'){if(!isPro(user)||acct(user)!=='active'||approval(user)==='rejected')return false;}
+      else if(f.approval_status&&approval(user)!==f.approval_status)return false;
+      if(f.start&&String(user.created_at||'').slice(0,10)<f.start)return false;
+      if(f.end&&String(user.created_at||'').slice(0,10)>f.end)return false;
+      return true;});
+    if(needsFinancial){
+      const ctx=need(),warningEnd=f.financial_status==='expiring'?Utils.addDays(ctx.today,PlatformCommerce.settings().warning_days):'';
+      list=list.filter(user=>{
+        if(!isPro(user))return false;
+        const st=CommercialPolicy.status(user,ctx).financial;
+        if(queue==='payment_pending'&&['confirmed','trial','exempt'].includes(st))return false;
+        if(f.financial_status==='expiring')return expiringSoon_(user.user_id,ctx,warningEnd);
+        return !f.financial_status||st===f.financial_status;});
+    }
+    list.sort(USER_SORTS[sortKey]);
+    const current=Math.max(1,Math.min(100000,Math.floor(Number(f.page)||1)));
+    const slice=list.slice((current-1)*limit,current*limit);
+    const result={items:slice.map(decorate),page:current,total:list.length,pages:Math.max(1,Math.ceil(list.length/limit)),limit,sort:sortKey,counts};
+    if(f.queue_counts!==false){
+      const ctx=need(),pros=users.filter(u=>isPro(u)&&acct(u)!=='archived');
+      result.queue_counts={
+        pending:pros.filter(u=>approval(u)==='pending').length,
+        payment_pending:pros.filter(u=>acct(u)==='active'&&approval(u)!=='rejected'&&!['confirmed','trial','exempt'].includes(CommercialPolicy.status(u,ctx).financial)).length,
+        correction_requested:pros.filter(u=>approval(u)==='correction_requested').length,
+        resubmitted:pros.filter(u=>approval(u)==='resubmitted').length};
+    }
+    return result;
+  }
+  /* ---------- Central Individual de Usuário ----------
+   * userSummary: uma consulta com o essencial (cabeçalho, contadores, indicadores). As seções são independentes e só carregam quando abertas
+   * (userSection). Nenhuma delas devolve senha, hash, token, segredo, chave ou código; contato e dados pessoais só onde a gestão os exige. */
+  const todayOf_=()=>Utils.todayStr();
+  const apptCounts_=(rows,today)=>({total:rows.length,
+    future:rows.filter(a=>a.appointment_date>=today&&['scheduled','confirmed'].includes(a.status)).length,
+    completed:rows.filter(a=>a.status==='completed').length,
+    cancelled:rows.filter(a=>a.status==='cancelled').length,
+    no_show:rows.filter(a=>a.status==='no_show').length});
+  function userFlags_(user,base,ctx,summary,pro){
+    const flags=[];
+    if(pro){
+      if(base.missing_requirements&&base.missing_requirements.length)flags.push({code:'profile_incomplete',label:'Perfil incompleto',detail:base.missing_requirements.length+' item(ns) faltando para publicar'});
+      const warningEnd=Utils.addDays(ctx.today,PlatformCommerce.settings().warning_days);
+      if(expiringSoon_(user.user_id,ctx,warningEnd))flags.push({code:'expiring',label:'Assinatura perto do vencimento',detail:'Vence em até '+PlatformCommerce.settings().warning_days+' dias'});
+      const hasService=DB.readColumns('SERVICES',['user_id','enabled','archived']).some(s=>s.user_id===user.user_id&&String(s.enabled)!=='false'&&String(s.archived)!=='true');
+      if(!hasService)flags.push({code:'no_services',label:'Sem serviço ativo',detail:'Nenhum serviço habilitado'});
+      if(summary.reputation&&summary.reputation.count>=3&&summary.reputation.average!=null&&summary.reputation.average<3)
+        flags.push({code:'negative_reviews',label:'Avaliações negativas recorrentes',detail:'Média '+summary.reputation.average+' em '+summary.reputation.count+' avaliações válidas'});
+      if(base.published&&summary.appointments.professional.completed_30d===0)flags.push({code:'low_activity',label:'Baixa atividade',detail:'Publicado, sem atendimento concluído nos últimos 30 dias'});
+    }
+    if(String(user.email_verified||'').toLowerCase()==='false')flags.push({code:'email_unverified',label:'E-mail não verificado',detail:'A verificação ainda não foi concluída'});
+    return flags;   // sinalizações para investigação: nunca punição automática
+  }
+  function userSummary(id){
+    if(typeof id!=='string'||!id||id.length>100)Utils.throwError('Conta não encontrada.','NOT_FOUND');
+    const user=Users.findById(id,true);if(!user)Utils.throwError('Conta não encontrada.','NOT_FOUND');
+    const ctx=CommercialPolicy.context([user],true),settings=commercialSettings(ctx),status=CommercialPolicy.status(user,ctx);
+    const base=safeUser(user,status,ctx,settings),pro=user.role==='professional',today=ctx.today;
+    const cols=DB.readColumns('APPOINTMENTS',['user_id','client_user_id','appointment_date','status']);
+    const since=Utils.addDays(today,-30);
+    const asPro=cols.filter(a=>a.user_id===id),asClient=cols.filter(a=>a.client_user_id===id);
+    const appointments={professional:Object.assign(apptCounts_(asPro,today),{completed_30d:asPro.filter(a=>a.status==='completed'&&a.appointment_date>=since).length}),client:apptCounts_(asClient,today)};
+    const made=DB.readColumns('REVIEWS',['client_user_id']).filter(r=>r.client_user_id===id).length;
+    let reputation=null;if(pro){try{const s=Reputation.summary(id);reputation={count:s.count,average:s.average};}catch(_){reputation=null;}}
+    const contracts=(ctx.contracts&&ctx.contracts.get(id))||[],exp=pro?CommercialPolicy.expiry(contracts,ctx):null;
+    const summary={appointments,reviews_made:made,reputation,
+      subscription:pro?{financial:base.financial_status,published:base.published,publication_reason:base.publication_reason,next_expiry:exp&&exp.end||'',renewed:!!(exp&&exp.renewed)}:null,
+      email_verified:String(user.email_verified||'').toLowerCase()==='true'?true:String(user.email_verified||'').toLowerCase()==='false'?false:null};
+    const sections=['summary','registration','appointments','reviews'].concat(pro?['finance','advertising']:[],['security','history']);
+    return {user:base,summary,flags:userFlags_(user,base,ctx,summary,pro),sections,protected:user.platform_role==='superadmin',
+      public_link:pro&&base.published&&user.slug?'?p='+encodeURIComponent(user.slug):''};
+  }
+  const pageOf_=(list,f,size)=>{const limit=Number(f&&f.limit)===50?50:(size||20),current=Math.max(1,Math.min(100000,Math.floor(Number(f&&f.page)||1)));
+    return {items:list.slice((current-1)*limit,current*limit),page:current,limit,total:list.length,pages:Math.max(1,Math.ceil(list.length/limit))};};
+  const dayOnly_=v=>String(v||'').slice(0,10);
+  function userSection(id,section,filters){
+    const f=filters&&typeof filters==='object'&&!Array.isArray(filters)?filters:{};
+    if(typeof id!=='string'||!id||id.length>100)Utils.throwError('Conta não encontrada.','NOT_FOUND');
+    const user=Users.findById(id,true);if(!user)Utils.throwError('Conta não encontrada.','NOT_FOUND');
+    const pro=user.role==='professional';
+    switch(String(section||'')){
+      case 'registration':{
+        const services=pro?DB.readAll('SERVICES').filter(s=>s.user_id===id&&String(s.archived)!=='true').map(s=>({name:s.name,duration:Number(s.duration)||0,price:s.price===''?null:Number(s.price),enabled:String(s.enabled)!=='false'})):[];
+        return {registration:{name:user.name,email:user.email,phone:user.phone||'',birth_date:user.birth_date||'',role:user.role,platform_role:user.platform_role||'',
+          city:user.city||'',state:user.state||'',created_at:user.created_at||'',
+          address:{cep:user.cep||'',street:user.street||'',number:user.address_number||'',complement:user.address_complement||'',neighborhood:user.neighborhood||'',legacy:user.legacy_address||user.address||''},
+          specialty:user.specialty||'',bio:pro?String(user.bio||'').slice(0,600):'',slug:user.slug||'',photo_url:user.photo_url||'',establishment_id:user.establishment_id||'',
+          establishment_owner:String(user.establishment_owner)==='true',booking_visible:String(user.booking_visible||'').toLowerCase()!=='false'},services};}
+      case 'appointments':{
+        const as=f.as==='client'?'client':(pro&&f.as!=='client'?'professional':'client'),today=todayOf_();
+        const tab=['future','completed','cancelled','no_show','all'].includes(f.tab)?f.tab:'future';
+        if(f.start)Validation.validateDateStr(f.start,'Início');if(f.end)Validation.validateDateStr(f.end,'Fim');
+        const names=new Map(DB.readColumns('USERS',['user_id','name']).map(u=>[u.user_id,u.name]));
+        const rows=DB.readColumns('APPOINTMENTS',['appointment_id','user_id','client_user_id','customer_name','appointment_date','start_time','end_time','status','service_name','service_price'])
+          .filter(a=>(as==='professional'?a.user_id===id:a.client_user_id===id)&&
+            (tab==='all'||(tab==='future'?(a.appointment_date>=today&&['scheduled','confirmed'].includes(a.status)):a.status===tab))&&
+            (!f.start||a.appointment_date>=f.start)&&(!f.end||a.appointment_date<=f.end))
+          .sort((a,b)=>(tab==='future'?1:-1)*(String(a.appointment_date).localeCompare(b.appointment_date)||String(a.start_time).localeCompare(b.start_time))||String(a.appointment_id).localeCompare(b.appointment_id));
+        const out=pageOf_(rows,f,20);
+        out.items=out.items.map(a=>({appointment_id:a.appointment_id,date:a.appointment_date,start_time:a.start_time,end_time:a.end_time,status:a.status,service_name:a.service_name||'Serviço',
+          price:a.service_price===''?null:Number(a.service_price),
+          counterpart:as==='professional'?String(a.customer_name||names.get(a.client_user_id)||'Cliente').split(' ')[0]:(names.get(a.user_id)||'Profissional')}));
+        return Object.assign(out,{as,tab});}
+      case 'reviews':{
+        const kind=f.kind==='made'||!pro?'made':'received',F=Reviews.FIELDS;
+        const names=new Map(DB.readColumns('USERS',['user_id','name']).map(u=>[u.user_id,u.name]));
+        const rows=DB.readColumns('REVIEWS',['id','appointment_id','user_id','client_user_id',...F,'comment','comment_status','comment_public_opt_in','review_status','created_at'])
+          .filter(r=>kind==='made'?r.client_user_id===id:r.user_id===id).sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))||String(b.id).localeCompare(String(a.id)));
+        const out=pageOf_(rows,f,10);
+        out.items=out.items.map(r=>({id:r.id,date:dayOnly_(r.created_at),average:Reputation.reviewAverage(r),visibility:Reviews.visibility(r),review_status:r.review_status,
+          excerpt:String(r.comment||'').slice(0,140),professional_name:kind==='made'?(names.get(r.user_id)||'Conta removida'):''}));
+        const result=Object.assign(out,{kind});
+        if(kind==='received'){try{const s=Reputation.summary(id);result.reputation={count:s.count,average:s.average,distribution:s.distribution||null};}catch(_){result.reputation=null;}}
+        return result;}
+      case 'finance':{
+        if(!pro)return {not_applicable:true};
+        const list=f.list==='payments'?'payments':'contracts',table=list==='payments'?'PLATFORM_PAYMENTS':'PLATFORM_CONTRACTS';
+        const rows=DB.readAll(table).filter(r=>r.user_id===id).sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))||String(b.id).localeCompare(String(a.id)));
+        const out=pageOf_(rows,f,10);
+        out.items=out.items.map(r=>list==='payments'?{id:r.id,kind:r.kind,amount_cents:Number(r.amount_cents)||0,method:r.method||'',paid_date:r.paid_date||'',product_type:r.product_type||'subscription',created_at:r.created_at}
+          :{id:r.id,kind:r.kind,status:r.status,plan:r.plan||'',modality:r.modality||'',start_date:r.start_date||'',end_date:r.end_date||'',amount_cents:Number(r.amount_cents)||0,created_at:r.created_at});
+        return Object.assign(out,{list});}
+      case 'advertising':{
+        if(!pro)return {not_applicable:true};
+        const rows=DB.readAll('AD_CAMPAIGNS').filter(r=>r.user_id===id).sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))||String(b.id).localeCompare(String(a.id)));
+        const out=pageOf_(rows,f,10);
+        out.items=out.items.map(r=>({id:r.id,plan_name:r.plan_name,status:r.status,payment_status:r.payment_status,approval_status:r.approval_status,start_date:r.start_date||'',end_date:r.end_date||'',price_cents:Number(r.price_cents)||0}));
+        return out;}
+      case 'security':{
+        const events=AdminAudit.forTarget(id,{page:1,limit:10,type:'account'}).items;
+        return {email_verified:String(user.email_verified||'').toLowerCase()==='true'?true:String(user.email_verified||'').toLowerCase()==='false'?false:null,
+          account_status:user.status||'active',protected:user.platform_role==='superadmin',events};}
+      case 'history':return timeline_(user,f);
+      default:Utils.throwError('Seção inválida.','INVALID_INPUT');
+    }
+  }
+  /** Linha do tempo unificada do usuário: auditoria administrativa (alvo = conta) + registros de avaliações do cliente (denúncia, retirada
+   * de consentimento, reconciliação) + criação da conta. Eventos que existem nas duas tabelas (moderação) aparecem uma vez: a auditoria
+   * leva o operation_id e o registro de avaliação tem id 'rvc_<operation_id>'. Ordem estável por data e id; página e total confiáveis. */
+  function timeline_(user,f){
+    const id=user.user_id,audit=AdminAudit.forTarget(id,Object.assign({},f,{page:1,limit:100000,raw:true})).items;
+    const known=new Set(audit.map(a=>a.operation_id).filter(Boolean));
+    const mine=new Set(DB.readColumns('REVIEWS',['id','user_id','client_user_id']).filter(r=>r.user_id===id||r.client_user_id===id).map(r=>r.id));
+    const extra=mine.size?DB.readColumns('REVIEW_CHANGES',['id','review_id','actor_id','action','reason','created_at']).filter(c=>mine.has(c.review_id)&&!known.has(String(c.id).replace(/^rvc_/,''))).map(c=>({
+      id:c.id,operation_id:'',actor_id:c.actor_id,target_id:id,action:'review_'+c.action,reason:c.reason||'',result:'success',created_at:c.created_at,
+      action_label:({review_report:'Comentário denunciado',review_withdraw_consent:'Consentimento público retirado',review_reconcile_public:'Comentário antigo reconciliado',review_rollback_reconcile:'Reconciliação revertida'})[('review_'+c.action)]||('Avaliação: '+String(c.action).replace(/_/g,' '))})):[];
+    const created=user.created_at?[{id:'user_created_'+id,operation_id:'',actor_id:id,target_id:id,action:'account_created',action_label:'Conta criada',reason:'',result:'success',created_at:user.created_at}]:[];
+    const type=['account','commercial','review','advertising','other'].includes(f.type)?f.type:'';
+    const start=f.start?Validation.validateDateStr(f.start,'Início'):'',end=f.end?Validation.validateDateStr(f.end,'Fim'):'';
+    const all=audit.concat(extra,created).map(e=>Object.assign({category:AdminAudit.category(e.action)},e))
+      .filter(e=>(!type||e.category===type)&&(!start||dayOnly_(e.created_at)>=start)&&(!end||dayOnly_(e.created_at)<=end))
+      .sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at))||String(b.id).localeCompare(String(a.id)));
+    const names=new Map(DB.readColumns('USERS',['user_id','name']).map(u=>[u.user_id,u.name]));
+    const out=pageOf_(all,f,20);
+    out.items=out.items.map(e=>({id:e.id,created_at:e.created_at,category:e.category,action:e.action,label:e.action_label,result:e.result,reason:e.reason||'',
+      actor:e.actor_id===id?'A própria pessoa':(e.actor_id?(names.get(e.actor_id)||'Administrador'):'Sistema'),operation_id:e.operation_id||''}));
+    return out;
   }
   function overview(compact){
     const users=DB.readAll('USERS'),context=CommercialPolicy.context(users,true),today=context.today;
@@ -450,5 +606,5 @@ const PlatformAdmin = (()=>{
       return {active:true,professionals:report.total};
     }finally{lock.releaseLock();}
   }
-  return {people,overview,detail,finance,migration,professionalNotice,subscriptionHistory,publicOffer,promotionSlots,resubmitRegistration,noticeForUser,activate_,page};
+  return {people,userSummary,userSection,overview,detail,finance,migration,professionalNotice,subscriptionHistory,publicOffer,promotionSlots,resubmitRegistration,noticeForUser,activate_,page};
 })();
