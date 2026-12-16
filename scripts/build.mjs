@@ -79,20 +79,22 @@ void viewportOf;
 
 // Pacote profissional (só na página do cliente): baixado sob demanda por AgendaLazy.ensure('pro') quando um profissional abre o painel.
 // Clientes e visitantes nunca o baixam; o Service Worker também não o pré-cacheia (só entra no cache quando é usado).
-const PRO_LABELS = ['Analytic', 'ProfileUI', 'TvQr', 'TvView', 'ProPanel'];
+const PRO_LABELS = ['StylesPro', 'TvStyles', 'Analytic', 'ProfileUI', 'TvQr', 'TvView', 'ProPanel'];   // StylesPro/TvStyles: só CSS (o painel os carrega junto com o JS)
 // Analisador Markdown (só o cliente): baixado quando o primeiro texto formatado aparece (assistente/painel); MarkdownRenderer mostra texto simples até lá.
 const MD_LABELS = ['MarkdownVendor'];
 const built = [];
 for (const page of PAGES) {
   const { html: shell, blocks } = await expand(page.template, page.id);
-  const styles = [], staticScripts = [], appScripts = [], proScripts = [], mdScripts = [];
+  const styles = [], proStyles = [], staticScripts = [], appScripts = [], proScripts = [], mdScripts = [];
   const counters = {};
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
     counters[b.label + b.kind] = (counters[b.label + b.kind] || 0) + 1;
     const label = b.label + (counters[b.label + b.kind] > 1 ? '-' + counters[b.label + b.kind] : '');
     if (b.kind === 'style') {
-      styles.push(emit(label, 'css', await minifyCss(b.code), page.id));
+      const lazyCss = page.id === 'client' && PRO_LABELS.includes(b.label);
+      const url = emit(label, 'css', await minifyCss(b.code), lazyCss ? 'client-pro' : page.id);
+      (lazyCss ? proStyles : styles).push(url);
     } else {
       const lazyPro = page.id === 'client' && PRO_LABELS.includes(b.label);
       const lazyMd = page.id === 'client' && MD_LABELS.includes(b.label);
@@ -100,7 +102,7 @@ for (const page of PAGES) {
       (b.label === 'Transport' ? staticScripts : lazyPro ? proScripts : lazyMd ? mdScripts : appScripts).push(url);
     }
   }
-  built.push({ page, shell, styles, staticScripts, appScripts, proScripts, mdScripts });
+  built.push({ page, shell, styles, proStyles, staticScripts, appScripts, proScripts, mdScripts });
 }
 
 /* ---------- arquivos da PWA (config, loader, pwa.js/css) ---------- */
@@ -108,7 +110,7 @@ const pwaJs = emit('pwa', 'js', await minifyJs(read('frontend/pwa.js'), 'es2020'
 const pwaCss = emit('pwa', 'css', await minifyCss(read('frontend/pwa.css')), 'client');
 const contentHash = sha(assets.map(a => a.url).sort().join('|'), 12);
 const BUILD_ID = contentHash;
-const proChunk = built.find(b => b.page.id === 'client').proScripts;
+const proChunk = built.find(b => b.page.id === 'client').proStyles.concat(built.find(b => b.page.id === 'client').proScripts);   // CSS primeiro: AgendaLazy o carrega como <link>
 const mdChunk = built.find(b => b.page.id === 'client').mdScripts;
 const configUrl = emit('config', 'js', 'window.__AGENDA_CONFIG__=' + JSON.stringify({ transport: 'http', apiBase: '/api/v1', build: BUILD_ID, chunks: { pro: proChunk, md: mdChunk } }) + ';', 'all');
 

@@ -122,8 +122,8 @@
       st.promise = new Promise(function (resolve, reject) {
         var pending = list.length, failed = false;
         list.forEach(function (src) {
-          var s = document.createElement('script');
-          s.src = src; s.async = false;   // baixa em paralelo, executa na ordem em que foram inseridos
+          var isCss = /\.css$/.test(src), s = document.createElement(isCss ? 'link' : 'script');
+          if (isCss) { s.rel = 'stylesheet'; s.href = src; } else { s.src = src; s.async = false; }   // baixa em paralelo; scripts executam na ordem em que foram inseridos
           s.onload = function () { if (--pending === 0 && !failed) { st.done = true; resolve(); } };
           s.onerror = function () { if (failed) return; failed = true; delete chunkState[name]; reject(fail('NETWORK', 'Não foi possível carregar esta parte do aplicativo. Verifique sua internet e tente novamente.')); };
           document.head.appendChild(s);
