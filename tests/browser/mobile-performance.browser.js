@@ -96,4 +96,6 @@ test('PERF: Início móvel — LCP, CLS, INP, troca de abas e chamadas até fica
   assert.ok(throttled.lcpMs !== null && fast.lcpMs !== null, 'LCP deve ser medido');
   assert.ok(fast.rpcUntilHome.filter(n => /^bootstrap$/.test(n)).length === 1, 'um único bootstrap até a Início: ' + fast.rpcUntilHome.join(','));
   assert.equal(fast.rpcUntilHome.filter(n => /apiGetNextAvailable/.test(n)).length, 0, 'sem busca extra de horários (a janela vem no bootstrap)');
+  assert.equal(fast.rpcUntilHome.filter(n => /PublicCatalog/.test(n)).length, 0, 'sem segunda consulta do catálogo na abertura (o bootstrap já o traz)');
+  assert.equal(fast.rpcUntilHome.length, 1, 'visitante: só o bootstrap até a Início: ' + fast.rpcUntilHome.join(','));
 });

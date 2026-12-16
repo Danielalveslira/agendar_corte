@@ -2380,7 +2380,7 @@
 
     // Boot público injetado pelo servidor (catálogo base não personalizado)
     if (BOOT.publicData) {
-      state.schedule = BOOT.publicData;publicLoadedAt=Date.now();catalogLoadedAt=0;
+      state.schedule = BOOT.publicData;publicLoadedAt=Date.now();catalogLoadedAt=publicLoadedAt;/* o boot já traz o catálogo atual: sem segunda consulta na abertura */
       state.slug=state.schedule.professional.slug;
       initChat();
       state.user = BOOT.publicData.user || null;
@@ -2421,7 +2421,7 @@
       finally {state.sessionPending=false;if(generation===chatGeneration){state.chat.loading=false;agSync();if(state.view==='client')render();}else if(state.view==='client')render();}
       resumeDeepLink();
     } else if(state.view==='client'&&state.schedule) {
-      refreshCatalog(true);
+      refreshCatalog();
     }
     if(state.chat.id && state.schedule) await sendChat('Retomar atendimento',true);
     if(!Api.getToken())resumeDeepLink();
