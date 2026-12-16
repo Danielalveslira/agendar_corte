@@ -14,7 +14,7 @@
   const modalSheet    = document.getElementById('modal-sheet');
   const toastEl       = document.getElementById('toast');
   const bottomNavEl   = document.getElementById('bottom-nav');
-  const uiMetrics={lcpMs:null,cls:0,inpCandidateMs:null,tabSwitchMs:[],fullRenders:0,retainedChatRenders:0,calendarUpdates:0,
+  const uiMetrics={lcpMs:null,cls:0,inpCandidateMs:null,tabSwitchMs:[],tabRenderMs:[],fullRenders:0,retainedChatRenders:0,calendarUpdates:0,
     rpcCalls:0,rpcLatencyMs:0,rpcFailures:0,get domElements(){return document.getElementsByTagName('*').length;},
     get memoryBytes(){return performance.memory?.usedJSHeapSize??null;}};
   window.__AGENDA_PERF__=uiMetrics;
@@ -1022,6 +1022,7 @@
     if(state.clientTab==='profile'&&state.showReviews&&!state.reviewBusy){reviewRequestSeq++;reviewDetailSeq++;state.showReviews=false;state.reviewOpen='';state.reviewDetail=null;}
     const started=performance.now();
     state.clientTab=tab;recordNavigation();render();window.scrollTo(0,0);
+    uiMetrics.tabRenderMs.push(Math.round(performance.now()-started));if(uiMetrics.tabRenderMs.length>30)uiMetrics.tabRenderMs.shift();   // JS síncrono da troca (o outro número inclui a apresentação do quadro)
     measureVisualSwitch(started);
     if(mainEl){mainEl.setAttribute('tabindex','-1');mainEl.focus({preventScroll:true});}
     if(tab==='agenda')await agEnter();

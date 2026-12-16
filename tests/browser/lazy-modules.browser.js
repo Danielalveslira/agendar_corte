@@ -64,12 +64,12 @@ test('LM2/LM5: o assistente baixa o módulo uma vez (JS + CSS), mostra "Carregan
     await page.locator('#bottom-nav [data-tab="assistant"]').first().evaluate(el => el.click());
     await page.waitForSelector('#chat-input', { timeout: 15000 });
     // o assistente formata a conversa em Markdown: o analisador (pacote próprio) também é pedido, uma vez
-    assert.deepEqual(app.files.slice().sort(), ['ComponentsAssistant', 'MarkdownVendor', 'StylesAssistant'], 'JS e CSS do assistente e o Markdown, uma vez cada');
+    assert.deepEqual(app.files.slice().sort(), ['ComponentsAssistant', 'StylesAssistant'], 'JS e CSS do assistente, uma vez cada; a saudação é texto corrido e não baixa o analisador Markdown');
     assert.equal(await page.evaluate(() => window.AgendaLazy.loaded('assistant')), true);
     // estilo do módulo aplicado (o CSS chegou antes da renderização)
     assert.ok(await page.evaluate(() => [...document.styleSheets].some(s => /StylesAssistant/.test(s.href || ''))));
     for (const tab of ['home', 'assistant', 'agenda', 'assistant']) { await page.locator('#bottom-nav [data-tab="' + tab + '"]').first().evaluate(el => el.click()); await page.waitForTimeout(150); }
-    assert.deepEqual(app.files.slice().sort(), ['ComponentsAssistant', 'MarkdownVendor', 'StylesAssistant'], 'nenhuma requisição nova ao navegar entre módulos carregados');
+    assert.deepEqual(app.files.slice().sort(), ['ComponentsAssistant', 'StylesAssistant'], 'nenhuma requisição nova ao navegar entre módulos carregados');
     assert.deepEqual(app.errors, []);
   } finally { await app.context.close(); }
 });

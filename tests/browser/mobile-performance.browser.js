@@ -54,6 +54,7 @@ async function measure({ cpu = 1, network = null, label }) {
     try {
       const url = new URL(res.url()); if (url.origin !== env.url) return;
       const len = Number((await res.allHeaders())['content-length'] || (await res.body()).length); bytes.total += len;
+      if (/\/assets\/MarkdownVendor\./.test(url.pathname)) bytes.markdown = (bytes.markdown || 0) + 1;
       if (url.pathname.startsWith('/api/')) { bytes.api += len; requests.push(url.pathname.replace('/api/v1/', '')); }
     } catch (_) {}
   });
@@ -64,8 +65,14 @@ async function measure({ cpu = 1, network = null, label }) {
   const usableMs = Date.now() - t0;
   await page.waitForTimeout(800);
   const apiUntilHome = requests.slice();
+  // LCP e CLS da carga: lidos antes de qualquer interação (cliques sintéticos depois disso criam novos candidatos a LCP que não representam a carga)
+  const loadPerf = await page.evaluate(() => ({ lcpMs: (window.__AGENDA_PERF__ || {}).lcpMs, cls: (window.__AGENDA_PERF__ || {}).cls || 0 }));
   // troca de abas e escolha de dia/horário (interações locais)
-  for (const tab of ['agenda', 'assistant', 'profile', 'home', 'agenda', 'home']) { await page.locator('#bottom-nav [data-tab="' + tab + '"]').first().evaluate(el => el.click()); await page.waitForTimeout(250); }
+  const tabLog = [];
+  for (const tab of ['agenda', 'assistant', 'profile', 'home', 'agenda', 'home']) {
+    await page.locator('#bottom-nav [data-tab="' + tab + '"]').first().evaluate(el => el.click()); await page.waitForTimeout(250);
+    tabLog.push(tab + ':' + await page.evaluate(() => { const a = (window.__AGENDA_PERF__ || {}).tabSwitchMs || []; return a[a.length - 1]; }));
+  }
   await page.waitForSelector('[data-action="home-book"]');
   const day = page.locator('.cx-homeweek .cx-day:not(:disabled)').nth(1);
   if (await day.count()) { await day.click(); await page.waitForTimeout(200); }
@@ -74,8 +81,9 @@ async function measure({ cpu = 1, network = null, label }) {
   const perf = await page.evaluate(() => JSON.parse(JSON.stringify(window.__AGENDA_PERF__ || {})));
   await context.close();
   const switches = (perf.tabSwitchMs || []).slice().sort((a, b) => a - b);
-  return { label, cpu, usableMs, lcpMs: perf.lcpMs, cls: Number((perf.cls || 0).toFixed(4)), inpCandidateMs: perf.inpCandidateMs, tabSwitchMs: switches,
-    tabSwitchMax: switches[switches.length - 1], tabSwitchP50: switches[Math.floor(switches.length / 2)], rpcUntilHome: apiUntilHome, rpcTotal: requests.length, bytes };
+  const renders = (perf.tabRenderMs || []).slice().sort((a, b) => a - b);
+  return { label, cpu, usableMs, lcpMs: loadPerf.lcpMs, cls: Number(Math.max(loadPerf.cls, perf.cls || 0).toFixed(4)), inpCandidateMs: perf.inpCandidateMs, tabSwitchMs: switches,
+    tabRenderMax: renders[renders.length - 1], tabRenderP50: renders[Math.floor(renders.length / 2)], tabSwitchMax: switches[switches.length - 1], tabSwitchP50: switches[Math.floor(switches.length / 2)], tabLog, rpcUntilHome: apiUntilHome, rpcTotal: requests.length, bytes };
 }
 
 test('PERF: Início móvel — LCP, CLS, INP, troca de abas e chamadas até ficar utilizável', { skip, timeout: 180000 }, async () => {
@@ -84,16 +92,22 @@ test('PERF: Início móvel — LCP, CLS, INP, troca de abas e chamadas até fica
   const out = { when: new Date().toISOString(), note: 'Chromium headless local; servidor estático com gzip (a Cloudflare usa gzip/brotli); Apps Script simulado (latência real não incluída).', fast, throttled };
   fs.mkdirSync(path.join(__dirname, 'evidence'), { recursive: true });
   fs.writeFileSync(path.join(__dirname, 'evidence', 'mobile-performance.json'), JSON.stringify(out, null, 2));
-  console.log('[desempenho] ' + JSON.stringify({ fast: { usableMs: fast.usableMs, lcp: fast.lcpMs, cls: fast.cls, inp: fast.inpCandidateMs, tabMax: fast.tabSwitchMax, rpcUntilHome: fast.rpcUntilHome, bytes: fast.bytes },
-    throttled: { usableMs: throttled.usableMs, lcp: throttled.lcpMs, cls: throttled.cls, inp: throttled.inpCandidateMs, tabMax: throttled.tabSwitchMax, rpcUntilHome: throttled.rpcUntilHome, bytes: throttled.bytes } }));
+  console.log('[desempenho] ' + JSON.stringify({ fast: { usableMs: fast.usableMs, lcp: fast.lcpMs, cls: fast.cls, inp: fast.inpCandidateMs, tabMax: fast.tabSwitchMax, renderMax: fast.tabRenderMax, renderP50: fast.tabRenderP50, tabs: fast.tabLog.join(' '), rpcUntilHome: fast.rpcUntilHome, bytes: fast.bytes },
+    throttled: { usableMs: throttled.usableMs, lcp: throttled.lcpMs, cls: throttled.cls, inp: throttled.inpCandidateMs, tabMax: throttled.tabSwitchMax, renderMax: throttled.tabRenderMax, renderP50: throttled.tabRenderP50, rpcUntilHome: throttled.rpcUntilHome, bytes: throttled.bytes } }));
   for (const m of [fast, throttled]) {
     assert.ok(m.cls <= 0.1, m.label + ': CLS ' + m.cls);
     assert.ok(m.tabSwitchMax <= 400, m.label + ': troca de aba (pior caso) ' + m.tabSwitchMax + ' ms');
   }
   assert.ok(fast.tabSwitchP50 <= 100, 'mediana da troca de aba sem estrangulamento: ' + fast.tabSwitchP50);
-  // LCP e INP ficam registrados na evidência, mas não são asserção: em Chromium headless o LCP é dominado pela
-  // abertura animada (intro) e o INP pela apresentação de quadros sem GPU; variam de 0,2 s a 3,7 s entre execuções.
+  // JS síncrono da troca (sem a espera pelo quadro, que em headless oscila por apresentação, não por JavaScript): estável e baixo.
+  assert.ok(fast.tabRenderMax <= 60, 'JS da troca de aba, pior caso sem estrangulamento: ' + fast.tabRenderMax + ' ms');
+  assert.ok(throttled.tabRenderP50 <= 100, 'JS da troca de aba, mediana com CPU 4x: ' + throttled.tabRenderP50 + ' ms');
+  // LCP é lido antes de qualquer interação. Sem estrangulamento vale a meta (≤ 2,5 s); com CPU 4x + 4G o valor é só registrado
+  // (Chromium headless sem GPU). INP também fica só registrado: vem da apresentação de quadros sem GPU e varia muito entre execuções.
+  // São métricas de laboratório; o campo (usuários reais) só se mede em produção.
   assert.ok(throttled.lcpMs !== null && fast.lcpMs !== null, 'LCP deve ser medido');
+  assert.ok(fast.lcpMs <= 2500, 'LCP da carga sem estrangulamento: ' + fast.lcpMs + ' ms');
+  assert.equal(fast.bytes.markdown || 0, 0, 'abrir a Início e visitar as abas (saudação simples) não baixa o analisador Markdown');
   assert.ok(fast.rpcUntilHome.filter(n => /^bootstrap$/.test(n)).length === 1, 'um único bootstrap até a Início: ' + fast.rpcUntilHome.join(','));
   assert.equal(fast.rpcUntilHome.filter(n => /apiGetNextAvailable/.test(n)).length, 0, 'sem busca extra de horários (a janela vem no bootstrap)');
   assert.equal(fast.rpcUntilHome.filter(n => /PublicCatalog/.test(n)).length, 0, 'sem segunda consulta do catálogo na abertura (o bootstrap já o traz)');

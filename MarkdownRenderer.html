@@ -26,7 +26,7 @@ const MarkdownRenderer = (() => {
     try {const url = new URL(raw);return url.protocol === 'https:' && !url.username && !url.password && /\.[a-z]{2,}$/i.test(url.hostname) ? url.href : '';}
     catch (_) {return '';}
   }
-  function render(value) {
+  function render(value, full) {
     const source = String(value ?? '').slice(0, 6000);
     let budget = 1500;
     function tokens(items, depth=0) {
@@ -57,12 +57,17 @@ const MarkdownRenderer = (() => {
         }
       }).join('');
     }
+    // Texto corrido (só letras, números, espaços e pontuação comum, sem listas, links, ênfase nem recuos) tem exatamente a mesma saída do
+    // analisador: parágrafos separados por linha em branco e quebras simples como <br>. Dispensa baixar e executar o analisador (≈48 KB)
+    // em respostas simples, como a saudação do assistente. O teste compara esta saída com a do analisador real.
+    if (!full && plainText(source)) return '<div class="markdown-body">'+source.split(/\n{2,}/).map(part => '<p>'+escape(part).replace(/\n/g,'<br>')+'</p>').join('')+'</div>';
     // Na PWA o analisador Markdown (≈48 KB) só é baixado quando um texto formatado precisa dele: até lá (ou se o download
     // falhar) o texto aparece como texto simples e seguro, e a tela é redesenhada quando o analisador chega.
     if (!parserReady()) {ensureParser();return '<div class="markdown-body markdown-plain">'+escape(source)+'</div>';}
     try {return '<div class="markdown-body">'+tokens(marked.lexer(source,{gfm:true,breaks:true}))+'</div>';}
     catch (_) {return '<div class="markdown-body markdown-plain">'+escape(source)+'</div>';}
   }
+  const plainText = source => /^[\p{L}\p{N} \n.,;:?!'"()%$\/]+$/u.test(source) && !/^\n|(?:^|\n)(?: |\d+[.)])| \n|[ \n]$|https?|www\./i.test(source);
   const parserReady = () => typeof marked !== 'undefined' && !!marked && typeof marked.lexer === 'function';
   let parserLoad = null, parserFailedAt = 0;
   function ensureParser() {
@@ -72,6 +77,6 @@ const MarkdownRenderer = (() => {
         try {document.dispatchEvent(new Event('agenda:markdown-ready'));} catch (_) {}},
       () => {parserLoad = null; parserFailedAt = Date.now();});
   }
-  return {render, safeImageUrl, safeLink};
+  return {render, safeImageUrl, safeLink, plainText};
 })();
 </script>

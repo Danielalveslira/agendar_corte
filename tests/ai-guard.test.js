@@ -107,6 +107,31 @@ test('compose builds a backend answer from verified tool results', () => {
   assert.equal(AiGuard.compose([]), '');
 });
 
+test('MarkdownRenderer: texto corrido não precisa do analisador e a saída é idêntica à dele', () => {
+  const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/<\/?script[^>]*>/gi, '');
+  const context = { URL, Math, Number, String, Error, Array };
+  vm.createContext(context);
+  vm.runInContext(read('MarkdownVendor.html') + '\n' + read('MarkdownRenderer.html') + '\nthis.M = MarkdownRenderer;', context);
+  const M = context.M;
+  const fixed = ['Olá, João! Quando gostaria de cortar?', 'Olá! Quando gostaria de cortar?', 'Tem horário às 14:30 (sexta)? Custa R$ 45,00.', 'linha 1\nlinha 2', 'a\n\nb', 'a\n\n\n\nb\nc',
+    "Ele disse \"oi\" e 'tchau'.", 'Dia 5. Depois 2) fim', '100% certo / sim', 'a  b   c'];
+  fixed.forEach(text => { assert.equal(M.plainText(text), true, 'deve ser texto corrido: ' + JSON.stringify(text)); assert.equal(M.render(text), M.render(text, true), JSON.stringify(text)); });
+  ['', ' a', 'a ', '\na', 'a\n', '1. item', 'a\n2) item', '- item', '**forte**', '_it_', '[x](https://a.com)', 'veja www.a.com', 'https://a.com', '# t', '> q', 'a & b', '<b>x</b>', '`c`', 'a\n    code', 'x@y.com'].forEach(text =>
+    assert.equal(M.plainText(text), false, 'deve ir ao analisador: ' + JSON.stringify(text)));
+  // Sorteio determinístico: sempre que o atalho vale, a saída precisa ser a do analisador.
+  const alphabet = ['a', 'B', 'ç', 'é', '5', '9', ' ', ' ', '\n', '\n', '.', ',', ':', '?', '!', "'", '"', '(', ')', '%', '$', '/', '-', '*', '_', '#', '>', '[', ']', '~', '+', '=', '|', '&', '<', '`', '@', '\\'];
+  let seed = 7; const rnd = n => (seed = (seed * 1664525 + 1013904223) % 4294967296) % n;
+  let shortcuts = 0;
+  for (let i = 0; i < 4000; i++) {
+    let text = ''; const len = 1 + rnd(40);
+    for (let k = 0; k < len; k++) text += rnd(100) < 96 ? alphabet[rnd(25)] : alphabet[rnd(alphabet.length)];   // 96%: só caracteres de texto corrido
+    if (!M.plainText(text)) continue;
+    shortcuts++;
+    assert.equal(M.render(text), M.render(text, true), 'saída diferente do analisador para ' + JSON.stringify(text));
+  }
+  assert.ok(shortcuts > 200, 'o sorteio exercitou o atalho (' + shortcuts + ')');
+});
+
 test('client MarkdownRenderer applies the same link policy and keeps safe Markdown', () => {
   const read = f => fs.readFileSync(path.join(root, f), 'utf8').replace(/<\/?script[^>]*>/gi, '');
   const context = {URL, Math, Number, String, Error, Array};
