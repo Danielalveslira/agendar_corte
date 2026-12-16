@@ -26,6 +26,7 @@ const AdminAudit = (()=>{
     reserve_promotion:'Oferta de lançamento reservada',
     announcement_save:'Comunicado salvo como rascunho',announcement_publish:'Comunicado publicado ou programado',
     announcement_close:'Comunicado encerrado',
+    engagement_config:'Módulos de lista de espera e fidelidade alterados',loyalty_program_saved:'Programa de fidelidade salvo',loyalty_correction:'Crédito de fidelidade corrigido',
     notifications_config:'Notificações por e-mail alteradas',notifications_reprocess:'Notificação reprocessada',notifications_test:'E-mail de teste enviado',
     admin_login:'Entrada do administrador',admin_login_recovery:'Entrada com código de recuperação',admin_login_failed:'Falha no código de segurança',
     admin_reauth:'Senha confirmada para operação sensível',admin_reauth_failed:'Senha incorreta na confirmação',admin_logout:'Saída do administrador'};
@@ -34,6 +35,7 @@ const AdminAudit = (()=>{
     const a=String(action||'');
     if(/^ad_|^ads_|^save_ad_|^ad_plan/.test(a))return 'advertising';
     if(/^review_/.test(a))return 'review';
+    if(/^(engagement_|loyalty_)/.test(a))return 'engagement';
     if(/payment|renew|exempt|reverse|contract|trial|promotion|commercial|^settings$/.test(a))return 'commercial';
     if(/^(approve|reject|request_corrections|suspend|reactivate|block|unblock|archive|remove|registration_resubmitted)$/.test(a))return 'account';
     return 'other';

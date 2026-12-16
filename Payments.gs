@@ -24,6 +24,8 @@ const Payments = (() => {
       // A replay (lost response) may omit the date: then it defaults to "today", which is not a different receipt.
       if(old){if(!pending&&old.amount===amount&&old.method===payload.method&&(old.date===receivedDate||!payload.date))return receiptView_(old);Utils.throwError('Recebimento já registrado. Não é permitido sobrescrevê-lo.','PAYMENT_EXISTS');}
       if(apt.status!=='completed')Utils.throwError('Conclua o atendimento antes de registrar o recebimento.','INVALID_STATUS');
+      // Benefício de fidelidade já aplicado a este atendimento: o valor recebido é o valor final registrado no resgate (o preço contratado não é alterado).
+      if(!pending&&typeof Loyalty!=='undefined'){const benefit=Loyalty.benefitFor(id);if(benefit&&Math.round(Number(amount)*100)!==benefit.final_cents)Utils.throwError('Com o benefício de fidelidade aplicado, o valor a receber é R$ '+(benefit.final_cents/100).toFixed(2).replace('.',',')+'.','BENEFIT_AMOUNT_MISMATCH');}
       if(pending){DB.updateRowByKey('APPOINTMENTS','appointment_id',id,{payment_state:'pending',updated_at:Utils.nowIso()});SpreadsheetApp.flush();AppCache.bumpAnalyticsVersion(user.user_id);Security.audit('payment_pending',id);return {state:'pending'};}
       if(apt.created_at&&/^\d{4}-\d{2}-\d{2}/.test(apt.created_at)&&receivedDate<apt.created_at.slice(0,10))Utils.throwError('Recebimento anterior ao cadastro do agendamento.','INVALID_DATE');
       const row={id:Utils.generateId('pay'),user_id:user.user_id,appointment_id:id,amount,method:payload.method,date:receivedDate,created_at:Utils.nowIso(),recorded_by:user.user_id};

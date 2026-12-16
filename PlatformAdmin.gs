@@ -162,7 +162,7 @@ const PlatformAdmin = (()=>{
     const summary={appointments,reviews_made:made,reputation,
       subscription:pro?{financial:base.financial_status,published:base.published,publication_reason:base.publication_reason,next_expiry:exp&&exp.end||'',renewed:!!(exp&&exp.renewed)}:null,
       email_verified:String(user.email_verified||'').toLowerCase()==='true'?true:String(user.email_verified||'').toLowerCase()==='false'?false:null};
-    const sections=['summary','registration','appointments','reviews'].concat(pro?['finance','advertising']:[],['security','history']);
+    const sections=['summary','registration','appointments','reviews','engagement'].concat(pro?['finance','advertising']:[],['security','history']);
     return {user:base,summary,flags:userFlags_(user,base,ctx,summary,pro),sections,protected:user.platform_role==='superadmin',
       public_link:pro&&base.published&&user.slug?'?p='+encodeURIComponent(user.slug):''};
   }
@@ -226,6 +226,7 @@ const PlatformAdmin = (()=>{
         const events=AdminAudit.forTarget(id,{page:1,limit:10,type:'account'}).items;
         return {email_verified:String(user.email_verified||'').toLowerCase()==='true'?true:String(user.email_verified||'').toLowerCase()==='false'?false:null,
           account_status:user.status||'active',protected:user.platform_role==='superadmin',events};}
+      case 'engagement':return {features:Engagement.features(),waitlist:Waitlist.forUser(id),loyalty:Loyalty.forUser(id)};   // contagens e estados; sem e-mail/telefone de terceiros
       case 'history':return timeline_(user,f);
       default:Utils.throwError('Seção inválida.','INVALID_INPUT');
     }
@@ -241,7 +242,7 @@ const PlatformAdmin = (()=>{
       id:c.id,operation_id:'',actor_id:c.actor_id,target_id:id,action:'review_'+c.action,reason:c.reason||'',result:'success',created_at:c.created_at,
       action_label:({review_report:'Comentário denunciado',review_withdraw_consent:'Consentimento público retirado',review_reconcile_public:'Comentário antigo reconciliado',review_rollback_reconcile:'Reconciliação revertida'})[('review_'+c.action)]||('Avaliação: '+String(c.action).replace(/_/g,' '))})):[];
     const created=user.created_at?[{id:'user_created_'+id,operation_id:'',actor_id:id,target_id:id,action:'account_created',action_label:'Conta criada',reason:'',result:'success',created_at:user.created_at}]:[];
-    const type=['account','commercial','review','advertising','other'].includes(f.type)?f.type:'';
+    const type=['account','commercial','review','advertising','engagement','other'].includes(f.type)?f.type:'';
     const start=f.start?Validation.validateDateStr(f.start,'Início'):'',end=f.end?Validation.validateDateStr(f.end,'Fim'):'';
     const all=audit.concat(extra,created).map(e=>Object.assign({category:AdminAudit.category(e.action)},e))
       .filter(e=>(!type||e.category===type)&&(!start||dayOnly_(e.created_at)>=start)&&(!end||dayOnly_(e.created_at)<=end))

@@ -15,7 +15,7 @@ const EmailTemplates = (() => {
   const FONT = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
   const WEEKDAYS = ['Domingo', 'Segunda-feira', 'Terça-feira', 'Quarta-feira', 'Quinta-feira', 'Sexta-feira', 'Sábado'];
   const MONTHS = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
-  const QUEUE_TYPES = ['confirmed', 'rescheduled', 'cancelled', 'review', 'pro_welcome', 'pro_approved', 'promo_granted', 'trial_started', 'payment_confirmed'];
+  const QUEUE_TYPES = ['confirmed', 'rescheduled', 'cancelled', 'review', 'pro_welcome', 'pro_approved', 'promo_granted', 'trial_started', 'payment_confirmed', 'waitlist_slot', 'loyalty_reward'];
   /** Envio imediato (sem fila): código de conta e avisos da rotina diária. Mesma identidade visual dos demais. */
   const ACCOUNT_TYPES = ['verify_email', 'verify_resend', 'password_reset', 'register_exists', 'contract_expiring', 'contract_expired'];
   const TYPES = QUEUE_TYPES.concat(ACCOUNT_TYPES);
@@ -393,8 +393,48 @@ const EmailTemplates = (() => {
     return { subject: copy.subject, preheader: copy.pre, html, text };
   }
 
+  /**
+   * Lista de espera: aviso de vaga. Não reserva nada e não promete nada: diz expressamente que o horário pode ser ocupado antes da confirmação.
+   * Sem dados de outras pessoas. O botão leva ao fluxo normal de agendamento (GET sem escrita, sem token).
+   */
+  function waitlistSlot_(model) {
+    const d = common_(model), subject = 'Surgiu um horário disponível — Agenda de Cortes', pre = 'Surgiu um horário com ' + d.pro + (d.date ? ' em ' + dateShort(d.date) : '') + (d.start ? ' às ' + d.start : '') + '.';
+    const lead = 'Surgiu um horário' + (d.service ? ' para ' + d.service : '') + ' com ' + d.pro + (d.date ? ' em ' + dateLong(d.date) : '') + (d.start ? ', às ' + d.start : '') + '.';
+    const warning = 'O horário ainda NÃO está reservado para você e pode ser ocupado por outra pessoa antes da sua confirmação.';
+    const html = layout({ subject, preheader: pre, first_name: d.first, title: 'Surgiu um horário para você', subtitle: 'Você pediu para ser avisado quando uma vaga aparecesse.', example: d.example,
+      icon: { glyph: '◔', fg: C.info, bg: C.infoBg }, message: [lead, 'Consulte a disponibilidade e confirme pelo aplicativo.'],
+      body: kvCard('Horário disponível agora', [['Serviço', d.service], ['Profissional', d.pro], ['Data', d.date ? dateLong(d.date) : ''], ['Horário', d.start ? range(d.start, d.end) : '', true]], 'info') + noticeBox('Sem reserva automática', warning),
+      cta: d.cta ? { label: 'Ver horários', url: d.cta } : null, after: para('Você pode sair da lista de espera a qualquer momento em Perfil > Minhas listas de espera.', 'faint') });
+    const lines = [lead, 'Consulte a disponibilidade e confirme pelo aplicativo.', warning];
+    if (d.cta) lines.push('Ver horários: ' + d.cta);
+    lines.push('Você pode sair da lista de espera a qualquer momento em Perfil > Minhas listas de espera.');
+    return { subject, preheader: pre, html, text: plain(d.first, lines) };
+  }
+  /** Fidelidade: recompensa conquistada. Não é publicidade recorrente; descreve o benefício, a validade e como usar (no atendimento, com o profissional). */
+  function loyaltyReward_(model) {
+    const m = model || {}, first = firstName(m.first_name), pro = clean(m.professional_name, 80) || 'seu profissional', cta = safeUrl(m.cta_url), example = m.example === true;
+    const percent = Number.isFinite(Number(m.discount_percent)) && Number(m.discount_percent) > 0 && Number(m.discount_percent) <= 100 ? Number(m.discount_percent) : 0;
+    const until = validDate(m.valid_until) ? dateLong(m.valid_until, true) : '';
+    const subject = 'Você conquistou uma recompensa — Agenda de Cortes', pre = 'Recompensa de fidelidade com ' + pro + (percent ? ': ' + percent + '% de desconto' : '') + '.';
+    const lead = 'Parabéns! Você completou seu cartão de fidelidade com ' + pro + '.';
+    const how = 'O desconto é aplicado pelo profissional em um próximo atendimento elegível, antes da cobrança. Ele não é automático nem transferível.';
+    const html = layout({ subject, preheader: pre, first_name: first, title: 'Recompensa conquistada!', subtitle: 'Seu cartão de fidelidade foi completado.', example,
+      icon: { glyph: '★', fg: C.warn, bg: C.warnBg }, message: [lead],
+      body: kvCard('Sua recompensa', [['Benefício', percent ? percent + '% de desconto em serviço elegível' : '', true], ['Profissional', pro], ['Válida até', until]], 'warn') + noticeBox('Como usar', how),
+      cta: cta ? { label: 'Ver minha fidelidade', url: cta } : null });
+    const lines = [lead];
+    if (percent) lines.push('Benefício: ' + percent + '% de desconto em serviço elegível.');
+    lines.push('Profissional: ' + pro + '.');
+    if (until) lines.push('Válida até ' + until + '.');
+    lines.push(how);
+    if (cta) lines.push('Ver minha fidelidade: ' + cta);
+    return { subject, preheader: pre, html, text: plain(first, lines) };
+  }
+
   function render(type, model) {
     if (TYPES.indexOf(type) === -1) throw new Error('TEMPLATE_UNKNOWN');
+    if (type === 'waitlist_slot') return waitlistSlot_(model);
+    if (type === 'loyalty_reward') return loyaltyReward_(model);
     if (COMMERCIAL_COPY[type]) return commercial_(type, model);
     if (ACCOUNT_COPY[type]) return account_(type, model);
     if (type === 'register_exists') return registerExists_(model);
@@ -420,6 +460,8 @@ const EmailTemplates = (() => {
     if (type === 'trial_started') return { first_name: 'Wellington', trial_start: '2026-12-18', trial_end: '2026-12-24', cta_url: home, example: true };
     if (type === 'payment_confirmed') return { first_name: 'Wellington', amount_cents: 5990, paid_date: '2026-12-18', valid_until: '2027-01-17', reference: 'ASSIN-ABC123-1', cta_url: home, example: true };
     if (type === 'pro_welcome') return { first_name: 'Wellington', cta_url: home, example: true };
+    if (type === 'waitlist_slot') return Object.assign({}, base, { price: null, maps_url: '', address: '', cta_url: 'https://agenda.exemplo.invalid/?p=exemplo&date=2026-12-18' });
+    if (type === 'loyalty_reward') return { first_name: 'Wellington', professional_name: 'Pedro Pessoa de Lira', discount_percent: 10, valid_until: '2027-01-17', cta_url: home, example: true };
     return base;
   }
 

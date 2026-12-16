@@ -58,7 +58,9 @@ const DB = (function () {
       'updated_at',
       'client_user_id', 'request_id', 'last_request_id', 'service_id', 'service_name', 'operation_ids', 'last_operation', 'service_price', 'status_changed_at', 'status_changed_by', 'status_reason', 'expired_at', 'expired_from_status', 'service_category_id', 'service_category_name', 'completed_at', 'rescheduled_at', 'payment_state', 'ad_campaign_id',
       // Outbox de notificações (v27): intenções de e-mail gravadas na MESMA escrita da linha do atendimento; removidas após virarem item da fila.
-      'notify_journal'
+      'notify_journal',
+      // Diário de vagas liberadas (v28): gravado na MESMA escrita do cancelamento/remarcação; o processador da lista de espera o consome e o esvazia.
+      'waitlist_journal'
     ],
     SERVICES: ['id', 'user_id', 'name', 'duration', 'enabled', 'price', 'sort_order', 'updated_at', 'archived', 'category_id', 'audience'],
     SERVICE_CATEGORIES: ['id','user_id','name','created_at'],
@@ -82,6 +84,12 @@ const DB = (function () {
     ANNOUNCEMENT_READS: ['id','announcement_id','user_id','read_at'],
     // Fila persistente de e-mails transacionais (v27). Sem corpo de e-mail, e-mail do destinatário, telefone ou credenciais.
     NOTIFICATION_QUEUE: ['notification_id','event_key','appointment_id','recipient_user_id','type','event_revision','event_at','event_payload_json','status','phase','priority','attempts','scheduled_at','next_attempt_at','expires_at','lease_id','processing_until','created_at','updated_at','sent_at','last_error'],
+    // Lista de espera (v28): NÃO é agendamento; não bloqueia horário. user_id = profissional (escopo). Sem e-mail/telefone do cliente.
+    WAITLIST: ['id','client_user_id','user_id','service_id','service_name','date_start','date_end','period','status','created_at','updated_at','last_notified_at','notify_count','closed_reason','closed_at','fulfilled_appointment_id','fulfilled_after_notice','request_id'],
+    // Fidelidade (v28): uma linha por revisão do programa; eventos são o livro-razão; recompensas guardam o snapshot das regras.
+    LOYALTY_PROGRAMS: ['id','user_id','revision','status','target','discount_percent','validity_days','services_json','active_since','created_at','created_by','operation_id'],
+    LOYALTY_EVENTS: ['id','user_id','client_user_id','type','cycle','program_revision','appointment_id','reward_id','delta','reason','operation_id','created_at'],
+    LOYALTY_REWARDS: ['id','user_id','client_user_id','cycle','program_revision','discount_percent','services_json','origin_appointment_id','issued_at','expires_at','status','redeemed_at','redeemed_appointment_id','original_cents','discount_cents','final_cents','redeemed_by','operation_id','note','notified_at'],
     SETTINGS: [
       'key',
       'value'

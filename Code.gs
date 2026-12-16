@@ -490,6 +490,24 @@ function apiGetAnalytics(token,filters){return executeApi_(()=>Analytics.get(tok
 function apiAskAnalytics(token,payload){return executeApi_(()=>AnalyticsAI.ask(token,payload),true,'apiAskAnalytics');}
 function apiRecordPayment(token,payload){return executeApi_(()=>Payments.record(token,payload),false,'apiRecordPayment');}
 
+/* Lista de espera, gestão de clientes e fidelidade. Toda operação valida sessão, papel e escopo no servidor; nenhuma aceita id de cliente/profissional de terceiros
+ * fora do vínculo legítimo, e nenhuma depende de IA. Os módulos de espera e fidelidade nascem desligados (Engagement). */
+function apiGetEngagementFeatures() {return executeApi_(()=>Engagement.features(),true,'apiGetEngagementFeatures');}
+function apiCreateWaitlist(token,payload) {return executeApi_(()=>Waitlist.create(token,payload),false,'apiCreateWaitlist');}
+function apiUpdateWaitlist(token,id,payload) {return executeApi_(()=>Waitlist.update(token,id,payload),false,'apiUpdateWaitlist');}
+function apiCancelWaitlist(token,id) {return executeApi_(()=>Waitlist.cancel(token,id),false,'apiCancelWaitlist');}
+function apiGetMyWaitlist(token) {return executeApi_(()=>Waitlist.mine(token),true,'apiGetMyWaitlist');}
+function apiGetMyLoyalty(token) {return executeApi_(()=>Loyalty.myCards(token),true,'apiGetMyLoyalty');}
+function apiGetProWaitlist(token,filters) {return executeApi_(()=>Waitlist.forProfessional(token,filters),true,'apiGetProWaitlist');}
+function apiGetProClients(token,filters) {return executeApi_(()=>ProClients.list(token,filters),true,'apiGetProClients');}
+function apiGetProClientDetail(token,clientId) {return executeApi_(()=>ProClients.detail(token,clientId),true,'apiGetProClientDetail');}
+function apiGetProClientHistory(token,clientId,page,limit) {return executeApi_(()=>ProClients.history(token,clientId,page,limit),true,'apiGetProClientHistory');}
+function apiGetLoyaltyProgram(token) {return executeApi_(()=>Loyalty.program(token),true,'apiGetLoyaltyProgram');}
+function apiSaveLoyaltyProgram(token,payload) {return executeApi_(()=>Loyalty.saveProgram(token,payload),false,'apiSaveLoyaltyProgram');}
+function apiGetLoyaltyClients(token,filters) {return executeApi_(()=>Loyalty.clients(token,filters),true,'apiGetLoyaltyClients');}
+function apiGetLoyaltyRewardsForAppointment(token,appointmentId) {return executeApi_(()=>Loyalty.rewardsForAppointment(token,appointmentId),true,'apiGetLoyaltyRewardsForAppointment');}
+function apiRedeemLoyaltyReward(token,payload) {return executeApi_(()=>Loyalty.redeem(token,payload),false,'apiRedeemLoyaltyReward');}
+
 function apiLookupCep(token,cep){return executeApi_(()=>AddressService.lookup(token,cep),true,'apiLookupCep');}
 function apiImproveProfileBio(token,text){return executeApi_(()=>ProfileService.improve(token,text),false,'apiImproveProfileBio');}
 
@@ -509,6 +527,11 @@ function apiAdminAskAI(token,adminToken,filters,question){return executeApi_(()=
 function apiAdminSettings(token,adminToken){return executeApi_(()=>{AdminAuth.requireAdmin(token,adminToken);
   return {...PlatformCommerce.settings(),promotion_slots:PlatformAdmin.promotionSlots(),commercial_active:CommercialPolicy.active(),advertising_active:Advertising.active(),
     ai_operations:AiOperations.config(),app_identity:PlatformDiagnostics.identity()};},true,'apiAdminSettings');}
+/* Módulos de lista de espera e fidelidade (Superadmin → Configurações / Insights / Central Individual). */
+function apiAdminEngagementOverview(token,adminToken,filters){return executeApi_(()=>Engagement.overview(token,adminToken,filters),true,'apiAdminEngagementOverview');}
+function apiAdminEngagementDiagnostics(token,adminToken){return executeApi_(()=>Engagement.diagnostics(token,adminToken),true,'apiAdminEngagementDiagnostics');}
+function apiAdminEngagementSave(token,adminToken,operationId,payload){return executeApi_(()=>Engagement.saveConfig(token,adminToken,operationId,payload),false,'apiAdminEngagementSave');}
+function apiAdminLoyaltyCorrect(token,adminToken,operationId,appointmentId,reason){return executeApi_(()=>Loyalty.adminCorrect(token,adminToken,operationId,appointmentId,reason),false,'apiAdminLoyaltyCorrect');}
 function apiAdminDiagnostics(token,adminToken){return executeApi_(()=>{
   AdminAuth.requireAdmin(token,adminToken);return PlatformDiagnostics.inspect();
 },true,'apiAdminDiagnostics');}
