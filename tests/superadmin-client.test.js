@@ -73,23 +73,26 @@ test('a confirmed mutation does not reuse a pre-mutation administrative read', a
   assert.equal((await fresh).master_enabled,true);
 });
 
-test('moderação de avaliações: mostra o consentimento do cliente e nunca oferece publicar sem ele', () => {
+test('moderação de avaliações: nunca oferece publicar sem consentimento; a tabela mostra a visibilidade derivada no servidor', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'SuperadminClient.html'), 'utf8')
     .replace(/^<script>\s*/, '').replace(/\s*<\/script>\s*$/, '')
     .replace('return {navigate};', 'return {navigate, renderTab, reviewActions, state};');
+  const people = fs.readFileSync(path.join(__dirname, '..', 'SuperadminPeople.html'), 'utf8').replace(/^<style>[^]*?<\/style>\s*<script>\s*/, '').replace(/\s*<\/script>\s*$/, '');
   const context = {
-    document: {getElementById: () => ({className: '', innerHTML: ''}), addEventListener() {}, querySelectorAll: () => [], documentElement: {dataset: {}, style: {setProperty() {}}}},
-    window: {addEventListener() {}, innerHeight: 800}, sessionStorage: {getItem: () => null}, localStorage: {getItem: () => null},
+    document: {getElementById: () => ({className: '', innerHTML: ''}), addEventListener() {}, dispatchEvent() {}, querySelectorAll: () => [], documentElement: {dataset: {}, style: {setProperty() {}}}},
+    window: {addEventListener() {}, innerHeight: 800}, sessionStorage: {getItem: () => null}, localStorage: {getItem: () => null}, Event: class {},
     Intl, Date, Map, Set, URL, performance: {now: () => 0}, crypto: {randomUUID: () => '12345678-1234-1234-1234-123456789abc'}, requestAnimationFrame() {}
   };
   vm.createContext(context);
-  vm.runInContext(TRANSPORT + '\n' + source + '\nthis.ui = SuperadminUI;', context);
+  vm.runInContext(TRANSPORT + '\n' + source + '\nthis.ui = SuperadminUI;\n' + people, context);
   const base = {id: 'r1', professional_name: 'Pro', service_name: 'Corte', created_at: '2026-12-01T10:00:00', average: 4, scores: {}, review_status: 'active', comment: 'Texto'};
   const noConsent = {...base, comment_status: 'private', comment_public_opt_in: false, visibility: 'private'};
   const consent = {...base, id: 'r2', comment_status: 'private', comment_public_opt_in: true, visibility: 'pending'};
   assert.equal(Array.from(context.ui.reviewActions(noConsent)).includes('publish_comment'), false, 'sem consentimento não há ação de publicar');
   assert.equal(Array.from(context.ui.reviewActions(consent)).includes('publish_comment'), true);
-  const html = context.ui.renderTab('reviews', {items: [noConsent, consent], summary: {}, page: 1, pages: 1, total: 2});
-  assert.match(html, /Consentimento do cliente: não/); assert.match(html, /Consentimento do cliente: sim/);
-  assert.match(html, /a aprovação não substitui o consentimento/); assert.match(html, /Pública · aguardando moderação/);
+  const html = context.ui.renderTab('reviews', {items: [noConsent, consent], summary: {exceptions: 0}, counts: {all: 2}, page: 1, pages: 1, total: 2});
+  assert.match(html, /Privado/); assert.match(html, /Público · em conferência/);
+  assert.doesNotMatch(html, /aguardando moderação/, 'a regra nova não tem aprovação prévia');
+  assert.doesNotMatch(html, /Comentários pendentes/);
+  assert.match(html, /Exceções para tratar/);
 });

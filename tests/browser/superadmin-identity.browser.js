@@ -16,28 +16,28 @@ test('superadmin: selo próprio na lista, filtro "Superadmin" e detalhe sem Cada
     rpc: async (name, args) => {
       if (name === 'apiAdminOverview') return ok({});
       if (name === 'apiAdminAccounts') { calls.push(args); const f = args && args[args.length - 1] || {}; const items = f.role === 'superadmin' ? [root] : [root, client]; return ok({items, page: 1, pages: 1, total: items.length}); }
-      if (name === 'apiAdminDetail') return ok({user: root, contracts: [], payments: [], history: []});
+      if (name === 'apiAdminUserSummary') return ok({user: root, summary: {appointments: {professional: {total: 0, future: 0, completed: 0, cancelled: 0, no_show: 0, completed_30d: 0}, client: {total: 0, future: 0, completed: 0, cancelled: 0, no_show: 0}}, reviews_made: 0, reputation: null, subscription: null, email_verified: true}, flags: [], sections: ['summary', 'registration', 'security', 'history'], protected: true, public_link: ''});
       return ok({});
     }});
   try {
     const {page} = app;
     await page.waitForSelector('text=Visão geral', {timeout: 10000});
     await page.locator('[data-tab="accounts"]:visible').first().click();
-    await page.waitForSelector('.sa-accounts-table');
-    const rows = await page.$$eval('.sa-accounts-table tbody tr', list => list.map(tr => ({type: tr.querySelector('[data-label="Tipo"]').textContent.trim(), status: tr.querySelector('[data-label="Situação cadastral"]').textContent.trim()})));
+    await page.waitForSelector('.sa-users-table');
+    const rows = await page.$$eval('.sa-users-table tbody tr', list => list.map(tr => ({type: tr.querySelector('[data-label="Tipo"]').textContent.trim(), status: tr.querySelector('[data-label="Situação"]').textContent.trim()})));
     assert.match(rows[0].type, /^Superadmin/, 'a conta administrativa mostra o selo Superadmin (não "Cliente")');
     assert.equal(rows[1].type, 'Cliente');
     assert.doesNotMatch(rows.map(r => r.status).join(' '), /Pendente/i, 'nenhum "Cadastro pendente" para cliente/superadmin');
     assert.ok(await page.locator('select[name="role"] option[value="superadmin"]').count(), 'filtro de tipo inclui Superadmin');
-    // detalhe
-    await page.locator('.sa-menu-trigger:visible').first().click();
-    await page.locator('button[data-action="detail"]:visible, [data-action="detail"]:visible').first().click();
-    await page.waitForSelector('#sa-account-detail');
-    const detail = await page.textContent('#sa-account-detail');
-    assert.match(detail, /Superadmin/); assert.match(detail, /Segundo fator[\s\S]*Ativo/);
-    const metrics = await page.$$eval('#sa-account-detail .sa-grid', list => list.map(n => n.textContent).join(' '));
-    assert.doesNotMatch(metrics + ' ' + detail, /Pendente|Contratações|Pagamentos da plataforma|Publicação:/, 'sem estados comerciais para conta administrativa');
-    assert.doesNotMatch(metrics, /Cadastro|Contratação|Pagamento/, 'sem métricas de cadastro/contratação/pagamento');
+    // Central Individual
+    await page.locator('[data-action="u-open"]').first().click();
+    await page.waitForSelector('.sa-center-head');
+    const detail = await page.textContent('[data-section="accounts"]');
+    assert.match(detail, /Superadmin/); assert.match(detail, /Segundo fator: ativo/);
+    assert.match(detail, /Conta administrativa protegida/);
+    assert.equal(await page.locator('.sa-center-head [data-action="account-operation"]').count(), 0, 'conta protegida não oferece operações');
+    assert.doesNotMatch(detail, /Pendente|Contratações|Pagamentos da plataforma|Publicação:/, 'sem estados comerciais para conta administrativa');
+    assert.equal(await page.locator('[data-action="u-tab"][data-section="finance"]').count(), 0, 'sem seção financeira para conta que não é profissional');
     await page.screenshot({path: require('node:path').join(__dirname, 'evidence', 'superadmin-identity-1280.png')});
   } finally { await app.close(); }
 });

@@ -541,3 +541,19 @@ test('P33: lista administrativa por segmento (publicadas/privadas/sinalizadas/oc
   assert.equal(plain(api.Reviews.adminList({ limit: 50 })).limit, 50);
   assert.equal(plain(api.Reviews.adminList({ limit: 7 })).limit, 20);
 });
+
+test('P34: análise de reputação traz denominadores, distribuição e ranking só com 3+ avaliações; é opcional', () => {
+  const { api, add, pub } = setup();
+  add('pro_1', pub({ comment: 'a', comment_status: 'public', comment_public_opt_in: 'true' }));
+  add('pro_1', pub({}));
+  add('pro_1', pub({}));
+  const plainList = plain(api.Reviews.adminList({}));
+  assert.equal(plainList.analytics, undefined, 'só quando pedida');
+  const a = plain(api.Reviews.adminList({ analytics: true })).analytics;
+  assert.equal(a.denominators.all, 3);
+  assert.equal(Object.values(a.distribution).reduce((x, y) => x + y, 0), a.denominators.rated);
+  assert.equal(a.comments.public, 1);
+  assert.equal(a.minimum_reviews, 3);
+  assert.ok(a.categories.every(c => c.count <= a.denominators.valid));
+  assert.equal(a.best.every(p => p.count >= 3), true);
+});

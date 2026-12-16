@@ -153,7 +153,23 @@ const Reviews = (()=>{
         comment_status:row.comment_status,review_status:row.review_status,
         comment_public_opt_in:row.comment_public_opt_in==='true',visibility:visibility(row),created_at:row.created_at,valid:isValid(row),
         risk_note:(frequencies.get(row.user_id+'|'+row.client_user_id)||0)>3?'Avaliações frequentes da mesma conta; verificar contexto.':''};});
-    return {items,summary,counts,segment,sort:sortKey,limit:size,page,pages:Math.max(1,Math.ceil(rows.length/size)),total:rows.length};
+    const result={items,summary,counts,segment,sort:sortKey,limit:size,page,pages:Math.max(1,Math.ceil(rows.length/size)),total:rows.length};
+    if(f.analytics===true)result.analytics=analytics_(valid,all,users);
+    return result;
+  }
+  /** Reputação com denominadores explícitos: nada é "percentual" sem dizer sobre quantas avaliações. Profissionais só entram com 3 avaliações ou mais. */
+  function analytics_(valid,all,users){
+    const rated=valid.filter(row=>Reputation.reviewAverage(row)!==null);
+    const distribution={1:0,2:0,3:0,4:0,5:0};rated.forEach(row=>{distribution[Math.min(5,Math.max(1,Math.round(Reputation.reviewAverage(row))))]++;});
+    const categories=FIELDS.map(field=>{const values=valid.map(row=>score_(row[field])).filter(value=>value!==null);
+      return {field,count:values.length,average:values.length?Math.round(values.reduce((a,b)=>a+b,0)/values.length*10)/10:null};});
+    const vis=key=>all.filter(row=>visibility(row)===key).length;
+    const byPro=new Map();rated.forEach(row=>{const entry=byPro.get(row.user_id)||{user_id:row.user_id,count:0,sum:0};entry.count++;entry.sum+=Reputation.reviewAverage(row);byPro.set(row.user_id,entry);});
+    const ranking=[...byPro.values()].filter(entry=>entry.count>=3).map(entry=>({user_id:entry.user_id,name:users.get(entry.user_id)?.name||'Conta removida',count:entry.count,average:Math.round(entry.sum/entry.count*10)/10}))
+      .sort((a,b)=>b.average-a.average||b.count-a.count||String(a.user_id).localeCompare(String(b.user_id)));
+    return {denominators:{all:all.length,valid:valid.length,rated:rated.length},distribution,categories,
+      comments:{with_comment:all.filter(row=>!!row.comment).length,public:vis('public'),private:vis('private')+vis('pending'),flagged:vis('reported'),hidden:vis('removed')},
+      best:ranking.slice(0,5),attention:ranking.slice(-5).reverse().filter(entry=>entry.average<4),minimum_reviews:3};
   }
   function history(id){return DB.readAll('REVIEW_CHANGES').filter(row=>row.review_id===id)
     .sort((a,b)=>b.created_at.localeCompare(a.created_at)).slice(0,50);}

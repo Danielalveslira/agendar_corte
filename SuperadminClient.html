@@ -3,7 +3,7 @@
 const SuperadminUI = (() => {
   const root = document.getElementById('superadmin-app');
   const groups = [
-    ['Gestão', [['overview','Visão geral','◫'],['approvals','Aprovações','✓'],['accounts','Contas','♙'],['announcements','Comunicados','✉']]],
+    ['Gestão', [['overview','Visão geral','◫'],['approvals','Aprovações','✓'],['accounts','Usuários','♙'],['announcements','Comunicados','✉']]],
     ['Comercial', [['finance','Financeiro','▤'],['advertising','Publicidade','◎']]],
     ['Inteligência', [['reviews','Avaliações','★'],['insights','Insights','▥']]],
     ['Sistema', [['settings','Configurações','⚙'],['audit','Auditoria','≡']]]
@@ -14,9 +14,9 @@ const SuperadminUI = (() => {
   const state = {
     token:httpMode()?window.AgendaTransport.marker():readSession(sessionKeys.token),admin:httpMode()?window.AgendaTransport.adminMarker():readSession(sessionKeys.admin),tab:'overview',navOpen:false,
     sessionEpoch:0,readRevision:0,requests:new Map(),generations:new Map(),cache:new Map(),dirty:new Set(),
-    views:{overview:{},approvals:{page:1,queue:'pending'},accounts:{page:1,query:'',role:'',state:'',city:'',account_status:'',approval_status:'',financial_status:''},
+    views:{overview:{},approvals:{page:1,queue:'pending'},accounts:{page:1,limit:20,sort:'newest',segment:'',queue_counts:false,query:'',role:'',state:'',city:'',account_status:'',approval_status:'',financial_status:'',start:'',end:''},
       finance:{page:1,product_type:'',start:'',end:'',query:'',method:'',kind:''},
-      reviews:{page:1,query:'',stars:'',category:'',comment_status:'',review_status:'',start:'',end:'',has_comment:''},
+      reviews:{page:1,limit:20,sort:'newest',segment:'',mode:'table',analytics:false,query:'',stars:'',category:'',comment_status:'',review_status:'',start:'',end:'',has_comment:''},
       advertising:{page:1,status:'',query:'',subtab:'campaigns',planEditor:null,campaignDraft:{}},
       insights:{start:'',end:'',chat:[],busy:false},settings:{},
       notifications:{sub:'',overview:null,history:null,issues:null,error:'',pages:{history:1,issues:1},filters:{history:{type:'',status:'',start:'',end:''},issues:{type:'',start:'',end:''}},
@@ -125,7 +125,7 @@ const SuperadminUI = (() => {
   function invalidateSession(message){
     closeFloatingMenu();
     state.sessionEpoch++;state.token='';state.admin='';state.cache.clear();state.requests.clear();state.dirty.clear();
-    state.generations.clear();state.detail=null;state.views.insights.chat=[];state.views.advertising.planEditor=null;
+    state.generations.clear();state.detail=null;if(modules().people)modules().people.reset();state.views.insights.chat=[];state.views.advertising.planEditor=null;
     Object.assign(state.views.announcements,{editor:null,detail:null,confirm:null});
     document.querySelectorAll('dialog.sa-dialog').forEach(dialog=>{dialog.close();dialog.remove();});
     writeSession(sessionKeys.token,'');writeSession(sessionKeys.admin,'');
@@ -249,7 +249,8 @@ const SuperadminUI = (() => {
       '</nav></aside><div class="sa-content"><header class="sa-topbar"><div class="sa-actions">'+button('☰','toggle-nav','','secondary small sa-mobile-toggle')+
       '<div><p class="sa-topbar-brand">Gestão da plataforma</p><h1 id="sa-title" class="sr-only"></h1></div></div><div class="sa-top-actions">'+button('Tema','theme','','secondary small')+button('Sair','logout','','secondary small')+
       '</div></header><main id="sa-main">'+Object.keys(titles).map(tab=>'<section class="sa-section" data-section="'+tab+'" hidden><div class="sa-state sa-section-status" role="status" aria-live="polite" hidden></div><div class="sa-section-body"></div></section>').join('')+'</main></div>';
-    navigate(state.tab,false);
+    const deep=/^#\/usuarios\/([A-Za-z0-9_-]{1,100})$/.exec(location.hash||'');
+    if(deep){navigate('accounts',false);whenPeople(m=>m.openFromHash(deep[1]));}else navigate(state.tab,false);
   }
   function section(tab){return root.querySelector('[data-section="'+tab+'"]');}
   function snapshot(section){
@@ -281,6 +282,7 @@ const SuperadminUI = (() => {
     root.querySelectorAll('[data-section]').forEach(node=>node.hidden=node.dataset.section!==tab);
     root.querySelectorAll('[data-tab]').forEach(node=>node.dataset.tab===tab?node.setAttribute('aria-current','page'):node.removeAttribute('aria-current'));
     if(historyEntry)try{history.pushState({superadminTab:tab},'');}catch(_){}
+    if(tab==='accounts'||tab==='reviews')ensurePeople();
     if(!section(tab).querySelector('.sa-section-body').hasChildNodes())renderSection(tab);
     load(tab);
     requestAnimationFrame(()=>{perf.tabSwitchMs.push(Math.round(performance.now()-started));if(perf.tabSwitchMs.length>40)perf.tabSwitchMs.shift();});
@@ -443,15 +445,7 @@ const SuperadminUI = (() => {
     const queueBar=approvals?'<div class="sa-segment" role="tablist" aria-label="Filas de aprovação">'+
       queueTabs.map(([key,lbl,cnt])=>'<button type="button" role="tab" data-action="approval-queue" data-queue="'+key+'" aria-selected="'+((view.queue||'pending')===key)+'">'+esc(lbl)+(cnt!=null?' ('+esc(cnt)+')':'')+'</button>').join('')+
       '</div>':'';
-    const filters=approvals?'':'<form id="sa-accounts-filter" class="sa-form-grid four">'+
-      field('query','Pesquisar',view.query,'search','placeholder="Nome, e-mail, telefone ou cidade"')+
-      select('role','Tipo',[['','Todos'],['client','Cliente'],['professional','Profissional'],['superadmin','Superadmin']],view.role)+
-      select('state','Estado (UF)',ufOptions,view.state)+
-      field('city','Cidade',view.city,'search','placeholder="Ex.: Natal"')+
-      select('account_status','Conta',[['','Todas'],['active','Ativa'],['blocked','Bloqueada'],['archived','Arquivada']],view.account_status)+
-      select('approval_status','Cadastro',[['','Todos'],['pending','Pendente'],['correction_requested','Correção solicitada'],['resubmitted','Reenviado'],['approved','Aprovado'],['rejected','Reprovado'],['suspended','Suspenso']],view.approval_status)+
-      select('financial_status','Comercial',[['','Todas'],['pending','Pendente'],['confirmed','Confirmado'],['trial','Período gratuito'],['exempt','Isento'],['scheduled','Programada'],['expired','Vencido'],['suspended','Suspenso'],['expiring','Próxima do vencimento']],view.financial_status)+
-      '<div class="sa-actions"><button class="sa-button" type="submit">Aplicar filtros</button></div></form>';
+    const filters='';
     const rows=data?.items||[];
     const emptyMsg=approvals
       ?({pending:'Nenhum cadastro aguardando análise inicial.',payment_pending:'Nenhum profissional ativo com pagamento pendente.',correction_requested:'Nenhuma correção pendente com profissionais.',resubmitted:'Nenhum cadastro reenviado aguardando análise.'}[view.queue||'pending']||'Nenhum registro nesta fila.')
@@ -505,7 +499,7 @@ const SuperadminUI = (() => {
         '<td data-label="Referência">'+esc(row.reference||'—')+'</td></tr>').join('')+'</tbody></table></div>':empty('Nenhum lançamento neste período.'))+
       pager(data,'finance')+'</section></div>';
   }
-  const REVIEW_VISIBILITY={none:'Sem comentário',private:'Privado',pending:'Pública · aguardando moderação',public:'Publicado',reported:'Sinalizado',removed:'Removido'};
+  const REVIEW_VISIBILITY={none:'Sem comentário',private:'Privado',pending:'Público · em conferência',public:'Publicado',reported:'Sinalizado',removed:'Removido'};
   function reviewActions(row){
     const actions=['history'];
     if(row.comment&&row.comment_public_opt_in&&row.review_status==='active'&&row.comment_status!=='public')actions.push('publish_comment');
@@ -514,33 +508,7 @@ const SuperadminUI = (() => {
     if(row.review_status==='invalid')actions.push('restore');
     return actions;
   }
-  function renderReviews(data){
-    const view=state.views.reviews,summary=data?.summary||{},rows=data?.items||[];
-    const categories=[['','Todas'],['technical','Qualidade técnica'],['expectation','Expectativa'],['service','Atendimento'],
-      ['environment','Ambiente'],['hygiene','Higiene'],['punctuality','Pontualidade'],['value','Custo-benefício']];
-    return heading('Avaliações','Reputação verificada e moderação de comentários.')+
-      '<div class="sa-stack"><div class="sa-grid">'+metric('Média geral',summary.average==null?'Sem dados':'★ '+summary.average)+
-      metric('Avaliações válidas',summary.count??0)+metric('Comentários pendentes',summary.pending_comments??0)+
-      metric('Sinalizadas',summary.reported??0)+metric('Avaliações positivas',summary.positive_percent==null?'Sem dados':summary.positive_percent+'%')+'</div><section class="sa-panel"><form id="sa-review-filter" class="sa-form-grid four">'+
-      field('query','Profissional',view.query,'search','placeholder="Pesquisar por nome"')+
-      field('start','Início',view.start,'date')+field('end','Fim',view.end,'date')+
-      select('stars','Estrelas',[['','Todas'],['5','5 estrelas'],['4','4 estrelas'],['3','3 estrelas'],['2','2 estrelas'],['1','1 estrela']],view.stars)+
-      select('category','Categoria',categories,view.category)+
-      select('comment_status','Publicação',[['','Todas'],['private','Privado'],['public','Publicado'],['reported','Sinalizado'],['hidden','Oculto']],view.comment_status)+
-      select('review_status','Avaliação',[['','Todas'],['active','Válida'],['invalid','Inválida']],view.review_status)+
-      select('has_comment','Comentário',[['','Todos'],['true','Com comentário'],['false','Sem comentário']],view.has_comment)+
-      '<div class="sa-actions"><button type="submit" class="sa-button">Aplicar filtros</button></div></form>'+
-      (rows.length?'<div class="sa-list">'+rows.map(row=>'<article class="sa-list-item"><div class="sa-list-item-head"><div>'+person(row.professional_name||'Conta removida',row.service_name||'Serviço',row.professional_photo_url)+
-        '<p>'+date(row.service_date||row.created_at)+' · '+(row.average==null?'Sem média':'★ '+esc(row.average))+'</p></div>'+
-        menu(reviewActions(row).map(action=>'<button type="button" data-action="'+(action==='history'?'review-history':'review-operation')+'" data-id="'+esc(row.id)+'" data-kind="'+action+'">'+esc(action==='history'?'Histórico':label(action))+'</button>'))+
-        '</div><p>'+esc(row.comment||'Sem comentário')+'</p><div class="sa-actions">'+badge(row.review_status,accountTone(row.review_status))+
-        badge(REVIEW_VISIBILITY[row.visibility]||row.comment_status)+'<span class="sa-subtle">Consentimento do cliente: '+(row.comment_public_opt_in?'sim':'não')+'</span>'+
-        (!row.comment_public_opt_in&&row.comment?'<span class="sa-subtle">Sem autorização para publicar — a aprovação não substitui o consentimento.</span>':'')+'</div>'+
-        '<details class="sa-details"><summary>Notas por categoria</summary><div class="sa-grid three">'+
-        categories.slice(1).map(pair=>metric(pair[1],row.scores?.[pair[0]]??'—')).join('')+
-        '</div><p class="sa-subtle">Registro: '+esc(row.id)+'</p></details></article>').join('')+'</div>':empty('Nenhuma avaliação para os filtros selecionados.'))+
-      pager(data,'reviews')+'</section></div>';
-  }
+  const renderReviews=data=>peopleView('renderReviews','reviews',data);
   function campaignActions(row){
     const actions=[];
     if(row.status==='payment_pending'&&row.payment_status==='pending')actions.push('ad_confirm');
@@ -1400,10 +1368,21 @@ const SuperadminUI = (() => {
     }
     if(action==='ann-recipient-page'){const editor=syncAnnouncementEditor();if(editor)await loadRecipients(editor,Number(button.dataset.page)||1);return;}
   }
+  /* Módulos sob demanda (Usuários e Avaliações): o painel base só os pede quando alguém abre uma dessas seções. */
+  const modules=()=>window.SuperadminModules||{};
+  let peopleLoading=null;
+  function ensurePeople(){
+    if(peopleLoading||modules().people)return;
+    peopleLoading=(window.AgendaLazy?window.AgendaLazy.ensure('sa-people'):Promise.resolve()).then(()=>{
+      peopleLoading=null;if(modules().people)['accounts','reviews'].forEach(tab=>{if(state.cache.has(tab)||state.tab===tab)renderSection(tab);});
+    },()=>{peopleLoading=null;status(section(state.tab),'Não foi possível carregar esta parte do painel. Verifique sua internet e tente novamente.');});
+  }
+  function peopleView(fn,tab,data){const m=modules().people;if(m)return m[fn](data);ensurePeople();return heading(titles[tab])+empty('Carregando…');}
+  function whenPeople(fn){const m=modules().people;if(m)return fn(m);ensurePeople();document.addEventListener('agenda:sa-module',()=>{const ready=modules().people;if(ready)fn(ready);},{once:true});}
   function renderTab(tab,data){
     if(tab==='overview')return renderOverview(data);
     if(tab==='approvals')return renderAccounts(data,true);
-    if(tab==='accounts')return renderAccounts(data,false);
+    if(tab==='accounts')return peopleView('renderUsers','accounts',data);
     if(tab==='finance')return renderFinance(data);
     if(tab==='reviews')return renderReviews(data);
     if(tab==='advertising')return renderAdvertising(data);
@@ -1676,6 +1655,7 @@ const SuperadminUI = (() => {
       if(outcome.operationId)form.dataset.operationId=outcome.operationId;
       if(outcome.status==='done'){
         form.closest('dialog')?.close();
+        if(modules().people)modules().people.afterMutation(id);
         if(state.detail&&state.detail.user?.user_id===id){const seq=++state.detailSeq;adminCall('apiAdminDetail',id).then(detail=>{if(seq===state.detailSeq){state.detail=detail;renderSection(state.detailTab);}}).catch(()=>{});}
         const tab=state.tab;
         const refreshed=await load(tab,true);
@@ -1698,6 +1678,7 @@ const SuperadminUI = (() => {
     const action=button.dataset.action;
     if(action==='toggle-menu'){openFloatingMenu(button);return;}
     closeFloatingMenu();
+    if(action&&(action.startsWith('u-')||action.startsWith('rv-'))){whenPeople(m=>m.action(action,button));return;}
     if(button.dataset.tab){navigate(button.dataset.tab);return;}
     if(String(action||'').startsWith('ann-')){await handleAnnouncementAction(button,action);return;}
     if(String(action||'').startsWith('notif-')){await handleNotificationAction(button,action);return;}
@@ -1868,8 +1849,9 @@ const SuperadminUI = (() => {
       const editor=syncAnnouncementEditor();if(!editor)return;
       editor.recipients.query=String(formData(form).query||'').trim().slice(0,100);await loadRecipients(editor,1);return;
     }
+    if(modules().people&&modules().people.submit(form))return;
     const values=formData(form);
-    const filterTabs={'sa-accounts-filter':'accounts','sa-finance-filter':'finance','sa-review-filter':'reviews',
+    const filterTabs={'sa-finance-filter':'finance',
       'sa-ad-filter':'advertising','sa-insights-filter':'insights','sa-audit-filter':'audit'};
     if(filterTabs[form.id]){
       const target=filterTabs[form.id];
@@ -1953,13 +1935,18 @@ const SuperadminUI = (() => {
   // O analisador Markdown (pacote sob demanda) chegou: redesenha o que estava como texto simples (respostas da IA em Insights).
   document.addEventListener('agenda:markdown-ready',()=>{if(state.token&&state.admin&&state.cache.get('insights'))renderSection('insights');});
   if(typeof document.addEventListener==='function')document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshOnFocus();});
-  window.addEventListener('popstate',event=>{if(event.state?.superadminTab&&state.token&&state.admin)navigate(event.state.superadminTab,false);});
+  window.addEventListener('popstate',event=>{
+    if(!(event.state?.superadminTab&&state.token&&state.admin))return;
+    navigate(event.state.superadminTab,false);
+    if(event.state.user)whenPeople(m=>m.openFromHash(event.state.user));else if(modules().people)modules().people.closeIfOpen();
+  });
   let frame=0;const viewport=window.visualViewport||window;
   viewport.addEventListener('resize',()=>{closeFloatingMenu();if(frame)return;frame=requestAnimationFrame(()=>{frame=0;
     document.documentElement.style.setProperty('--visible-viewport-height',Math.round(viewport.height||window.innerHeight)+'px');
     // Browsers that overlay the keyboard (iOS) keep the layout viewport tall: top-align dialogs so the field stays visible.
     document.documentElement.dataset.keyboard=window.innerHeight-(viewport.height||window.innerHeight)>120?'open':'closed';});},{passive:true});
   try{document.documentElement.dataset.theme=localStorage.getItem('agenda_corte_theme')||'light';}catch(_){}
+  window.SuperadminKit={esc,money,date,label,badge,button,field,select,metric,person,heading,empty,pager,menu,menuAction,state,accountActions,accountTone,publicationLabel,reviewActions,REVIEW_VISIBILITY,readAdmin,isSessionError,renderSection,load,navigate};
   /** Entrega vinda do login: assume a sessão recém-criada e abre o painel (idempotente quando já montado). */
   function enter(session){
     if(session&&session.token&&session.admin){state.token=session.token;state.admin=session.admin;}

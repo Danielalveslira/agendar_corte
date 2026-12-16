@@ -93,7 +93,7 @@ const LAZY_CHUNKS = {
   assistant: ['StylesAssistant', 'ComponentsAssistant']
 };
 // Gestão: antes do login só SuperadminLogin + Transport + base de tokens; o painel inteiro (CSS + JS + analisador de texto) vem depois do acesso.
-const SUPERADMIN_CHUNKS = { sa: ['SuperadminStyles', 'MarkdownRenderer', 'SuperadminClient'] };
+const SUPERADMIN_CHUNKS = { sa: ['SuperadminStyles', 'MarkdownRenderer', 'SuperadminClient'], 'sa-people': ['SuperadminPeople'] };
 const chunksOfPage = id => (id === 'client' ? LAZY_CHUNKS : id === 'superadmin' ? SUPERADMIN_CHUNKS : {});
 const chunkOf = (pageId, label) => Object.keys(chunksOfPage(pageId)).find(name => chunksOfPage(pageId)[name].includes(label)) || '';
 const built = [];
@@ -224,5 +224,6 @@ const total = page => assets.filter(a => a.page === page || a.page === 'all').re
 console.log('Build ' + BUILD_ID + (KILL_SW ? ' (KILL-SW)' : '') + ' → ' + path.relative(ROOT, OUT) + (esbuild ? ' (minificado)' : ' (sem minificar)'));
 ['client', 'superadmin', 'tv'].forEach(id => console.log('  ' + id.padEnd(11) + (total(id) / 1024).toFixed(1) + ' KB de JS+CSS' + (id === 'client' ? ' (inicial)' : '')));
 const LAZY_NOTES = { pro: 'só quando um profissional abre o painel', md: 'só quando um texto formatado aparece', account: 'só ao cadastrar, recuperar senha, editar dados ou ver avaliações', public: 'só ao abrir um perfil público', assistant: 'só ao abrir o assistente' };
+console.log('  ' + 'sa-people (lazy)'.padEnd(16) + (assets.filter(a => a.page === 'superadmin-sa-people').reduce((n, a) => n + a.bytes, 0) / 1024).toFixed(1) + ' KB (Usuários e Avaliações: só ao abrir essas seções)');
 console.log('  ' + 'sa (lazy)'.padEnd(16) + (assets.filter(a => a.page === 'superadmin-sa').reduce((n, a) => n + a.bytes, 0) / 1024).toFixed(1) + ' KB (painel de gestão: só depois do login)');
 for (const name of Object.keys(LAZY_CHUNKS)) console.log('  ' + (name + ' (lazy)').padEnd(16) + (assets.filter(a => a.page === 'client-' + name).reduce((n, a) => n + a.bytes, 0) / 1024).toFixed(1) + ' KB (' + LAZY_NOTES[name] + ')');
