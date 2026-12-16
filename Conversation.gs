@@ -135,6 +135,24 @@ const Conversation = (function () {
     if(/\b(?:mais tarde|um pouco mais tarde|bem mais tarde|algo mais tarde|horario mais tarde)\b/.test(t)) out.later=true;
     return out;
   }
+  /**
+   * Consultas de horário simples ("tem vaga hoje?", "amanhã à tarde", "depois das 15h") são resolvidas pelo analisador local: zero chamada de IA,
+   * mesma verificação de disponibilidade. Só vale quando TODAS as palavras são de vocabulário conhecido (datas, períodos, horários, "tem vaga"):
+   * qualquer palavra a mais (nome de pessoa, serviço, pedido composto) segue para a IA como antes.
+   */
+  const QUERY_WORDS=new Set(['tem','ha','existe','vaga','vagas','horario','horarios','hoje','amanha','depois','de','da','do','das','dos','a','as','o','os','e','ou','para','pra',
+    'no','na','em','tarde','noite','manha','pela','mais','cedo','primeiro','proximo','proxima','apos','antes','partir','dia','algum','alguma','algo','qual','quais','quero','queria',
+    'gostaria','por','favor','pf','pfv','disponivel','disponiveis','livre','livres','ate','semana','esta','essa','segunda','terca','quarta','quinta','sexta','sabado','domingo','feira',
+    'um','uma','que','ver','consultar','mostrar','mostra','me','tarde','h']);
+  function simpleQuery_(t,parsed) {
+    if(parsed.intent&&parsed.intent!=='query') return false;
+    if(parsed.alternative||parsed.option||parsed.service||parsed.professional) return false;
+    if(!(parsed.intent==='query'||parsed.date_start||parsed.period||parsed.time||parsed.after||parsed.before||parsed.earliest||parsed.later)) return false;
+    if(t.length>70) return false;
+    const rest=t.replace(/\b\d{4}-\d{2}-\d{2}\b/g,' ').replace(/\b\d{1,2}\/\d{1,2}(?:\/\d{4})?\b/g,' ').replace(/\b\d{1,2}\s*(?:h\s*\d{0,2}|:\d{2})/g,' ').replace(/\b\d{1,2}\b/g,' ');
+    const words=rest.split(/[^a-z]+/).filter(Boolean);
+    return words.length>0&&words.length<=10&&words.every(w=>QUERY_WORDS.has(w));
+  }
   function unpublishedBooking_(token,user,payload,message,req) {
     if(!user)Utils.throwError('Profissional indisponível.','NOT_FOUND');
     const slug=String(payload.slug||'').trim().toLowerCase();
@@ -290,8 +308,11 @@ const Conversation = (function () {
       return process_(token,user,state,message,false,proposalId,conversationId,members,{intent:'review'});
     let services=Rules.services(pro.user_id,false), parsed=override||local(message,today,knownWords(members,services)), aiAvailable=override?undefined:false;
     const direct=/^(?:quais (?:sao )?os precos|ver precos|quanto custa (?:o |um )?(?:corte|servico|barba)|quais servicos (?:voce oferece)?|onde fica (?:a barbearia|o salao)|tem horario (?:hoje|amanha)|quando e meu proximo corte)[?!. ]*$/;
-    const simple=!override&&(['greeting','thanks'].includes(parsed.intent)||direct.test(t));
-    if(simple){note_('deterministic');return process_(token,user,state,message,false,proposalId,conversationId,members,parsed);}
+    const queryOnly=!override&&simpleQuery_(t,parsed);
+    if(queryOnly&&!parsed.intent) parsed.intent='query';
+    if(queryOnly&&!parsed.date_start&&!parsed.period&&!parsed.time&&!parsed.after&&!parsed.before&&!parsed.later) parsed.earliest=true;
+    const simple=!override&&(['greeting','thanks'].includes(parsed.intent)||direct.test(t)||queryOnly);
+    if(simple){if(queryOnly&&state.pending) clearProposal(state);note_('deterministic');return process_(token,user,state,message,false,proposalId,conversationId,members,parsed);}
     if(!override&&parsed.intent==='list_professionals'){
       clearProposal(state); // a recommendation request is a new topic: a pending proposal must not survive a later 'sim'
       note_('deterministic');
