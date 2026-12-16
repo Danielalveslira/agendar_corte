@@ -95,6 +95,8 @@ Scripts **sintéticos**, para comparar antes e depois de uma mudança. Não são
 | `node tests/measure-tv.js` | Leituras de planilha por sincronização da TV (cache frio e aquecido), tamanho do payload e peso da página |
 | `node tests/measure-tv-capacity.js` | Recusas por limite, maior intervalo entre dados recebidos e leituras para 1 a 12 TVs, com relógio simulado |
 | `RUNS=7 CPU=4 node tests/browser/measure-panel.js` | Tempo do painel profissional em Chrome com CPU limitada (`RUNS` = repetições, `CPU` = fator de lentidão) |
+| `RUNS=9 CPU=4 node tests/browser/measure-superadmin.js` | Tempo da gestão (Superadmin) em Chrome com CPU limitada: painel pronto, FCP/LCP/CLS, troca de seção com e sem cache e RPCs por troca (backend simulado; ver `docs/REESTRUTURACAO_SUPERADMIN.md`) |
+| `MEASURE=1 node --test tests/superadmin-users-central.test.js` | Escala sintética de Usuários (1 mil a 100 mil) e Avaliações (1 mil a 50 mil): leituras, payload e tempo |
 
 Para números reais, use o aparelho (seção 6, parte E) e a aba Execuções do Apps Script.
 
