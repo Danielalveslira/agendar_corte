@@ -286,7 +286,7 @@ const SuperadminUI = (() => {
   }
   function navigate(tab,historyEntry=true){
     if(!titles[tab]||!state.token||!state.admin)return;
-    const started=performance.now();closeFloatingMenu();state.scroll[state.tab]=state.lastScroll||0;   // lido do evento de rolagem: ler scrollY aqui forçaria um layout síncronostate.tab=tab;root.dataset.navOpen='false';
+    const started=performance.now();closeFloatingMenu();state.scroll[state.tab]=state.lastScroll||0;state.tab=tab;root.dataset.navOpen='false';   // rolagem lida do evento: ler scrollY aqui forçaria layout síncrono
     const group=groups.find(g=>g[1].some(item=>item[0]===tab));
     const crumbGroup=root.querySelector('#sa-crumb-group'),crumbTab=root.querySelector('#sa-crumb-tab');if(crumbGroup)crumbGroup.textContent=group?group[0]:'';if(crumbTab)crumbTab.textContent=titles[tab];
     root.querySelector('#sa-title').textContent=titles[tab];

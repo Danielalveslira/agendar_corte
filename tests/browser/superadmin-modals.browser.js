@@ -33,7 +33,11 @@ for (const width of widths) {
       await page.waitForSelector('text=Visão geral', {timeout: 10000});
       if (width <= 760) await page.click('[data-action="toggle-nav"]');
       await page.locator('[data-tab="approvals"]:visible').first().click();
-      await page.locator('.sa-menu-trigger:visible').first().click();
+      // Com o filtro de Aprovações o primeiro item pode ficar abaixo da dobra (320px): rola antes, porque o menu flutuante fecha ao rolar.
+      const trigger = page.locator('.sa-menu-trigger:visible').first();
+      await trigger.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(300);
+      await trigger.click();
       const approve = page.locator('button[data-kind="approve"]:visible').first();
       await approve.waitFor({timeout: 10000});
       await approve.click();
