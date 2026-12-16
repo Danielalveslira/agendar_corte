@@ -302,3 +302,100 @@ for (const theme of ['light', 'dark']) {
     });
   }
 }
+
+/* ---------- Robustez (prompt de continuação, §8/§13): respostas atrasadas, troca de conta e backend antigo ---------- */
+const nav = (page, tab) => page.locator('#bottom-nav [data-tab="' + tab + '"]').first().evaluate(el => el.click());
+const sheetSlot = (time, label = 'Manhã') => ({time, endTime: time, period: label, status: 'available'});
+
+test('RS1: trocar de dia rapidamente descarta a resposta atrasada do dia anterior', {skip}, async () => {
+  const {app, state} = await launch({logged: true, backendOpts: {override: async (name, args, st) => {
+    if (name !== 'apiGetPublicDaySlots' || !st.stale) return undefined;
+    const date = args[1];
+    if (date === st.stale.slow) { await new Promise(r => setTimeout(r, 900)); return ok({...timeline(date), slots: [sheetSlot('10:10')]}); }
+    if (date === st.stale.fast) return ok({...timeline(date), slots: [sheetSlot('10:20')]});
+    return undefined;
+  }}});
+  try {
+    const {page} = app;
+    await nav(page, 'agenda');
+    await page.waitForSelector('.cx-slot');
+    const dates = await page.$$eval('#week-strip .cx-day:not(:disabled)[aria-pressed="false"]', els => els.map(e => e.dataset.date));
+    assert.ok(dates.length >= 2, 'há dois dias livres na semana: ' + dates);
+    state.stale = {slow: dates[0], fast: dates[1]};
+    await page.click('#week-strip .cx-day[data-date="' + dates[0] + '"]');
+    await page.click('#week-strip .cx-day[data-date="' + dates[1] + '"]');
+    await page.waitForSelector('.cx-slot[data-time="10:20"]');
+    await page.waitForTimeout(1200);                                   // a resposta lenta do primeiro dia chega depois
+    const slots = await page.$$eval('.cx-slot', els => els.map(e => e.dataset.time));
+    assert.deepEqual(slots, ['10:20'], 'só os horários do último dia escolhido: ' + slots);
+    assert.equal(await page.$eval('#week-strip .cx-day[aria-pressed="true"]', e => e.dataset.date), dates[1]);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('RS2: trocar de conta não deixa dados da conta anterior (agendamento, nome, avaliações) na tela nem no storage', {skip}, async () => {
+  const maria = {user_id: 'u2', role: 'client', name: 'Maria Souza', email: 'maria@example.com', phone: '84988880000'};
+  const joaoBooking = {appointment_id: 'apt_joao', appointment_date: D2, start_time: '15:00', end_time: '15:30', status: 'scheduled', revision: 1, service_id: 's1',
+    service_name: 'Corte do João', service_price: 50, professional: {slug: PRO.slug, name: PRO.name}};
+  let current = 'joao';
+  const {app, state} = await launch({logged: true, backendOpts: {override: async name => {
+    if (name === 'apiGetSessionBoot') return current === 'joao' ? ok({user: client, activeBooking: joaoBooking, bookings: [joaoBooking], catalog: null, reviewSummary: {pending: 3, history: 1}})
+      : ok({user: maria, activeBooking: null, bookings: [], catalog: null, reviewSummary: {pending: 0, history: 0}});
+    if (name === 'apiLogin') { current = 'maria'; return ok({authToken: 'tok2.sig', user: maria}); }
+    if (name === 'apiLogout') { current = 'visitante'; return ok({}); }
+    if (name === 'apiGetAppBoot') return ok({schedule: bootFor().publicData, user: current === 'maria' ? maria : current === 'joao' ? client : null, activeBooking: null, bookings: []});
+    return undefined;
+  }}});
+  try {
+    const {page} = app;
+    await page.waitForSelector('[data-action="reschedule-my-booking"]');
+    assert.match(await text(page), /Corte do João/);
+    await nav(page, 'profile');
+    await page.waitForSelector('[data-action="logout"]');
+    await page.click('[data-action="logout"]');
+    await page.waitForSelector('[data-action="open-auth"]');
+    await page.click('[data-action="open-auth"]');
+    await page.waitForSelector('#form-auth[data-mode="login"]');
+    await page.fill('#login-email', 'maria@example.com');
+    await page.fill('#login-password', 'senhasegura123');
+    await page.click('#form-auth button[type="submit"]');
+    await page.waitForSelector('#form-auth', {state: 'detached'});
+    await nav(page, 'home');
+    await page.waitForSelector('[data-action="home-book"], [data-action="home-find-next"]');
+    for (const tab of ['home', 'agenda', 'profile']) {
+      await nav(page, tab); await page.waitForTimeout(150);
+      const t = await text(page);
+      assert.doesNotMatch(t, /João|Corte do João/, 'nada da conta anterior na aba ' + tab);
+    }
+    assert.equal(await page.$('[data-action="cancel-my-booking"]'), null);
+    await nav(page, 'profile');
+    assert.match(await text(page), /Maria/);
+    const dump = await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage)]));
+    assert.ok(!/João|apt_joao|joao@example/.test(dump), 'sem dados da conta anterior no storage: ' + dump.slice(0, 200));
+    assert.equal(writes(state.calls).length, 0);
+    assert.deepEqual(app.errors, []);
+  } finally { await app.close(); }
+});
+
+test('RS3: frontend novo com backend antigo (sem apiGetSessionBoot) ainda entra, pelo bootstrap completo', {skip}, async () => {
+  const {app, state} = await launch({backendOpts: {override: async name => name === 'apiGetSessionBoot' ? fail('NOT_FOUND', 'Função não encontrada: apiGetSessionBoot') : undefined}});
+  try {
+    const {page} = app;
+    await nav(page, 'profile');
+    await page.waitForSelector('[data-action="open-auth"]');
+    await page.click('[data-action="open-auth"]');
+    await page.waitForSelector('#form-auth[data-mode="login"]');
+    await page.fill('#login-email', 'joao@example.com');
+    await page.fill('#login-password', 'senhasegura123');
+    const before = state.calls.length;
+    await page.click('#form-auth button[type="submit"]');
+    await page.waitForSelector('#form-auth', {state: 'detached'});
+    await page.waitForFunction(() => /Bem-vindo, João/.test(document.getElementById('toast').innerText));
+    await nav(page, 'profile');
+    await page.waitForSelector('[data-action="logout"]');
+    const after = state.calls.slice(before);
+    assert.ok(after.includes('apiGetSessionBoot') && after.includes('apiGetAppBoot'), 'tenta a consulta privada e, sem suporte, cai no bootstrap completo: ' + after);
+    assert.match(await text(page), /João/);
+    assert.deepEqual(app.errors.filter(e => !/NOT_FOUND|Função não encontrada/.test(e)), []);
+  } finally { await app.close(); }
+});
