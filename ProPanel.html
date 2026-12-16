@@ -480,7 +480,7 @@ const ProUI = (function () {
   }
   const joinLabels = a => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' e ' + a[a.length - 1];
   /** Estado real do comentário (consentimento + moderação): pendente e denunciado nunca aparecem como "privado". Sem comentário não há estado a mostrar. */
-  const VISIBILITY = { public: ['globe', 'Comentário público', 'is-public'], pending: ['clock', 'Público · aguardando moderação', 'is-pending'], reported: ['flag', 'Público · em análise', 'is-pending'],
+  const VISIBILITY = { public: ['globe', 'Comentário público', 'is-public'], pending: ['clock', 'Público · em conferência', 'is-pending'], reported: ['flag', 'Público · em análise', 'is-pending'],
     private: ['lock', 'Feedback privado', 'is-private'], removed: ['ban', 'Comentário removido pela moderação', 'is-removed'] };
   const SCORE_NA = 'Não se aplica', SCORE_UNAVAILABLE = 'Indisponível';
   /** Linha de uma categoria dentro da avaliação: nota real; null = o cliente não avaliou esta categoria; qualquer outra coisa = o dado não veio (nunca zero, nunca média). */

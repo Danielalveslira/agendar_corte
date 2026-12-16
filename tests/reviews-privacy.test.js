@@ -148,14 +148,15 @@ test('P07: o resumo público (cacheado) não carrega texto de comentário; a rep
   assert.equal(cached.includes('TextoSecreto'), false, 'também na leitura em cache');
 });
 
-test('P08: salvar — privado por padrão; consentimento só vale com comentário; só `true` booleano consente', () => {
+test('P08: salvar — privado por padrão; com consentimento explícito o comentário nasce público; só `true` booleano consente', () => {
   const { api, open, row } = setup();
   const save = (apt, payload, who = 'cli_1') => plain(api.Reviews.save(who, apt, payload));
   const a = open(); const r1 = save(a, { scores: ALL, comment: 'Gostei' });
   assert.equal(r1.review.visibility, 'private'); assert.equal(row(r1.review.id).comment_public_opt_in, 'false');
   assert.equal(r1.review.can_withdraw, false);
   const b = open(); const r2 = save(b, { scores: ALL, comment: 'Gostei', comment_public_opt_in: true });
-  assert.equal(r2.review.visibility, 'pending'); assert.equal(row(r2.review.id).comment_status, 'private', 'nunca nasce público');
+  assert.equal(r2.review.visibility, 'public'); assert.equal(row(r2.review.id).comment_status, 'public', 'consentimento explícito: publicado na gravação, sem aprovação');
+  assert.equal(page(api).comments.total, 1, 'já aparece na página pública');
   assert.equal(r2.review.can_withdraw, true);
   const c = open(); const r3 = save(c, { scores: ALL, comment: '', comment_public_opt_in: true });
   assert.equal(row(r3.review.id).comment_public_opt_in, 'false', 'sem comentário não há consentimento a registrar');
@@ -166,14 +167,18 @@ test('P08: salvar — privado por padrão; consentimento só vale com comentári
   assert.equal(row(r5.review.id).comment, ''); assert.equal(row(r5.review.id).comment_public_opt_in, 'false');
 });
 
-test('P09: o comentário consentido só aparece depois da moderação, e a aprovação nunca vem sem consentimento', () => {
+test('P09: moderação por exceção — publicado na gravação; ocultar tira do público; republicar só com consentimento vigente', () => {
   const { api, open, add } = setup();
   const apt = open();
   const saved = plain(api.Reviews.save('cli_1', apt, { scores: ALL, comment: 'Atendimento ótimo', comment_public_opt_in: true }));
-  assert.equal(page(api).comments.total, 0, 'pendente não é público');
-  api.Reviews.moderate('t', 'a', 'op_aprova_000000001', saved.review.id, 'publish_comment', '');
-  const after = page(api);
-  assert.deepEqual(after.comments.items.map(i => i.text), ['Atendimento ótimo']);
+  assert.deepEqual(page(api).comments.items.map(i => i.text), ['Atendimento ótimo'], 'público imediatamente, sem aprovação manual');
+  api.Reviews.moderate('t', 'a', 'op_oculta_000000001', saved.review.id, 'hide_comment', 'Linguagem ofensiva');
+  assert.equal(page(api).comments.total, 0, 'ocultado pela moderação sai do público');
+  const again = open();   // salvar de novo outro atendimento não republica o ocultado
+  plain(api.Reviews.save('cli_1', again, { scores: ALL, comment: 'Outro', comment_public_opt_in: false }));
+  assert.equal(page(api).comments.total, 0);
+  api.Reviews.moderate('t', 'a', 'op_republica_00000001', saved.review.id, 'publish_comment', '');
+  assert.equal(page(api).comments.total, 1, 'republicação autorizada pelo superadmin com consentimento vigente');
   // Comentário privado (sem consentimento): o superadmin não consegue publicar.
   const priv = add('pro_1', { comment: 'Só para o profissional', comment_status: 'private', comment_public_opt_in: 'false' });
   assert.throws(() => api.Reviews.moderate('t', 'a', 'op_aprova_000000002', priv.id, 'publish_comment', ''), e => e.code === 'FORBIDDEN');
@@ -341,8 +346,7 @@ test('P19: o texto do comentário é devolvido literalmente (sem HTML processado
   const payloads = ['<img src=x onerror=alert(1)>', '=HYPERLINK("http://x","clique")', '+cmd|calc'];
   const ids = evil.map((apt, i) => plain(api.Reviews.save('cli_1', apt, { scores: ALL, comment: payloads[i], comment_public_opt_in: true })).review.id);
   // Chega ao navegador sempre como texto: nenhum campo contém HTML gerado pelo servidor.
-  api.Reviews.moderate('t', 'a', 'op_xss_00000000000001', ids[0], 'publish_comment', '');
-  assert.equal(page(api).comments.items[0].text, payloads[0]);
+  assert.ok(page(api).comments.items.map(i => i.text).includes(payloads[0]), 'publicado na gravação e devolvido como texto');
   // Fórmulas: o valor armazenado nunca começa com = + - @ sem o apóstrofo de proteção do Database.
   for (const [i, id] of ids.entries()) {
     const raw = h.sheets.get('REVIEWS').getDataRange().getValues().find(r => r.includes(id));
@@ -436,4 +440,78 @@ test('P26: o perfil/catálogo público (toPublicView) leva só agregados de repu
   const view = plain(h.context.UsersApi.toPublicView(user));
   assert.equal(JSON.stringify(view).includes('COMENTARIO_NO_CATALOGO'), false);
   assert.equal('comments' in view.reputation, false);
+});
+
+test('P30: política de publicação — cada situação de envio resulta no estado esperado e a reputação reflete na hora', () => {
+  const { api, open, row } = setup();
+  const save = payload => plain(api.Reviews.save('cli_1', open(), payload));
+  const before = plain(api.Reputation.summary('pro_1'));
+  const withConsent = save({ scores: ALL, comment: 'Excelente', comment_public_opt_in: true });
+  assert.equal(row(withConsent.review.id).comment_status, 'public');
+  const noConsent = save({ scores: ALL, comment: 'Reservado' });
+  assert.equal(row(noConsent.review.id).comment_status, 'private'); assert.equal(noConsent.review.visibility, 'private');
+  const scoreOnly = save({ scores: ALL });
+  assert.equal(scoreOnly.review.visibility, 'none'); assert.equal(row(scoreOnly.review.id).comment_status, 'private');
+  assert.deepEqual(page(api).comments.items.map(i => i.text), ['Excelente'], 'só o comentário consentido é público');
+  assert.equal(plain(api.Reputation.summary('pro_1')).count, before.count + 3, 'as três notas entram na reputação válida');
+  // o cliente não escolhe o estado de moderação
+  const forged = save({ scores: ALL, comment: 'Forjado', comment_public_opt_in: true, comment_status: 'hidden', review_status: 'invalid' });
+  assert.equal(row(forged.review.id).comment_status, 'public'); assert.equal(row(forged.review.id).review_status, 'active');
+});
+
+test('P31: denúncia leva à moderação e retira o comentário; consentimento retirado tira na hora; restaurar a nota não republica', () => {
+  const { api, open, row } = setup();
+  const saved = plain(api.Reviews.save('cli_1', open(), { scores: ALL, comment: 'Vai ser denunciado', comment_public_opt_in: true }));
+  assert.equal(page(api).comments.total, 1);
+  api.Reviews.report('cli_2', saved.review.id, 'Conteúdo inadequado');
+  assert.equal(row(saved.review.id).comment_status, 'reported'); assert.equal(page(api).comments.total, 0);
+  const second = plain(api.Reviews.save('cli_1', open(), { scores: ALL, comment: 'Retirado depois', comment_public_opt_in: true }));
+  assert.equal(page(api).comments.total, 1);
+  api.Reviews.withdrawPublic('cli_1', second.review.appointment_id);
+  assert.equal(page(api).comments.total, 0, 'retirada vale na leitura seguinte');
+  api.Reviews.moderate('t', 'a', 'op_inval_0000000001', second.review.id, 'invalidate', 'Atendimento contestado');
+  api.Reviews.moderate('t', 'a', 'op_restore_00000001', second.review.id, 'restore', '');
+  assert.equal(row(second.review.id).review_status, 'active');
+  assert.equal(row(second.review.id).comment_status, 'private', 'restaurar a nota não equivale a autorizar a publicação');
+  assert.equal(page(api).comments.total, 0);
+});
+
+test('P32: reconciliação dos comentários antigos — dry-run não grava, só elegíveis são publicados, ambíguos ficam de fora, idempotente e reversível', () => {
+  const { api, add, row, changes } = setup();
+  const eligible = add('pro_1', { comment: 'Antigo aguardando', comment_status: 'private', comment_public_opt_in: 'true' });
+  const eligible2 = add('pro_1', { comment: 'Outro antigo', comment_status: 'private', comment_public_opt_in: 'true', client_user_id: 'cli_2' });
+  const privateOnly = add('pro_1', { comment: 'Privado', comment_status: 'private', comment_public_opt_in: 'false' });
+  const hidden = add('pro_1', { comment: 'Ocultado', comment_status: 'hidden', comment_public_opt_in: 'true' });
+  const reported = add('pro_1', { comment: 'Denunciado', comment_status: 'reported', comment_public_opt_in: 'true' });
+  const invalid = add('pro_1', { comment: 'Inválida', comment_status: 'private', comment_public_opt_in: 'true', review_status: 'invalid' });
+  const ambiguous = add('pro_1', { comment: 'Já moderada antes', comment_status: 'private', comment_public_opt_in: 'true' });
+  api.DB.appendRows('REVIEW_CHANGES', [{ id: 'rvc_x', review_id: ambiguous.id, actor_id: 'adm', action: 'hide_comment', before_json: '{}', after_json: '{}', reason: 'x', created_at: '2026-01-01T00:00:00' }]);
+  const badAppt = add('pro_1', { comment: 'Atendimento não concluído', comment_status: 'private', comment_public_opt_in: 'true' }, { status: 'cancelled' });
+  const sem = add('pro_1', { comment: '', comment_status: 'private', comment_public_opt_in: 'false' });
+
+  const dry = plain(api.Reviews.reconcileLegacy());
+  assert.equal(dry.dry_run, true); assert.equal(dry.eligible, 2);
+  assert.deepEqual(dry.excluded, { sem_consentimento: 1, ocultada_pela_moderacao: 1, denunciada: 1, avaliacao_invalida: 1, historico_ambiguo: 1, atendimento_invalido: 1, sem_comentario: 1 });
+  assert.equal(row(eligible.id).comment_status, 'private', 'dry-run não grava nada');
+  assert.equal(changes(eligible.id).length, 0);
+
+  const done = plain(api.Reviews.reconcileLegacy({ apply: true, actor_id: 'adm', limit: 1 }));
+  assert.equal(done.applied, 1); assert.equal(done.remaining, 1, 'lote de 1');
+  const done2 = plain(api.Reviews.reconcileLegacy({ apply: true, actor_id: 'adm', limit: 10 }));
+  assert.equal(done2.applied, 1); assert.equal(done2.remaining, 0);
+  const again = plain(api.Reviews.reconcileLegacy({ apply: true, actor_id: 'adm' }));
+  assert.equal(again.applied, 0, 'idempotente'); assert.equal(again.eligible, 0);
+  assert.equal(row(eligible.id).comment_status, 'public'); assert.equal(row(eligible2.id).comment_status, 'public');
+  [privateOnly, hidden, reported, invalid, ambiguous, badAppt, sem].forEach(r => assert.notEqual(row(r.id).comment_status === 'public' && r.id !== hidden.id, true, r.id));
+  assert.equal(row(hidden.id).comment_status, 'hidden'); assert.equal(row(reported.id).comment_status, 'reported');
+  assert.equal(changes(eligible.id).map(c => c.action).join(), 'reconcile_public');
+  assert.equal(page(api).comments.total, 2);
+
+  // Reversão: só onde nada mudou depois
+  api.Reviews.withdrawPublic('cli_2', eligible2.appointment_id);
+  const rb = plain(api.Reviews.rollbackReconciliation());
+  assert.equal(rb.dry_run, true); assert.equal(rb.revertable, 1); assert.equal(rb.skipped_changed_later, 1, 'o consentimento retirado depois não é sobrescrito');
+  const rb2 = plain(api.Reviews.rollbackReconciliation({ apply: true, actor_id: 'adm' }));
+  assert.equal(rb2.reverted, 1); assert.equal(row(eligible.id).comment_status, 'private');
+  assert.equal(plain(api.Reviews.rollbackReconciliation({ apply: true })).reverted, 0, 'idempotente');
 });

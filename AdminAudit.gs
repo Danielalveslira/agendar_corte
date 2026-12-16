@@ -11,7 +11,7 @@ const AdminAudit = (()=>{
   const LABELS={ad_plan_saved:'Modalidade salva',save_ad_plan:'Modalidade salva',
     commercial_activation:'Política comercial ativada',ads_activation:'Publicidade ativada',
     settings:'Configurações comerciais alteradas',ai_operations_config:'Configurações de IA alteradas',
-    review_publish_comment:'Comentário publicado',review_hide_comment:'Comentário ocultado',
+    review_publish_comment:'Comentário republicado',review_reconcile_public:'Comentários antigos reconciliados',review_hide_comment:'Comentário ocultado',
     review_invalidate:'Avaliação invalidada',review_restore:'Avaliação restaurada',
     confirm_payment:'Pagamento confirmado',confirm_and_approve:'Pagamento e aprovação confirmados',
     renew:'Assinatura renovada',exempt:'Isenção concedida',reverse:'Pagamento estornado',

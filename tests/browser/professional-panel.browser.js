@@ -391,7 +391,7 @@ test('minhas avaliações: filtros Todas/Públicas/Privadas consultam o servidor
     const {page} = app;
     await page.waitForSelector('.pro-rev-item');
     const all = await page.locator('#admin-content').innerText();
-    assert.match(all, /Comentário público/); assert.match(all, /Público · aguardando moderação/); assert.match(all, /Público · em análise/); assert.match(all, /Feedback privado/); assert.match(all, /Nenhum comentário enviado\./);
+    assert.match(all, /Comentário público/); assert.match(all, /Público · em conferência/); assert.match(all, /Público · em análise/); assert.match(all, /Feedback privado/); assert.match(all, /Nenhum comentário enviado\./);
     assert.equal((all.match(/Feedback privado/g) || []).length, 1, 'pendente e denunciado não são classificados como privados');
     assert.match(all, /Nota geral[\s\S]*4,8/i);
     assert.equal(await page.locator('.pro-rev-comment b').count(), 0, 'comentário escapado');

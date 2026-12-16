@@ -303,7 +303,7 @@ test('RV13 formulário: nenhuma estrela pré-marcada; privacidade escondida sem 
     assert.equal(await page.locator('input[name="comment_visibility"][value="private"]').isChecked(), true, 'padrão privado');
     assert.equal(await page.locator('input[name="comment_visibility"][value="public"]').isChecked(), false, 'consentimento nunca pré-marcado');
     const t = await page.locator('#review-privacy').innerText();
-    assert.match(t, /Compartilhar publicamente[\s\S]*poderá aparecer anonimamente no perfil do profissional após moderação/);
+    assert.match(t, /Compartilhar publicamente[\s\S]*será publicado anonimamente no perfil do profissional assim que você enviar/);
     assert.match(t, /Manter privado[\s\S]*somente para o profissional avaliado e a administração autorizada/);
     assert.match(await page.locator('#form-client-review').innerText(), /Independentemente da escolha, suas notas serão consideradas no cálculo da reputação do profissional/);
     await page.check('input[name="comment_visibility"][value="public"]');
@@ -316,7 +316,7 @@ test('RV13 formulário: nenhuma estrela pré-marcada; privacidade escondida sem 
 
 test('RV14 envio: payload reflete a escolha (público só com comentário), mensagem vem do estado gravado e a nota sem categoria é barrada', {skip}, async () => {
   const sent = [];
-  const {app, calls} = await launchClient({handlers: {apiGetMyReviewDetail: () => ok(detail()), apiSaveReview: args => { sent.push(args[2]); return ok(saved(sent.length === 1 ? 'pending' : 'private', sent.length === 1)); }}});
+  const {app, calls} = await launchClient({handlers: {apiGetMyReviewDetail: () => ok(detail()), apiSaveReview: args => { sent.push(args[2]); return ok(saved(sent.length === 1 ? 'public' : 'private', sent.length === 1)); }}});
   try {
     const {page} = app;
     await page.waitForSelector('#form-client-review');
@@ -327,7 +327,7 @@ test('RV14 envio: payload reflete a escolha (público só com comentário), mens
     await page.fill('#form-client-review textarea[name="comment"]', 'Gostei muito');
     await page.check('input[name="comment_visibility"][value="public"]');
     await page.click('#form-client-review button[type="submit"]');
-    await page.waitForFunction(() => /será publicado anonimamente caso seja aprovado na moderação/.test(document.body.innerText));
+    await page.waitForFunction(() => /comentário publicado anonimamente no perfil do profissional/.test(document.body.innerText));
     assert.equal(sent[0].comment_public_opt_in, true);
     assert.equal(sent[0].comment, 'Gostei muito');
   } finally { await app.close(); }
@@ -401,7 +401,7 @@ test('RV16 "Tornar comentário privado": confirmação, chamada única, estado a
 });
 
 test('RV17 comentário privado ou sem comentário não oferece a ação; pendente e removido têm rótulos próprios', {skip}, async () => {
-  for (const [visibility, can, expected] of [['private', false, /Comentário privado/], ['pending', true, /aguardando moderação/], ['removed', false, /removido pela moderação/], ['none', false, /Sem comentário/]]) {
+  for (const [visibility, can, expected] of [['private', false, /Comentário privado/], ['public', true, /Comentário publicado anonimamente/], ['pending', true, /em conferência/], ['removed', false, /removido pela moderação/], ['none', false, /Sem comentário/]]) {
     const review = {id: 'rev1', appointment_id: AID, scores: {technical: 5}, average: 5, comment: visibility === 'none' ? '' : 'Texto', comment_status: 'private', visibility, can_withdraw: can};
     const {app} = await launchClient({handlers: {apiGetMyReviewDetail: () => ok(detail(review))}});
     try {

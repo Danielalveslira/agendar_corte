@@ -1355,7 +1355,8 @@
   }
   /** A mensagem reflete o estado realmente gravado pelo servidor (nunca o que a pessoa marcou na tela). */
   function reviewMessage(review){const v=review&&review.visibility;
-    return v==='pending'?'Avaliação enviada. Seu comentário será publicado anonimamente caso seja aprovado na moderação.':
+    return v==='pending'?'Avaliação enviada. A publicação do comentário está em conferência.':
+      v==='public'?'Avaliação enviada e comentário publicado anonimamente no perfil do profissional.':
       v==='private'?'Avaliação enviada. Seu comentário ficará privado.':'Avaliação enviada com sucesso!';}
   function reviewRecorded(result,entry,message){
     reviewRequestSeq++;reviewSummarySeq++;reviewDetailSeq++;reviewSummaryPendingToken='';
