@@ -60,7 +60,8 @@ Chrome/Edge headless via Playwright, com backend simulado (o Apps Script entra c
 | Tema | Arquivos (padrão de nome) |
 |---|---|
 | PWA e infraestrutura do navegador | `pwa` (manifest, ícones, headers, CSP sem violações, Service Worker, offline, instalação, aviso de atualização, kill switch, CSRF, sessão adulterada, multi-aba, o pacote do painel só baixa ao abrir o painel), `intro` |
-| Autenticação e cliente | `auth`, `client-mobile`, `chat`, `reviews-redesign` |
+| Autenticação e cliente | `auth`, `auth-redesign` (login, cadastro em 2 etapas, recuperação em 3 etapas, 320–430 px, claro/escuro), `client-mobile`, `home-quick-booking` (reserva rápida na Início, 2 toques, rascunho após login), `markdown-lazy`, `chat`, `reviews-redesign` |
+| Desempenho móvel | `mobile-performance` (CLS, troca de aba, chamadas até a Início; LCP/INP só registrados, ver `docs/MELHORIAS_MOBILE.md`) |
 | Painel profissional | `professional-panel`, `panel-refresh`, `pro-reviews-dashboard`, `analytics`, `home-and-tv-settings`, `activation-center`, `commercial-onboarding` |
 | Superadmin | `superadmin-layout`, `superadmin-modals`, `superadmin-offer`, `notifications-superadmin` |
 | Modo TV | `tv`, `tv-link`, `tv-rollback` |

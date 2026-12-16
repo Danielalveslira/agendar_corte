@@ -254,6 +254,8 @@ Operações administrativas (nome `apiAdmin*`, 36 no total, distribuídas entre 
 
 `scripts/build.mjs` transforma os templates do Apps Script em páginas estáticas: extrai `<style>`/`<script>` inline para `/assets/<nome>.<hash>.js|css`, gera um loader por página, `manifest.webmanifest`, ícones, página offline, `sw.js` (com `BUILD_ID` e lista de pré-cache) e `_headers`. O CSP não usa `unsafe-inline` para scripts; estilo inline só como atributo (`style-src-attr`). O relatório do build vai para `dist-meta/` (fora do que é publicado).
 
+O Markdown (`MarkdownVendor`) é um *chunk* preguiçoso (`chunks.md`, marcado `client-md`): não entra no pré-cache nem na lista de scripts do carregador; `AgendaLazy.ensure('md')` o baixa quando o assistente ou o painel precisa. Até lá o texto aparece escapado e simples. `node scripts/medir-pacote.mjs` imprime bruto/gzip/brotli por grupo (ver `docs/MELHORIAS_MOBILE.md`).
+
 **`_headers` dos estáticos**
 
 | Padrão | Cabeçalhos |

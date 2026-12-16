@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
+const zlib = require('node:zlib');
 const { execFileSync } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
 const { loadGatewayWorld } = require('../helpers/gateway-world');
@@ -41,7 +42,7 @@ async function startPwaEnv(options) {
   const spy = { calls: [] };
   const worker = createWorker({ fetch: gasFetch(world, spy), retryDelayMs: 0 });
   const env = makeEnv(options.env);
-  const state = { dist: options.dist, hits: [], online: true, apiDelayMs: 0 };
+  const state = { dist: options.dist, hits: [], online: true, apiDelayMs: 0, compress: !!options.compress };
 
   function serveStatic(req, res, url) {
     const dist = state.dist;
@@ -61,7 +62,12 @@ async function startPwaEnv(options) {
     const headers = { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream' };
     parseHeaders(path.join(dist, '_headers')).forEach(rule => { if (matches(rule.pattern, url.pathname)) rule.headers.forEach(([k, v]) => { headers[k] = v; }); });
     if (!headers['Cache-Control']) headers['Cache-Control'] = 'public, max-age=0, must-revalidate';
-    res.writeHead(200, headers); res.end(req.method === 'HEAD' ? undefined : fs.readFileSync(file));
+    let body = req.method === 'HEAD' ? undefined : fs.readFileSync(file);
+    // Opcional (medição de desempenho): comprime como a Cloudflare faria, para que os bytes transferidos sejam realistas.
+    if (state.compress && body && /text|javascript|json|svg/.test(headers['Content-Type']) && /\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) {
+      body = zlib.gzipSync(body, { level: 9 }); headers['Content-Encoding'] = 'gzip'; headers['Vary'] = 'Accept-Encoding';
+    }
+    res.writeHead(200, headers); res.end(body);
   }
 
   const server = http.createServer((req, res) => {

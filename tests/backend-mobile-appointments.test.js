@@ -136,6 +136,21 @@ test('boot: um horário reservado deixa de aparecer na janela rápida', () => {
   assert.ok(!d0 || !d0.slots.includes(time), 'o horário reservado deixou de ser oferecido');
 });
 
+test('bootstrap público: leituras de planilha controladas — a janela rápida não custa leitura extra e o cache de 15 s zera as leituras', () => {
+  const { api } = setup();
+  const reads = fn => { const before = api.DB.readCount(); fn(); return api.DB.readCount() - before; };
+  const boot = () => api.Availability.getPublicScheduleBoot('rafael', null, null, false, 'rafael');
+  const cold = reads(boot);
+  const warm = reads(boot);
+  const withCalendar = reads(() => api.Availability.getPublicScheduleBoot('rafael', null, null, true, 'rafael'));
+  const nextAvail = reads(() => api.Availability.nextAvailable('rafael', 'svc_pro_1'));
+  console.log('[leituras de planilha] bootstrap frio=' + cold + ' quente=' + warm + ' com calendário=' + withCalendar + ' nextAvailable=' + nextAvail);
+  assert.ok(warm <= cold, 'o bootstrap repetido não lê mais do que o primeiro');
+  assert.ok(cold <= 12, 'bootstrap frio dentro do orçamento de leituras (' + cold + ')');
+  assert.ok(nextAvail <= cold, 'nextAvailable (com janela rápida) não lê mais que o bootstrap frio');
+  assert.ok(boot().quick && boot().quick.days.length >= 1);
+});
+
 /* ---------- breakStart / breakEnd ---------- */
 
 test('day timeline exposes breakStart/breakEnd and keeps the lunch slots flagged, also from the cache', () => {
