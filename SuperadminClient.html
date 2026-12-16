@@ -238,14 +238,11 @@ const SuperadminUI = (() => {
     if(typeof node.scrollIntoView==='function')node.scrollIntoView({block:'nearest'});
     if(kind==='success'&&typeof setTimeout==='function')node._dismiss=setTimeout(()=>{if(node.textContent===message){node.hidden=true;node._dismiss=null;}},8000);
   }
-  function showLogin(message=''){
-    root.className='';root.innerHTML='<div class="sa-login"><h1>Gestão da plataforma</h1><p class="sa-muted">Acesso restrito ao superadmin.</p><section class="sa-panel"><form id="sa-login" class="sa-form">'+
-      field('email','E-mail','','email','autocomplete="username" required')+field('password','Senha','','password','autocomplete="current-password" required')+
-      field('code','Código do autenticador ou recuperação','','text','autocomplete="one-time-code" required')+
-      '<button class="sa-button" type="submit">Entrar</button></form><p id="sa-login-status" class="sa-state error" '+(message?'':'hidden')+'>'+esc(message)+'</p></section></div>';
-  }
+  // A tela de acesso vive em SuperadminLogin (carregada antes do painel); aqui só a reapresentamos quando a sessão acaba.
+  const loginUi=()=>typeof SuperadminLogin!=='undefined'?SuperadminLogin:null;
+  function showLogin(message=''){state.mounted=false;root.className='';const ui=loginUi();if(ui)ui.show(message);else root.textContent=message||'Sessão encerrada.';}
   function mount(){
-    root.className='sa-shell';root.dataset.navOpen='false';
+    state.mounted=true;root.className='sa-shell';root.dataset.navOpen='false';
     root.innerHTML='<div class="sa-mobile-backdrop" data-action="close-nav"></div><aside class="sa-sidebar"><div class="sa-brand">Agenda de Cortes<small>Administração</small></div><nav aria-label="Seções administrativas">'+
       groups.map(group=>'<div class="sa-nav-group"><p class="sa-nav-group-title">'+group[0]+'</p>'+group[1].map(item=>
         '<button class="sa-nav-item" type="button" data-tab="'+item[0]+'"><span class="sa-nav-icon" aria-hidden="true">'+item[2]+'</span>'+item[1]+'</button>').join('')+'</div>').join('')+
@@ -1825,22 +1822,6 @@ const SuperadminUI = (() => {
   }
   async function handleSubmit(event){
     const form=event.target;if(!form.id?.startsWith('sa-'))return;event.preventDefault();
-    if(form.id==='sa-login'){
-      if(form.dataset.busy==='true')return;
-      form.dataset.busy='true';loadingButton(form,true,'Validando…');
-      const statusNode=document.getElementById('sa-login-status'),values=formData(form);
-      try{
-        const login=await rawCall('apiLogin',{email:values.email,password:values.password});
-        let admin;
-        try{admin=await rawCall('apiAdminLogin',login.authToken,values.code);}
-        catch(error){try{await rawCall('apiLogout',login.authToken);}catch(_){}throw error;} // 2º fator recusado: não deixa sessão de conta órfã
-        if(!login.authToken||!admin.admin_token)throw new Error('Resposta de autenticação inválida.');
-        state.token=login.authToken;state.admin=admin.admin_token;
-        writeSession(sessionKeys.token,state.token);writeSession(sessionKeys.admin,state.admin);
-        mount();
-      }catch(error){statusNode.hidden=false;statusNode.textContent=error.message;}
-      finally{form.dataset.busy='false';if(form.isConnected)loadingButton(form,false);}return;
-    }
     if(form.id.startsWith('sa-notif-')){await handleNotificationSubmit(form);return;}
     if(form.id==='sa-plan-form'){await savePlan(form);return;}
     if(form.id==='sa-ad-create-form'){
@@ -1969,6 +1950,8 @@ const SuperadminUI = (() => {
   window.addEventListener('scroll',closeFloatingMenu,{passive:true});
   const refreshOnFocus=()=>{if(state.token&&state.admin&&!document.hidden){const cached=state.cache.get(state.tab);if(!cached||Date.now()-cached.at>15000)load(state.tab,true);}};
   window.addEventListener('focus',refreshOnFocus);
+  // O analisador Markdown (pacote sob demanda) chegou: redesenha o que estava como texto simples (respostas da IA em Insights).
+  document.addEventListener('agenda:markdown-ready',()=>{if(state.token&&state.admin&&state.cache.get('insights'))renderSection('insights');});
   if(typeof document.addEventListener==='function')document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshOnFocus();});
   window.addEventListener('popstate',event=>{if(event.state?.superadminTab&&state.token&&state.admin)navigate(event.state.superadminTab,false);});
   let frame=0;const viewport=window.visualViewport||window;
@@ -1977,7 +1960,14 @@ const SuperadminUI = (() => {
     // Browsers that overlay the keyboard (iOS) keep the layout viewport tall: top-align dialogs so the field stays visible.
     document.documentElement.dataset.keyboard=window.innerHeight-(viewport.height||window.innerHeight)>120?'open':'closed';});},{passive:true});
   try{document.documentElement.dataset.theme=localStorage.getItem('agenda_corte_theme')||'light';}catch(_){}
-  if(state.token&&state.admin)mount();else showLogin();
+  /** Entrega vinda do login: assume a sessão recém-criada e abre o painel (idempotente quando já montado). */
+  function enter(session){
+    if(session&&session.token&&session.admin){state.token=session.token;state.admin=session.admin;}
+    else if(httpMode()){state.token=window.AgendaTransport.marker();state.admin=window.AgendaTransport.adminMarker();}
+    if(state.token&&state.admin){if(!state.mounted)mount();}else showLogin();
+  }
+  if(state.token&&state.admin)mount();else if(!(loginUi()&&loginUi().isHandoff()))showLogin();
+  window.SuperadminUI={navigate,enter};
   return {navigate};
 })();
 </script>

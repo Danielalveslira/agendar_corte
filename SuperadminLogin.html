@@ -1,0 +1,111 @@
+<style>
+  /* Tela de acesso administrativo. É a única parte da gestão carregada antes do login (com Transport e a base de tokens). */
+  .sl-wrap{min-height:100dvh;display:grid;place-items:center;padding:24px 16px;background:var(--bg)}
+  .sl-card{width:100%;max-width:400px;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:28px 24px;box-shadow:var(--shadow-md)}
+  .sl-brand{display:flex;align-items:center;gap:10px;font-weight:750;letter-spacing:-.01em;color:var(--text)}
+  .sl-mark{width:28px;height:28px;border-radius:8px;background:var(--accent);display:grid;place-items:center;color:#fff;font-size:.95rem;font-weight:800}
+  .sl-card h1{font-size:1.35rem;margin:22px 0 4px;letter-spacing:-.01em}
+  .sl-sub{color:var(--text-muted);font-size:.9rem;margin:0 0 20px}
+  .sl-form{display:grid;gap:16px}
+  .sl-field{display:grid;gap:6px}
+  .sl-field label{font-size:.82rem;font-weight:650}
+  .sl-input-row{position:relative;display:flex}
+  .sl-field input{width:100%;min-height:44px;padding:10px 12px;font-size:16px;color:var(--text);background:var(--surface);border:1px solid var(--border-strong);border-radius:10px}
+  .sl-field input:focus-visible,.sl-toggle:focus-visible,.sl-link:focus-visible,.sl-submit:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .sl-input-row input{padding-right:84px}
+  .sl-toggle{position:absolute;right:4px;top:4px;bottom:4px;min-width:44px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--accent);font-size:.8rem;font-weight:650;cursor:pointer}
+  .sl-hint{font-size:.76rem;color:var(--text-muted);line-height:1.4}
+  .sl-link{justify-self:start;min-height:44px;padding:0 2px;border:0;background:transparent;color:var(--accent);font-size:.85rem;font-weight:650;cursor:pointer;text-decoration:underline}
+  .sl-submit{width:100%;min-height:46px;border:0;border-radius:10px;background:var(--accent);color:#fff;font-size:1rem;font-weight:700;cursor:pointer}
+  .sl-submit:disabled{opacity:.65;cursor:wait}
+  html[data-theme="dark"] .sl-submit{background:#2563eb}
+  .sl-error{margin:14px 0 0;padding:10px 12px;border-radius:10px;background:var(--danger-soft);color:var(--danger);font-size:.86rem;line-height:1.4}
+  .sl-error[hidden]{display:none}
+  html[data-theme="dark"] .sl-error{color:#fca5a5}
+  .sl-loading{color:var(--text-muted);text-align:center;font-size:.95rem;padding:24px 0}
+</style>
+<script>
+/** Acesso administrativo: login em duas etapas (conta + 2º fator ou código de recuperação). É carregado antes de qualquer tela de gestão.
+ * Nada aqui decide autorização: o servidor valida senha, 2º fator, limites de tentativas e cria a sessão administrativa. */
+const SuperadminLogin = (() => {
+  const root = document.getElementById('superadmin-app');
+  const keys = {token: 'agenda_superadmin_account', admin: 'agenda_superadmin_session'};
+  const esc = value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[ch]));
+  const httpMode = () => !!(window.AgendaTransport && window.AgendaTransport.mode === 'http');
+  const store = (key, value) => {try {if (value) sessionStorage.setItem(key, value); else sessionStorage.removeItem(key);} catch (_) {}};
+  const stored = key => {try {return sessionStorage.getItem(key) || '';} catch (_) {return '';}};
+  let recovery = false, handoff = false;
+
+  function call(name, ...args) {
+    return window.AgendaTransport.invoke(name, args).then(result => {
+      if (result && result.ok) return result.data;
+      throw Object.assign(new Error(result && result.error && result.error.message || 'Falha na operação.'), {code: result && result.error && result.error.code || 'INTERNAL_ERROR'});
+    }, () => {throw Object.assign(new Error('Falha de comunicação. Verifique sua internet e tente novamente.'), {code: 'NETWORK'});});
+  }
+  function hasSession() {
+    return httpMode() ? !!(window.AgendaTransport.marker() && window.AgendaTransport.adminMarker()) : !!(stored(keys.token) && stored(keys.admin));
+  }
+  function codeField() {
+    return recovery
+      ? '<label for="sl-code">Código de recuperação</label><input id="sl-code" name="code" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="40" required aria-describedby="sl-code-hint"><span id="sl-code-hint" class="sl-hint">Cada código de recuperação vale uma única vez. Depois de usar, gere novos códigos.</span>'
+      : '<label for="sl-code">Código do autenticador</label><input id="sl-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="10" required aria-describedby="sl-code-hint"><span id="sl-code-hint" class="sl-hint">Os 6 dígitos que aparecem no aplicativo autenticador.</span>';
+  }
+  function show(message) {
+    const typed = root.querySelector('#sl-form') ? {email: root.querySelector('[name="email"]').value} : {email: ''};
+    root.className = '';
+    root.innerHTML = '<div class="sl-wrap"><section class="sl-card" aria-labelledby="sl-title"><div class="sl-brand"><span class="sl-mark" aria-hidden="true">A</span>Agenda de Cortes</div>' +
+      '<h1 id="sl-title">Acesso administrativo</h1><p class="sl-sub">Área restrita à gestão da plataforma.</p>' +
+      '<form id="sl-form" class="sl-form" novalidate>' +
+      '<div class="sl-field"><label for="sl-email">E-mail</label><input id="sl-email" name="email" type="email" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" required value="' + esc(typed.email) + '"></div>' +
+      '<div class="sl-field"><label for="sl-password">Senha</label><div class="sl-input-row"><input id="sl-password" name="password" type="password" autocomplete="current-password" required>' +
+      '<button type="button" class="sl-toggle" data-sl="toggle-password" aria-controls="sl-password" aria-pressed="false">Mostrar</button></div></div>' +
+      '<div class="sl-field" id="sl-code-field">' + codeField() + '</div>' +
+      '<button type="button" class="sl-link" data-sl="toggle-recovery" aria-pressed="' + recovery + '">' + (recovery ? 'Usar código do autenticador' : 'Usar código de recuperação') + '</button>' +
+      '<button class="sl-submit" type="submit">Acessar painel</button></form>' +
+      '<p id="sl-error" class="sl-error" role="alert" ' + (message ? '' : 'hidden') + '>' + esc(message || '') + '</p></section></div>';
+  }
+  function showLoading() {root.className = ''; root.innerHTML = '<div class="sl-wrap"><p class="sl-loading" role="status">Abrindo o painel…</p></div>';}
+  function fail(message) {const node = root.querySelector('#sl-error'); if (!node) return show(message); node.hidden = false; node.textContent = message;}
+  /** Entrega a sessão ao painel (carregado sob demanda na PWA; já presente no Apps Script) e some com a tela de acesso. */
+  function enter(session) {
+    handoff = true;
+    const lazy = window.AgendaLazy ? window.AgendaLazy.ensure('sa') : Promise.resolve();
+    return lazy.then(() => {handoff = false; window.SuperadminUI.enter(session);}, () => {handoff = false; show('Não foi possível carregar o painel. Verifique sua internet e tente novamente.');});
+  }
+  async function submit(form) {
+    if (form.dataset.busy === 'true') return;
+    const button = form.querySelector('.sl-submit'), values = Object.fromEntries(new FormData(form));
+    const email = String(values.email || '').trim(), password = String(values.password || ''), code = String(values.code || '').trim();
+    if (!email || !password || !code) {fail('Informe e-mail, senha e o código de verificação.'); return;}
+    form.dataset.busy = 'true'; button.disabled = true; button.textContent = 'Validando…';
+    try {
+      const login = await call('apiLogin', {email, password});
+      let admin;
+      try {admin = await call('apiAdminLogin', login.authToken, code);}
+      catch (error) {try {await call('apiLogout', login.authToken);} catch (_) {} throw error;}   // 2º fator recusado: não deixa sessão de conta órfã
+      if (!login.authToken || !admin.admin_token) throw new Error('Resposta de autenticação inválida.');
+      store(keys.token, login.authToken); store(keys.admin, admin.admin_token);
+      await enter({token: login.authToken, admin: admin.admin_token});
+    } catch (error) {
+      if (form.isConnected) {form.dataset.busy = 'false'; button.disabled = false; button.textContent = 'Acessar painel'; const pass = form.querySelector('[name="password"]'); if (pass) pass.value = '';}
+      fail(error.message);
+    }
+  }
+  document.addEventListener('submit', event => {if (event.target && event.target.id === 'sl-form') {event.preventDefault(); submit(event.target);}});
+  document.addEventListener('click', event => {
+    const target = event.target.closest && event.target.closest('[data-sl]'); if (!target || !root.contains(target)) return;
+    if (target.dataset.sl === 'toggle-password') {
+      const input = root.querySelector('#sl-password'), visible = input.type === 'password';
+      input.type = visible ? 'text' : 'password'; target.textContent = visible ? 'Ocultar' : 'Mostrar'; target.setAttribute('aria-pressed', String(visible));
+    } else if (target.dataset.sl === 'toggle-recovery') {
+      recovery = !recovery;
+      const field = root.querySelector('#sl-code-field'); field.innerHTML = codeField();
+      target.textContent = recovery ? 'Usar código do autenticador' : 'Usar código de recuperação'; target.setAttribute('aria-pressed', String(recovery));
+    }
+  });
+  // Início: com sessão aberta, só carrega o painel; sem sessão, mostra o acesso. No Apps Script (tudo inline) o painel decide sozinho.
+  const lazyMode = !!(window.AgendaLazy && !window.AgendaLazy.loaded('sa'));
+  if (lazyMode) {if (hasSession()) {showLoading(); enter({token: '', admin: ''});} else show('');}
+  return {show, isHandoff: () => handoff};
+})();
+</script>

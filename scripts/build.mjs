@@ -92,7 +92,10 @@ const LAZY_CHUNKS = {
   public: ['StylesPublic', 'ComponentsPublic'],
   assistant: ['StylesAssistant', 'ComponentsAssistant']
 };
-const chunkOf = label => Object.keys(LAZY_CHUNKS).find(name => LAZY_CHUNKS[name].includes(label)) || '';
+// Gestão: antes do login só SuperadminLogin + Transport + base de tokens; o painel inteiro (CSS + JS + analisador de texto) vem depois do acesso.
+const SUPERADMIN_CHUNKS = { sa: ['SuperadminStyles', 'MarkdownRenderer', 'SuperadminClient'] };
+const chunksOfPage = id => (id === 'client' ? LAZY_CHUNKS : id === 'superadmin' ? SUPERADMIN_CHUNKS : {});
+const chunkOf = (pageId, label) => Object.keys(chunksOfPage(pageId)).find(name => chunksOfPage(pageId)[name].includes(label)) || '';
 const built = [];
 for (const page of PAGES) {
   const { html: shell, blocks } = await expand(page.template, page.id);
@@ -100,11 +103,13 @@ for (const page of PAGES) {
   const counters = {};
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
+    // O analisador Markdown da gestão é o mesmo pacote 'md' do cliente (config.chunks.md): fora do HTML inicial, baixado só quando um texto formatado aparece.
+    if (page.id === 'superadmin' && b.label === 'MarkdownVendor') continue;
     counters[b.label + b.kind] = (counters[b.label + b.kind] || 0) + 1;
     const label = b.label + (counters[b.label + b.kind] > 1 ? '-' + counters[b.label + b.kind] : '');
-    const chunk = page.id === 'client' ? chunkOf(b.label) : '';
+    const chunk = chunkOf(page.id, b.label);
     const bucket = chunk ? (lazy[chunk] = lazy[chunk] || { styles: [], scripts: [] }) : null;
-    const where = chunk ? 'client-' + chunk : page.id;
+    const where = chunk ? (page.id === 'client' ? 'client-' : page.id + '-') + chunk : page.id;
     if (b.kind === 'style') {
       const url = emit(label, 'css', await minifyCss(b.code), where);
       (bucket ? bucket.styles : styles).push(url);
@@ -121,8 +126,9 @@ const pwaJs = emit('pwa', 'js', await minifyJs(read('frontend/pwa.js'), 'es2020'
 const pwaCss = emit('pwa', 'css', await minifyCss(read('frontend/pwa.css')), 'client');
 const contentHash = sha(assets.map(a => a.url).sort().join('|'), 12);
 const BUILD_ID = contentHash;
-const clientLazy = built.find(b => b.page.id === 'client').lazy;
-const chunks = Object.fromEntries(Object.keys(LAZY_CHUNKS).map(name => [name, (clientLazy[name] ? clientLazy[name].styles.concat(clientLazy[name].scripts) : [])]));   // CSS primeiro: AgendaLazy o carrega como <link>
+const clientLazy = built.find(b => b.page.id === 'client').lazy, adminLazy = built.find(b => b.page.id === 'superadmin').lazy;
+const allLazy = Object.assign({}, clientLazy, adminLazy);
+const chunks = Object.fromEntries(Object.keys(Object.assign({}, LAZY_CHUNKS, SUPERADMIN_CHUNKS)).map(name => [name, (allLazy[name] ? allLazy[name].styles.concat(allLazy[name].scripts) : [])]));   // CSS primeiro: AgendaLazy o carrega como <link>
 for (const [name, list] of Object.entries(chunks)) if (!list.length) throw new Error('pacote sob demanda vazio: ' + name);
 const configUrl = emit('config', 'js', 'window.__AGENDA_CONFIG__=' + JSON.stringify({ transport: 'http', apiBase: '/api/v1', build: BUILD_ID, chunks }) + ';', 'all');
 
@@ -218,4 +224,5 @@ const total = page => assets.filter(a => a.page === page || a.page === 'all').re
 console.log('Build ' + BUILD_ID + (KILL_SW ? ' (KILL-SW)' : '') + ' → ' + path.relative(ROOT, OUT) + (esbuild ? ' (minificado)' : ' (sem minificar)'));
 ['client', 'superadmin', 'tv'].forEach(id => console.log('  ' + id.padEnd(11) + (total(id) / 1024).toFixed(1) + ' KB de JS+CSS' + (id === 'client' ? ' (inicial)' : '')));
 const LAZY_NOTES = { pro: 'só quando um profissional abre o painel', md: 'só quando um texto formatado aparece', account: 'só ao cadastrar, recuperar senha, editar dados ou ver avaliações', public: 'só ao abrir um perfil público', assistant: 'só ao abrir o assistente' };
+console.log('  ' + 'sa (lazy)'.padEnd(16) + (assets.filter(a => a.page === 'superadmin-sa').reduce((n, a) => n + a.bytes, 0) / 1024).toFixed(1) + ' KB (painel de gestão: só depois do login)');
 for (const name of Object.keys(LAZY_CHUNKS)) console.log('  ' + (name + ' (lazy)').padEnd(16) + (assets.filter(a => a.page === 'client-' + name).reduce((n, a) => n + a.bytes, 0) / 1024).toFixed(1) + ' KB (' + LAZY_NOTES[name] + ')');
