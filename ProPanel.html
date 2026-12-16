@@ -294,13 +294,16 @@ const ProUI = (function () {
     if (d.paymentsToRecordCount > 0) items.push(row('admin-tab', ' data-tab="history" data-filter="to_record"', 'wallet', plural(d.paymentsToRecordCount, 'recebimento', 'recebimentos') + ' a registrar', d.paymentsPendingExplicitCount ? plural(d.paymentsPendingExplicitCount, 'marcado como pendente', 'marcados como pendentes') + '.' : 'Atendimentos concluídos sem recebimento registrado.'));
     return items.length ? '<section aria-labelledby="pro-att-h"><h2 class="pro-h2" id="pro-att-h">Precisa de atenção</h2><div class="pro-list">' + items.join('') + '</div></section>' : '';
   }
+  /* Perfil público: na PWA sempre na origem da Cloudflare (AgendaLinks, Transport.html), nunca o endereço que veio do servidor às cegas. */
+  function publicUrl(u) { return window.AgendaLinks ? window.AgendaLinks.profile(u.slug, u.public_url) : String(u.public_url || ''); }
   function renderShare(s) {
     const u = s.user || {}, c = s.commercial;
     if (c && c.published === false) return '<section class="pro-card"><h2 class="pro-h2">Compartilhe sua agenda</h2><p class="pro-muted">Seu perfil ainda não está publicado. O link público só funciona depois da publicação.</p><div class="pro-actions"><button type="button" class="pro-link" data-action="admin-tab" data-tab="subscription">Ver situação da conta</button></div></section>';
-    if (!u.public_url) return '';
+    const pub = publicUrl(u);
+    if (!pub) return '';
     return '<section class="pro-card"><h2 class="pro-h2">Compartilhe sua agenda</h2><p class="pro-muted">Envie o link para os clientes agendarem.</p><div class="pro-actions pro-actions-split">' +
       '<button type="button" class="btn btn-outline" data-action="copy-public-link">' + icon('copy', 18) + ' Copiar link</button>' +
-      '<a class="btn btn-outline" href="' + esc(u.public_url) + '" target="_blank" rel="noopener noreferrer">' + icon('external', 18) + ' Ver perfil</a></div></section>';
+      '<a class="btn btn-outline" href="' + esc(pub) + '" target="_blank" rel="noopener noreferrer">' + icon('external', 18) + ' Ver perfil</a></div></section>';
   }
   function renderTodayPreview(s) {
     const ag = s.todayAgenda;
@@ -574,7 +577,7 @@ const ProUI = (function () {
     const profile = '<button type="button" class="pro-row pro-profile-row" data-action="admin-tab" data-tab="profile"><span class="pro-avatar" aria-hidden="true">' + renderAvatar(u, 'pro-avatar-img') + '</span><span class="pro-row-main"><strong>' + esc(u.name || 'Meu perfil') + '</strong><small class="' + (c && c.published ? 'is-ok' : '') + '">' + (c ? (c.published ? 'Perfil publicado' : 'Perfil não publicado') : 'Ver perfil') + '</small></span><span class="pro-chev" aria-hidden="true">' + icon('right', 18) + '</span></button>';
     const business = [row('admin-tab', ' data-tab="profile"', 'user', 'Meu perfil', 'Foto, apresentação e endereço'), row('admin-tab', ' data-tab="hours"', 'clock', 'Configurar agenda', 'Expediente, folgas e regras'), row('admin-tab', ' data-tab="team"', 'users', 'Minha equipe', 'Profissionais vinculados'), row('admin-tab', ' data-tab="advertising"', 'rocket', 'Divulgação', 'Impulsionar meu perfil'), row('admin-tab', ' data-tab="subscription"', 'card', 'Minha assinatura', 'Situação e vencimento')].join('');
     const theme = s.theme === 'dark';
-    const tools = (u.public_url ? '<a class="pro-row" href="' + esc(u.public_url) + '" target="_blank" rel="noopener noreferrer"><span class="pro-ico" aria-hidden="true">' + icon('external', 20) + '</span><span class="pro-row-main"><strong>Ver meu perfil público</strong></span><span class="pro-chev" aria-hidden="true">' + icon('right', 18) + '</span></a>' : '') +
+    const pub = publicUrl(u), tools = (pub ? '<a class="pro-row" href="' + esc(pub) + '" target="_blank" rel="noopener noreferrer"><span class="pro-ico" aria-hidden="true">' + icon('external', 20) + '</span><span class="pro-row-main"><strong>Ver meu perfil público</strong></span><span class="pro-chev" aria-hidden="true">' + icon('right', 18) + '</span></a>' : '') +
       row('admin-tab', ' data-tab="tv"', 'monitor', 'Modo TV', 'Agenda ao vivo, mensagens e link de acesso') +
       row('ann-list', ' data-from="more"', 'megaphone', 'Comunicados', unread ? plural(unread, 'não lido', 'não lidos') : '', '') +
       row('toggle-theme', '', theme ? 'moon' : 'sun', 'Aparência', theme ? 'Tema escuro' : 'Tema claro') +

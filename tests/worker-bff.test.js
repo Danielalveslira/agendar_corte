@@ -305,3 +305,14 @@ test('W17 index.mjs: /api* vai ao roteador (JSON), o resto ao binding ASSETS; AP
   const noAssets = await worker.fetch(new Request(ORIGIN + '/qualquer', { headers: { 'Sec-Fetch-Mode': 'navigate' } }), makeEnv());
   assert.equal(noAssets.status, 404);
 });
+
+test('W-timing: bootstrap e operações devolvem Server-Timing do tempo no Apps Script (sem dados pessoais) e o request ID correlacionável', async () => {
+  const { mk } = await setup(); const b = mk();
+  const boot = await b.open();
+  assert.match(boot.headers.get('server-timing'), /^upstream;desc="Apps Script";dur=\d+$/);
+  assert.ok(boot.headers.get('x-request-id'));
+  const call = await b.rpc('apiGetSessionBoot', ['', '', '']);
+  assert.match(call.headers.get('server-timing'), /^upstream;desc="Apps Script";dur=\d+$/);
+  assert.equal(call.headers.get('x-request-id'), call.body.requestId);
+  assert.equal(/@|senha|cookie/i.test(call.headers.get('server-timing')), false);
+});

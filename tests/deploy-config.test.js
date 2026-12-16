@@ -17,21 +17,21 @@ const URL_OK = 'https://script.google.com/macros/s/AKfycbx0123456789abcdefghijkl
 test('D01 wrangler.jsonc: nome definitivo, produção, sem rotas/cron e sem segredos; a única pendência é o account_id da conta do responsável', async () => {
   const { readWranglerConfig, checkWranglerConfig, WORKER_NAME } = await load();
   const config = readWranglerConfig(path.join(ROOT, 'wrangler.jsonc'));
-  assert.equal(WORKER_NAME, 'agenda-de-cortes');
+  assert.equal(WORKER_NAME, 'agendar-corte');
   const problems = checkWranglerConfig(config).filter(p => !/account_id/.test(p));
   assert.deepEqual(problems, []);
-  assert.equal(config.name, 'agenda-de-cortes');
+  assert.equal(config.name, 'agendar-corte');
   assert.equal(config.vars.APP_ENVIRONMENT, 'producao');
 });
 
 test('D02 account_id: ausente ou malformado é recusado; válido libera; a confirmação digitada amarra Worker + conta', async () => {
   const { checkWranglerConfig, expectedConfirmation } = await load();
-  const base = { name: 'agenda-de-cortes', secrets: { required: ['GAS_API_URL', 'GAS_API_KEY_ID', 'GAS_API_SIGNING_SECRET'] }, workers_dev: true, preview_urls: false, vars: { APP_ENVIRONMENT: 'producao' }, assets: { binding: 'ASSETS', run_worker_first: ['/api', '/api/*'] } };
+  const base = { name: 'agendar-corte', secrets: { required: ['GAS_API_URL', 'GAS_API_KEY_ID', 'GAS_API_SIGNING_SECRET'] }, workers_dev: true, preview_urls: false, vars: { APP_ENVIRONMENT: 'producao' }, assets: { binding: 'ASSETS', run_worker_first: ['/api', '/api/*'] } };
   assert.ok(checkWranglerConfig(base).some(p => /account_id/.test(p)));
   assert.ok(checkWranglerConfig(Object.assign({ account_id: 'zzz' }, base)).some(p => /account_id/.test(p)));
   const good = Object.assign({ account_id: 'a1b2c3d4e5f60718293a4b5c6d7e8f90' }, base);
   assert.deepEqual(checkWranglerConfig(good), []);
-  assert.equal(expectedConfirmation(good), 'agenda-de-cortes@a1b2c3d4');
+  assert.equal(expectedConfirmation(good), 'agendar-corte@a1b2c3d4');
   assert.ok(checkWranglerConfig(Object.assign({}, good, { name: 'agenda-de-cortes-homologacao' })).some(p => /name/.test(p)));
   assert.ok(checkWranglerConfig(Object.assign({}, good, { routes: ['x.com/*'] })).some(p => /routes/.test(p)));
   assert.ok(checkWranglerConfig(Object.assign({}, good, { vars: { APP_ENVIRONMENT: 'producao', GAS_API_SIGNING_SECRET: 'x' } })).some(p => /segredo/.test(p)));

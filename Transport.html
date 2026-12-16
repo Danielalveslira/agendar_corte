@@ -133,6 +133,34 @@
     }
   };
 
+  /* ---------- links públicos (única regra do navegador) ----------
+   * Na PWA toda navegação pública fica na origem da Cloudflare: perfil "/?p=slug", TV "/tv/?p=slug#tv=CHAVE". Um link vindo do servidor
+   * (public_url do perfil, retorno da rotação da chave da TV, memorizado por versão antiga) NUNCA é seguido às cegas: só o slug (validado) e
+   * a chave da TV (validada, só no fragmento) são aproveitados e a URL é reconstruída sobre location.origin — não há como redirecionar para
+   * outro domínio nem para o Apps Script. No modo legado (Apps Script) os links do servidor são mantidos como sempre foram. */
+  var SLUG_RE = /^[a-z0-9-]{1,60}$/, TVKEY_RE = /^[A-Za-z0-9_-]{16,128}$/;
+  function slugFrom(url) {
+    try { var s = new URL(String(url || ''), location.origin).searchParams.get('p'); s = String(s || '').toLowerCase(); return SLUG_RE.test(s) ? s : ''; } catch (_) { return ''; }
+  }
+  function keyFrom(url) {
+    try { var h = new URL(String(url || ''), location.origin).hash.replace(/^#/, ''); var m = /(?:^|&)tv=([^&]+)/.exec(h); return m && TVKEY_RE.test(m[1]) ? m[1] : ''; } catch (_) { return ''; }
+  }
+  window.AgendaLinks = {
+    /** Perfil público de agendamento: slug do profissional e (opcional) o public_url recebido do servidor. */
+    profile: function (slug, serverUrl) {
+      if (!http) return String(serverUrl || '');
+      var s = String(slug || '').toLowerCase();
+      s = SLUG_RE.test(s) ? s : slugFrom(serverUrl);
+      return s ? location.origin + '/?p=' + s : '';
+    },
+    /** Modo TV. url: link do servidor (pode ser legado). slug: usado quando não há link. A chave só existe no fragmento. */
+    tv: function (url, slug) {
+      if (!http) return String(url || '');
+      var s = slugFrom(url) || (SLUG_RE.test(String(slug || '')) ? String(slug) : ''), key = keyFrom(url);
+      return location.origin + '/tv/' + (s ? '?p=' + s : '') + (key ? '#tv=' + key : '');
+    }
+  };
+
   window.AgendaTransport = {
     mode: http ? 'http' : 'gas',
     invoke: function (name, args) { return http ? httpInvoke(String(name), args || []) : gasInvoke(String(name), args || []); },

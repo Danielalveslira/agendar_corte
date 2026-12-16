@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const WORKER_NAME = 'agenda-de-cortes';
+export const WORKER_NAME = 'agendar-corte';
 export const SECRET_NAMES = Object.freeze(['GAS_API_URL', 'GAS_API_SIGNING_SECRET', 'GAS_API_KEY_ID']);
 
 /** Lê wrangler.jsonc (JSON com comentários de linha inteira) sem depender de bibliotecas. */

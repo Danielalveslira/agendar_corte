@@ -19,15 +19,19 @@ const PlatformAdmin = (()=>{
     const hasPaidContract=contracts.some(row=>row.kind==='paid'&&['confirmed','ended','suspended'].includes(row.status));
     const missing=user.role==='professional'&&typeof CommercialPolicy.missingProfileItems==='function'
       ?CommercialPolicy.missingProfileItems(user,context):[];
+    const isSuper=user.platform_role==='superadmin',isPro=user.role==='professional';
+    /* Só profissional tem cadastro/contratação/pagamento a aprovar: cliente e conta administrativa mostram "não aplicável" (nunca "pendente"). */
     return {user_id:user.user_id,name:user.name,email:user.email,phone:user.phone||'',role:user.role,
     photo_url:user.photo_url||'',specialty:user.specialty||'',city:user.city||'',state:user.state||'',created_at:user.created_at||'',
     platform_role:user.platform_role||'',
+    is_superadmin:isSuper,
+    two_factor_enabled:isSuper?AdminAuth.twoFactorEnabled(user.user_id):null,
     account_status:user.status||'active',
-    approval_status:user.approval_status||'pending',
+    approval_status:isPro?(user.approval_status||'pending'):'not_applicable',
     approval_note:user.approval_note||'',
     approval_at:user.approval_at||'',
-    payment_status:status.payment_state||(status.financial==='confirmed'?'confirmed':'pending'),
-    financial_status:status.financial,
+    payment_status:isPro?(status.payment_state||(status.financial==='confirmed'?'confirmed':'pending')):'not_applicable',
+    financial_status:isPro?status.financial:'not_applicable',
     commercial_cohort:user.commercial_cohort||'legacy',
     booking_visible:String(user.booking_visible||'').toLowerCase()!=='false',
     published:status.published,
@@ -46,6 +50,8 @@ const PlatformAdmin = (()=>{
     const exp=CommercialPolicy.expiry((context.contracts&&context.contracts.get(userId))||[],context);
     return !!exp.current&&!exp.renewed&&exp.end>=context.today&&exp.end<=warningEnd;
   }
+  /** Conta de cliente para MÉTRICAS de base de contas: exclui a conta exclusivamente administrativa (superadmin que não é profissional). Agendamentos feitos como cliente continuam contando (vêm da tabela de atendimentos). */
+  const isCustomerAccount=user=>!!user&&user.role==='client'&&user.platform_role!=='superadmin';
   function page(items,number,size){
     const limit=Math.min(50,Math.max(1,Number(size)||20)),current=Math.max(1,Number(number)||1);
     return {items:items.slice((current-1)*limit,current*limit),page:current,total:items.length,pages:Math.max(1,Math.ceil(items.length/limit))};
@@ -69,7 +75,7 @@ const PlatformAdmin = (()=>{
     };
     const list=mapped
       .filter(user=>!query||[user.name,user.email,user.phone,user.city].some(value=>String(value||'').toLowerCase().includes(query)))
-      .filter(user=>!f.role||user.role===f.role)
+      .filter(user=>!f.role||(f.role==='superadmin'?user.is_superadmin:(user.role===f.role&&!(user.is_superadmin&&user.role!=='professional'))))
       .filter(user=>!stateFilter||String(user.state||'').toUpperCase()===stateFilter)
       .filter(user=>!cityFilter||norm(user.city).includes(cityFilter))
       .filter(user=>!f.account_status||user.account_status===f.account_status)
@@ -92,7 +98,7 @@ const PlatformAdmin = (()=>{
   }
   function overview(compact){
     const users=DB.readAll('USERS'),context=CommercialPolicy.context(users,true),today=context.today;
-    const pros=users.filter(user=>user.role==='professional'),clients=users.filter(user=>user.role==='client');
+    const pros=users.filter(user=>user.role==='professional'),clients=users.filter(user=>isCustomerAccount(user));
     const rows=pros.map(user=>CommercialPolicy.status(user,context));
     if(compact===true)return {clients:clients.length,professionals:pros.length,
       published:rows.filter(row=>row.published).length,paying:rows.filter(row=>row.financial==='confirmed').length,
@@ -120,7 +126,7 @@ const PlatformAdmin = (()=>{
     const months=new Map();
     const addMonth=(value)=>{const key=String(value||'').slice(0,7);if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(key))return null;
       if(!months.has(key))months.set(key,{month:key,clients:0,professionals:0,bookings:0,subscription_cents:0,advertising_cents:0});return months.get(key);};
-    users.forEach(user=>{const m=addMonth(user.created_at);if(m){if(user.role==='client')m.clients++;if(user.role==='professional')m.professionals++;}});
+    users.forEach(user=>{const m=addMonth(user.created_at);if(m){if(isCustomerAccount(user))m.clients++;if(user.role==='professional')m.professionals++;}});
     DB.readColumns('APPOINTMENTS',['created_at']).forEach(appointment=>{const m=addMonth(appointment.created_at);if(m)m.bookings++;});
     payments.forEach(payment=>{const m=addMonth(payment.paid_date);if(!m)return;
       const field=payment.product_type==='advertising'?'advertising_cents':'subscription_cents';

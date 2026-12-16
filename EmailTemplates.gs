@@ -405,12 +405,12 @@ const EmailTemplates = (() => {
   /** Dados sintéticos identificados como exemplo: prévia do superadmin e e-mail de teste. Nunca persistidos; o código é FICTÍCIO. */
   function sampleModel(type) {
     const base = { first_name: 'Wellington', professional_name: 'Pedro Pessoa de Lira', service_name: 'Corte masculino', price: 50, date: '2026-12-18', start: '09:00', end: '09:40',
-      cta_url: 'https://script.google.com/macros/s/EXEMPLO/exec?view=booking&appointment=apt_exemplo', maps_url: 'https://www.google.com/maps/search/?api=1&query=Natal',
+      cta_url: 'https://agenda.exemplo.invalid/?view=booking&appointment=apt_exemplo', maps_url: 'https://www.google.com/maps/search/?api=1&query=Natal',
       address: 'Rua Exemplo, 100 — Centro, Natal/RN', example: true };
     if (type === 'rescheduled') return Object.assign({}, base, { prev_date: '2026-12-17', prev_start: '14:00', prev_end: '14:40', awaiting_confirmation: true, address: '' });
-    if (type === 'cancelled') return Object.assign({}, base, { cta_url: 'https://script.google.com/macros/s/EXEMPLO/exec?p=exemplo', price: null, maps_url: '', address: '' });
-    if (type === 'review') return Object.assign({}, base, { price: null, maps_url: '', address: '', cta_url: 'https://script.google.com/macros/s/EXEMPLO/exec?view=review&appointment=apt_exemplo' });
-    const home = 'https://script.google.com/macros/s/EXEMPLO/exec';
+    if (type === 'cancelled') return Object.assign({}, base, { cta_url: 'https://agenda.exemplo.invalid/?p=exemplo', price: null, maps_url: '', address: '' });
+    if (type === 'review') return Object.assign({}, base, { price: null, maps_url: '', address: '', cta_url: 'https://agenda.exemplo.invalid/?view=review&appointment=apt_exemplo' });
+    const home = 'https://agenda.exemplo.invalid/';
     if (ACCOUNT_COPY[type]) return { first_name: 'Wellington', code: '123456', valid_minutes: 10, example: true };
     if (type === 'register_exists') return { example: true };
     if (type === 'contract_expiring') return { first_name: 'Wellington', end_date: '2026-12-24', rules: 'A renovação é confirmada após o registro do pagamento.', instructions: 'Consulte as condições em Minha assinatura.', cta_url: home, example: true };

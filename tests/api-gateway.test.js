@@ -188,7 +188,7 @@ test('G15 o legado continua: doGet existe e doPost só aceita o envelope assinad
   assert.equal(code(JSON.parse(w.context.doPost({ postData: { contents: '{"action":"apiLogin"}' } }).getContent())), 'BAD_REQUEST');
 });
 
-test('G16 APP_PUBLIC_BASE_URL: link público central, validado (https, sem credenciais/consulta); inválido cai para o Web App', () => {
+test('G16 APP_PUBLIC_BASE_URL: link público central, validado (https, sem credenciais/consulta); inválido nunca cai para o Web App na PWA (sem link) e só cai no modo legado (sem gateway)', () => {
   const w = loadGatewayWorld();
   assert.equal(w.run('Utils.publicBaseUrl()'), '');
   w.propsStore.APP_PUBLIC_BASE_URL = 'https://agenda-de-cortes.exemplo.workers.dev';
@@ -198,5 +198,38 @@ test('G16 APP_PUBLIC_BASE_URL: link público central, validado (https, sem crede
     w.propsStore.APP_PUBLIC_BASE_URL = bad;
     assert.equal(w.run('Utils.publicBaseUrl()'), '', bad);
   }
+  // modo PWA (gateway configurado): sem base válida NÃO existe link público (nunca aponta em silêncio para script.google.com)
+  assert.equal(w.run('Utils.pwaMode()'), true);
+  assert.equal(w.run('Utils.buildPublicUrl("joao")'), '');
+  assert.equal(w.run('Utils.buildTvUrl("joao")'), '');
+  assert.equal(w.run('Utils.appBaseUrl()'), '');
+  // modo legado (sem chave de gateway): continua usando o endereço do Web App
+  delete w.propsStore.GAS_API_KEY_ID; delete w.propsStore.GAS_API_SIGNING_SECRET;
+  assert.equal(w.run('Utils.pwaMode()'), false);
   assert.equal(w.run('Utils.buildPublicUrl("joao")').startsWith('https://script.google.com/'), true);
+  assert.equal(w.run('Utils.buildTvUrl("joao")').endsWith('?p=joao&page=tv'), true);
+  // com a base central: TV na rota própria da Cloudflare
+  w.propsStore.APP_PUBLIC_BASE_URL = 'https://agenda-de-cortes.exemplo.workers.dev';
+  assert.equal(w.run('Utils.buildTvUrl("joao")'), 'https://agenda-de-cortes.exemplo.workers.dev/tv/?p=joao');
+});
+
+test('G16b PUBLIC_LINKS=legacy: reversão total — com o gateway configurado, os links voltam ao Web App só por decisão explícita', () => {
+  const w = loadGatewayWorld();
+  assert.equal(w.run('Utils.pwaMode()'), true);
+  assert.equal(w.run('Utils.buildPublicUrl("joao")'), '', 'modo PWA sem base: nenhum link');
+  w.propsStore.PUBLIC_LINKS = 'legacy';
+  assert.equal(w.run('Utils.pwaMode()'), false);
+  assert.equal(w.run('Utils.buildPublicUrl("joao")').startsWith('https://script.google.com/'), true);
+  w.propsStore.APP_PUBLIC_BASE_URL = 'https://agendar-corte.exemplo.workers.dev';
+  assert.equal(w.run('Utils.buildPublicUrl("joao")'), 'https://agendar-corte.exemplo.workers.dev/?p=joao', 'a base central sempre vence');
+});
+
+test('G16c Notifications: em modo PWA sem APP_PUBLIC_BASE_URL nenhum link de e-mail aponta ao Apps Script (NOTIFICATIONS_BASE_URL não é alternativa)', () => {
+  const w = loadGatewayWorld();
+  w.propsStore.NOTIFICATIONS_BASE_URL = 'https://script.google.com/macros/s/AKfycbx0123456789abcdefghijklmnopqrstuvwxyz/exec';
+  assert.equal(w.run('Notifications.baseUrl()'), '');
+  assert.equal(w.run('Notifications.baseUrlSource()'), 'none');
+  w.propsStore.APP_PUBLIC_BASE_URL = 'https://agendar-corte.exemplo.workers.dev';
+  assert.equal(w.run('Notifications.baseUrl()'), 'https://agendar-corte.exemplo.workers.dev/');
+  assert.equal(w.run('Notifications.baseUrlSource()'), 'central');
 });

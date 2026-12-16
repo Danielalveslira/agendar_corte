@@ -12,7 +12,7 @@ Quando este documento e o código divergirem, **o código manda**. Os números d
 
 ```
                     ┌──────────────────────── Cloudflare (plano gratuito) ───────────────────────┐
-Navegador / PWA ───►│  Worker "agenda-de-cortes"                                                  │
+Navegador / PWA ───►│  Worker "agendar-corte"                                                  │
  (instalável)       │   • Static Assets: HTML, JS, CSS, ícones, manifest, sw.js (sem executar o Worker) │
                     │   • /api/v1/*  → gateway / BFF (cookies, CSRF, limites, cabeçalhos)          │
                     └───────────────────────────────┬─────────────────────────────────────────────┘
@@ -297,7 +297,7 @@ O Service Worker responde só a `GET` do **mesmo site**, usa cache-first apenas 
 Se um `sw.js` defeituoso for publicado:
 
 1. `node scripts/build.mjs --kill-sw` gera um `dist/` cujo `sw.js` (de `frontend/sw-kill.js`) apaga os caches `agenda-*` e se desregistra;
-2. publique com as mesmas travas do deploy normal, **sem** testes longos nem arquivo de segredos (os segredos já gravados são preservados): `$env:CONFIRMO_DEPLOY = "agenda-de-cortes@<8 primeiros do account_id>"; npm run deploy:producao -- --kill-sw`;
+2. publique com as mesmas travas do deploy normal, **sem** testes longos nem arquivo de segredos (os segredos já gravados são preservados): `$env:CONFIRMO_DEPLOY = "agendar-corte@<8 primeiros do account_id>"; npm run deploy:producao -- --kill-sw`;
 3. os navegadores baixam o novo `sw.js` (`no-cache`), apagam os caches e o removem. Não há recarregamento forçado (evita laço); a abertura seguinte já vem sem Service Worker;
 4. após ~1 dia, publique a versão corrigida normalmente (`docs/ROLLBACK.md`).
 
@@ -311,19 +311,19 @@ Se um `sw.js` defeituoso for publicado:
 
 ---
 
-## 6. Configuração do Worker `agenda-de-cortes`
+## 6. Configuração do Worker `agendar-corte`
 
 Definida em `wrangler.jsonc` (versionado, sem segredos):
 
 | Chave | Valor | Por quê |
 |---|---|---|
-| `name` | `agenda-de-cortes` | Nome definitivo; um único Worker. |
+| `name` | `agendar-corte` | Nome definitivo; um único Worker. |
 | `main` | `worker/index.mjs` | — |
-| `workers_dev` / `preview_urls` | `true` / `false` | URL `https://agenda-de-cortes.<seu-subdominio>.workers.dev`; sem domínio próprio nesta etapa. |
+| `workers_dev` / `preview_urls` | `true` / `false` | URL `https://agendar-corte.<seu-subdominio>.workers.dev`; sem domínio próprio nesta etapa. |
 | `assets.directory` / `binding` | `./dist` / `ASSETS` | Static Assets. |
 | `assets.not_found_handling` | `single-page-application` | Fallback de navegação para `index.html`. |
 | `assets.run_worker_first` | `["/api", "/api/*"]` | **Só a API passa pelo Worker.** Estáticos são gratuitos e ilimitados; `/api/*` inexistente responde JSON 404. |
-| `observability.enabled` | `false` | Sem custo/cota de logs a acompanhar (a franquia de logs do plano gratuito não consta nas páginas oficiais lidas). Diagnóstico em tempo real: `npx wrangler tail agenda-de-cortes`. |
+| `observability.enabled` | `false` | Sem custo/cota de logs a acompanhar (a franquia de logs do plano gratuito não consta nas páginas oficiais lidas). Diagnóstico em tempo real: `npx wrangler tail agendar-corte`. |
 | `vars` | `APP_ENVIRONMENT=producao`, `APP_VERSION` | Não sensíveis. |
 
 **Plano gratuito.** 100.000 requisições/dia que executam o Worker (aqui, só `/api/*`), 10 ms de CPU por requisição, 50 subrequisições por requisição, 20.000 arquivos estáticos, 25 MiB por arquivo. Passando da cota, a API falha (`429`/erro 1027) até a meia-noite UTC; os estáticos continuam sendo servidos.
@@ -343,7 +343,7 @@ Variáveis opcionais lidas pelo código e **não definidas** em produção: `UPS
 1. `npm run segredos` cria `segredos.json` **fora do projeto** (pasta `agenda-de-cortes-segredos` no diretório pessoal), sem exibir valores (digitação oculta; `-- --clasp` descobre a URL e gera o segredo, copiando-o para a área de transferência). Nunca sobrescreve arquivo existente; `-- --status` confere sem mostrar valores.
 2. `npm run deploy:verificar` confere nome do Worker, conta e arquivo de segredos (não publica nem chama a Cloudflare).
 3. `npm run deploy:dry-run` gera o build e valida o pacote do Worker sem publicar.
-4. `CONFIRMO_DEPLOY=agenda-de-cortes@<8 primeiros do account_id>` + `npm run deploy:producao`: roda testes, build e `wrangler deploy --secrets-file` (código, estáticos e segredos na **mesma** versão), apaga o arquivo de segredos e lista os nomes dos segredos (valores nunca são exibidos).
+4. `CONFIRMO_DEPLOY=agendar-corte@<8 primeiros do account_id>` + `npm run deploy:producao`: roda testes, build e `wrangler deploy --secrets-file` (código, estáticos e segredos na **mesma** versão), apaga o arquivo de segredos e lista os nomes dos segredos (valores nunca são exibidos).
 5. `node scripts/smoke.mjs <url>` verifica a implantação (somente leitura; TLS sempre verificado).
 
 Passo a passo completo: `docs/GUIA_PUBLICACAO_PRODUCAO.md`. A telemetria do Wrangler pode ser desligada com `WRANGLER_SEND_METRICS=false`.
@@ -364,7 +364,8 @@ Em **Configurações do projeto → Propriedades do script**. Quem edita o proje
 |---|---|---|
 | `GAS_API_KEY_ID` | **Obrigatória** (PWA) | Id da chave (`^[A-Za-z0-9_-]{1,32}$`); igual ao segredo do Worker. |
 | `GAS_API_SIGNING_SECRET` | **Obrigatória** (PWA) | Segredo HMAC ≥ 32 caracteres; igual ao do Worker. Gere com `node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"` ou com `npm run segredos`. Sem chave válida o gateway recusa tudo. |
-| `APP_PUBLIC_BASE_URL` | **Recomendada** (obrigatória antes de desligar o acesso tradicional) | URL pública da PWA (`https`, sem usuário/senha, sem `?`/`#`). Usada em links de e-mail, TV, perfil público e na página de redirecionamento. Sem ela, caem na URL do Web App. |
+| `APP_PUBLIC_BASE_URL` | **Obrigatória em modo PWA** (gateway configurado) | Origem pública da PWA (`https`, sem usuário/senha, sem `?`/`#`; hoje `https://agendar-corte.dnllira1.workers.dev`). **Fonte única** dos links de perfil (`/?p=slug`), TV (`/tv/?p=slug#tv=CHAVE`), QR, e-mails e página de redirecionamento. Em modo PWA, sem ela **nenhum link é criado** (nada aponta em silêncio para `script.google.com`): a rotação da chave da TV é recusada antes de trocar a chave (`PUBLIC_URL_NOT_CONFIGURED`), e-mails ficam adiados (`LINK_BASE_UNAVAILABLE`) e o diagnóstico do editor acusa a propriedade. |
+| `PUBLIC_LINKS` | Opcional (só reversão total) | `legacy` desliga o “modo PWA” dos links e eles voltam ao endereço do Web App (`docs/ROLLBACK.md`). Ausente = comportamento normal. |
 | `GAS_API_KEY_ID_PREVIOUS` + `GAS_API_SIGNING_SECRET_PREVIOUS` | Temporárias | Só durante a rotação de chave (seção 7.3). |
 | `APP_ENVIRONMENT` | **Não definir** em produção | O Worker envia `producao`; ausente (ou `producao`) é produção. Outro valor faz o gateway recusar (`WRONG_ENVIRONMENT`). |
 | `LEGACY_WEB_ACCESS` | Opcional (interruptor) | `off` fecha o acesso tradicional (seção 10). Ausente ou `on` = ligado. |
@@ -462,7 +463,7 @@ Por profissional por dia: **≈ 760** requisições ao Worker sem TV; **≈ 2.02
 * **30 execuções simultâneas:** picos de agendamento podem enfileirar ou gerar `BUSY`; o Worker devolve `503 BUSY` e o app mostra a mensagem. Leituras têm 1 nova tentativa.
 * Tamanho de referência (rode `npm run build` para os números atuais): o inicial do cliente ≈ 372 KB de JS+CSS, o pacote do profissional ≈ 131 KB (43 KB gzip, sob demanda) e a TV ≈ 41 KB.
 
-**Acompanhamento:** Cloudflare → Workers & Pages → `agenda-de-cortes` → Métricas (requisições/dia, erros, CPU); Apps Script → Execuções e o relatório de diagnósticos do superadmin; compare semanalmente com as tabelas acima.
+**Acompanhamento:** Cloudflare → Workers & Pages → `agendar-corte` → Métricas (requisições/dia, erros, CPU); Apps Script → Execuções e o relatório de diagnósticos do superadmin; compare semanalmente com as tabelas acima.
 
 ---
 
@@ -531,7 +532,9 @@ O acesso tradicional **foi mantido** para permitir retorno rápido e não quebra
 
 Desligar só depois do roteiro de validação completo, com `APP_PUBLIC_BASE_URL` definido e as TVs refeitas; observar 24–48 h. Para voltar atrás, apague a propriedade (ou use `on`). Procedimento: `docs/GUIA_PUBLICACAO_PRODUCAO.md`; retorno: `docs/ROLLBACK.md`.
 
-Independentemente do modo, as URLs geradas pelo backend (e-mails, TV, perfil público) usam `APP_PUBLIC_BASE_URL` quando definida; sem ela, mantêm a URL do Web App (comportamento anterior).
+Independentemente do modo, as URLs geradas pelo backend (e-mails, TV, perfil público) usam `APP_PUBLIC_BASE_URL` quando definida. Sem ela: no modo legado (gateway não configurado) mantêm a URL do Web App; no **modo PWA** (gateway configurado) não geram link algum. No navegador, `AgendaLinks` (`Transport.html`) reconstrói qualquer link recebido do servidor sobre `location.origin`, aproveitando só o slug e a chave da TV (validados): um `public_url` antigo ou um endereço do Apps Script memorizado nunca é seguido.
+
+**Rotas canônicas:** `/` (início), `/?p=<slug>` (perfil), `/tv/?p=<slug>#tv=<chave>` (TV; a chave só no fragmento), `/superadmin/`, `/api/v1/*`, `/manifest.webmanifest`, `/sw.js`. Os endereços antigos (`/?page=tv&p=…`, `/?page=superadmin`) são encaminhados pelo `frontend/loader.js` preservando o fragmento.
 
 ### 10.1 Riscos e limites conhecidos
 

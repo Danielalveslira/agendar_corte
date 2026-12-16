@@ -344,3 +344,97 @@ test('P13 pacote profissional sob demanda: visitante e cliente nunca o baixam; o
   assert.deepEqual(s.problems.filter(p => !/Failed to load resource|net::ERR_FAILED/.test(p)), []);
   await s.close();
 });
+
+const PRO_CHUNK = /\/assets\/(ProPanel|Analytic|ProfileUI|TvQr|TvView)\.[0-9a-f]+\.js$/;
+const logoutClick = async page => { await page.locator('[data-action="go-tab"][data-tab="profile"]').first().evaluate(el => el.click()); await page.locator('[data-action="logout"]').first().evaluate(el => el.click()); };
+
+test('P14 logout do cliente: sem ProfileUI e sem baixar o pacote profissional; falha de rede não finge que saiu; erro técnico nunca vira toast', { skip }, async () => {
+  const e = await env(); const s = await session(e, { serviceWorkers: 'block' });
+  const requested = [];
+  s.page.on('request', req => { if (PRO_CHUNK.test(new URL(req.url()).pathname)) requested.push(new URL(req.url()).pathname); });
+  await ready(s.page, e.url);
+  await signUp(s.page, 'p14@example.test');
+  await s.page.reload(); await s.page.waitForFunction(() => window.__BOOT__ && AgendaTransport.marker() && document.getElementById('topbar').children.length > 0);
+  assert.equal(await s.page.evaluate(() => typeof ProfileUI), 'undefined', 'cliente não tem ProfileUI');
+  // 1) revogação incerta: a resposta do logout não chega → continua conectado, com aviso claro (sem "ProfileUI is not defined")
+  await s.page.route('**/api/v1/rpc/apiLogout', route => route.abort());
+  await logoutClick(s.page);
+  await s.page.waitForSelector('#toast:not(.hidden)', { timeout: 10000 });
+  const uncertain = await s.page.textContent('#toast');
+  assert.match(uncertain, /continua conectado/i);
+  assert.doesNotMatch(uncertain, /not defined|ReferenceError|undefined/i);
+  assert.ok(await s.page.evaluate(() => AgendaTransport.marker()), 'sessão mantida: nada foi apagado sem confirmação do servidor');
+  // 2) com rede: sai de verdade (cookie e marcador limpos) e volta a visitante
+  await s.page.unroute('**/api/v1/rpc/apiLogout');
+  await logoutClick(s.page);
+  await s.page.waitForFunction(() => !AgendaTransport.marker(), null, { timeout: 10000 });
+  assert.equal((await s.context.cookies()).some(c => c.name === 'sid'), false);
+  assert.equal(await s.page.evaluate(() => /ProfileUI is not defined/.test(document.getElementById('toast').textContent)), false);
+  assert.deepEqual(requested, [], 'visitante → cliente → logout: o pacote profissional nunca foi pedido');
+  assert.deepEqual(s.problems.filter(p => !/Failed to load resource|net::ERR_FAILED/.test(p)), []);
+  await s.close();
+});
+
+test('P15 links públicos: perfil e TV sempre na origem da Cloudflare, mesmo com link antigo do Apps Script; sem open redirect', { skip }, async () => {
+  const e = await env(); const s = await session(e, { serviceWorkers: 'block' });
+  await ready(s.page, e.url);
+  const email = 'p15.pro@example.test';
+  await signUp(s.page, email);
+  e.world.context.DB.updateRowByKey('USERS', 'email', email, { role: 'professional', slug: 'p15-pro' });
+  await s.page.reload(); await s.page.waitForSelector('[data-action="go-admin"]', { timeout: 15000 });
+  await s.page.click('[data-action="go-admin"]');
+  await s.page.waitForSelector('#admin-content', { timeout: 15000 });
+  await s.page.locator('[data-action="admin-tab"][data-tab="more"]').first().evaluate(el => el.click());
+  const hrefs = await s.page.$$eval('#admin-content a[href]', list => list.map(a => a.href));
+  const profile = hrefs.find(h => /[?&]p=p15-pro/.test(h));
+  assert.equal(profile, e.url + '/?p=p15-pro', '"Ver meu perfil público" abre a Cloudflare (sem script.google.com)');
+  assert.equal(hrefs.some(h => /script\.google\.com|googleusercontent/.test(h)), false);
+  // regras do navegador: link antigo/desatualizado nunca é seguido às cegas
+  const out = await s.page.evaluate(() => {
+    const key = 'a'.repeat(128);
+    return {
+      legacyProfile: AgendaLinks.profile('', 'https://script.google.com/macros/s/AKfycbxEXEMPLO/exec?p=joao'),
+      bySlug: AgendaLinks.profile('Joao-1', 'https://outro.example/?p=zzz'),
+      evil: AgendaLinks.profile('', 'https://evil.example/?p=../../x'),
+      noSlug: AgendaLinks.profile('', ''),
+      legacyTv: AgendaLinks.tv('https://script.google.com/macros/s/AKfycbxEXEMPLO/exec?p=joao&page=tv#tv=' + key, ''),
+      tvNoKey: AgendaLinks.tv('', 'joao'),
+      tvBadKey: AgendaLinks.tv('https://x.example/tv/?p=joao#tv=../..//<script>', ''),
+      key
+    };
+  });
+  assert.equal(out.legacyProfile, e.url + '/?p=joao');
+  assert.equal(out.bySlug, e.url + '/?p=joao-1');
+  assert.equal(out.evil, ''); assert.equal(out.noSlug, '');
+  assert.equal(out.legacyTv, e.url + '/tv/?p=joao#tv=' + out.key);
+  assert.equal(out.tvNoKey, e.url + '/tv/?p=joao');
+  assert.equal(out.tvBadKey, e.url + '/tv/?p=joao', 'chave inválida nunca é propagada');
+  // rotas canônicas existem e o link legado da TV é encaminhado para /tv/
+  const tvPage = await s.context.request.get(e.url + '/tv/?p=joao');
+  assert.equal(tvPage.status(), 200);
+  await s.page.goto(e.url + '/?page=tv&p=joao#tv=' + out.key, { waitUntil: 'load' });
+  await s.page.waitForURL(u => u.pathname === '/tv/', { timeout: 10000 });
+  assert.equal(new URL(s.page.url()).searchParams.get('p'), 'joao');
+  // a TV consome o fragmento (que só existe no navegador) e o remove da barra de endereço (a chave de teste não existe no servidor, então é descartada depois)
+  await s.page.waitForFunction(() => location.hash === '', null, { timeout: 10000 });
+  assert.equal(e.state.hits.some(h => h.includes('tv=') || h.includes(out.key)), false, 'a chave nunca foi enviada ao servidor');
+  await s.close();
+});
+
+test('P16 instalação: marca antiga de "instalado" não impede reinstalar; convite não aparece sobre modal aberto; "appinstalled" esconde o convite', { skip }, async () => {
+  const e = await env(); const s = await session(e);
+  await s.context.addInitScript(() => { try { if (!localStorage.getItem('agenda_pwa')) localStorage.setItem('agenda_pwa', JSON.stringify({ installedAt: Date.now() - 86400000 })); } catch (_) {} });
+  await ready(s.page, e.url);
+  assert.equal(await s.page.evaluate(() => AgendaPwa.installed()), false, 'preferência gravada não prova instalação (pode ter sido desinstalado)');
+  assert.equal(await s.page.evaluate(() => AgendaPwa.showMenuEntry()), true);
+  // modal aberto: o convite espera (não interrompe login/agendamento)
+  await s.page.evaluate(() => { const b = document.getElementById('modal-backdrop'); b.classList.remove('hidden'); });
+  await s.page.evaluate(() => { const ev = new Event('beforeinstallprompt', { cancelable: true }); ev.prompt = () => Promise.resolve(); ev.userChoice = Promise.resolve({ outcome: 'dismissed' }); window.dispatchEvent(ev); });
+  assert.equal(await s.page.evaluate(() => JSON.parse(localStorage.getItem('agenda_pwa') || '{}').installedAt || 0), 0, 'o navegador ofereceu instalar: a marca antiga é descartada');
+  await s.page.waitForTimeout(6800);
+  assert.equal(await s.page.locator('.pwa-card').count(), 0, 'sem convite sobre modal aberto');
+  // appinstalled na sessão: considera instalado e some com o convite
+  await s.page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
+  assert.equal(await s.page.evaluate(() => AgendaPwa.installed()), true);
+  await s.close();
+});

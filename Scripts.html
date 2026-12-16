@@ -20,15 +20,20 @@
     rpcCalls:0,rpcLatencyMs:0,rpcFailures:0,get domElements(){return document.getElementsByTagName('*').length;},
     get memoryBytes(){return performance.memory?.usedJSHeapSize??null;}};
   window.__AGENDA_PERF__=uiMetrics;
-  if('PerformanceObserver' in window){
-    try{new PerformanceObserver(list=>{for(const entry of list.getEntries())uiMetrics.lcpMs=Math.round(entry.startTime);}).observe({type:'largest-contentful-paint',buffered:true});}catch(_){}
-    try{let first=0,last=0,value=0;new PerformanceObserver(list=>{for(const entry of list.getEntries()){
-      if(entry.hadRecentInput)continue;
-      if(!first||entry.startTime-last>1000||entry.startTime-first>5000){first=entry.startTime;value=0;}
-      value+=entry.value;last=entry.startTime;uiMetrics.cls=Math.max(uiMetrics.cls,value);
-    }}).observe({type:'layout-shift',buffered:true});}catch(_){}
-    try{new PerformanceObserver(list=>{for(const entry of list.getEntries())if(entry.interactionId)uiMetrics.inpCandidateMs=Math.max(uiMetrics.inpCandidateMs||0,entry.duration);}).observe({type:'event',buffered:true,durationThreshold:40});}catch(_){}
+  /* Métricas de laboratório: só observa tipos de entrada que ESTE navegador declara suportar (supportedEntryTypes). Observar um tipo
+     desconhecido gera aviso no console (ex.: "layout-shift" fora do Chromium) e não traz métrica nenhuma; os suportados seguem ativos. */
+  const supportedMetrics=new Set(typeof PerformanceObserver!=='undefined'&&PerformanceObserver.supportedEntryTypes?PerformanceObserver.supportedEntryTypes:[]);
+  function observeMetric(type,options,handle){
+    if(!supportedMetrics.has(type))return false;
+    try{new PerformanceObserver(list=>handle(list.getEntries())).observe(Object.assign({type,buffered:true},options));return true;}catch(_){return false;}
   }
+  observeMetric('largest-contentful-paint',{},entries=>{for(const entry of entries)uiMetrics.lcpMs=Math.round(entry.startTime);});
+  {let first=0,last=0,value=0;observeMetric('layout-shift',{},entries=>{for(const entry of entries){
+    if(entry.hadRecentInput)continue;
+    if(!first||entry.startTime-last>1000||entry.startTime-first>5000){first=entry.startTime;value=0;}
+    value+=entry.value;last=entry.startTime;uiMetrics.cls=Math.max(uiMetrics.cls,value);
+  }});}
+  observeMetric('event',{durationThreshold:40},entries=>{for(const entry of entries)if(entry.interactionId)uiMetrics.inpCandidateMs=Math.max(uiMetrics.inpCandidateMs||0,entry.duration);});
   function measureVisualSwitch(start){requestAnimationFrame(()=>{uiMetrics.tabSwitchMs.push(Math.round(performance.now()-start));if(uiMetrics.tabSwitchMs.length>30)uiMetrics.tabSwitchMs.shift();});}
 
   const state = {
@@ -71,7 +76,7 @@
   }
 
   let toastTimer = null;
-  let authBusy=false, serviceBusy=false, pendingVerifyEmail='';
+  let authBusy=false, serviceBusy=false, pendingVerifyEmail='', pendingVerifyFrom='';   // pendingVerifyFrom: 'register' (código enviado agora) | 'login' (conta pendente: nada foi enviado) | 'resent'
   let chatRenderedMessages=[];
   const reportedAds=new Set();
   const adConfirmations=new Map();
@@ -187,7 +192,7 @@
   function rememberAdminView(){
     const el=document.getElementById('admin-content');if(!el||!mountedTab||!state.adminHasData)return;
     if(mountedTab==='tv')tvPreviewView=null;
-    if((mountedTab==='analytics'||adminDirty||(mountedTab==='profile'&&ProfileUI.dirty()))&&(mountedKey==='profile'||adminCache.get(mountedKey)?.data===mountedData)){ const fragment=document.createDocumentFragment();while(el.firstChild)fragment.append(el.firstChild);savedViews.set(mountedTab,{fragment,key:mountedKey,data:mountedData,dirty:adminDirty});}
+    if((mountedTab==='analytics'||adminDirty||(mountedTab==='profile'&&ProfileGuard.dirty()))&&(mountedKey==='profile'||adminCache.get(mountedKey)?.data===mountedData)){ const fragment=document.createDocumentFragment();while(el.firstChild)fragment.append(el.firstChild);savedViews.set(mountedTab,{fragment,key:mountedKey,data:mountedData,dirty:adminDirty});}
     mountedTab=null;
   }
   function forgetAdminViews(keys){for(const [tab,v] of savedViews){if(!keys||keys.some(k=>v.key===k||v.key.startsWith(k+':')))savedViews.delete(tab);}}
@@ -197,9 +202,20 @@
   function resetAnalytics(){analyticsGeneration++;state.analytics=null;state.analyticsAiSummary='';state.analyticsBusy=false;state.analyticsFilters={period:'month'};}
   let reviewsMoreSeq=0;
   let adminEpoch=0, adminNav=0, adminDirty=false, publicDirty=false, publicLoadedAt=0;
+  /* ProfileUI pertence ao pacote profissional (carregado sob demanda na PWA). Fluxos comuns (cliente, visitante, sair da conta,
+     trocar de conta, sessão expirada) nunca podem depender dele: sem o módulo não há edição de perfil a proteger nem a limpar.
+     Todo acesso passa por aqui; só o código do painel profissional (que já garantiu o pacote via ensurePro) usa ProfileUI direto. */
+  const ProfileGuard={
+    mod(){return typeof ProfileUI!=='undefined'?ProfileUI:null;},
+    canLeave(discard){const p=this.mod();return p?p.canLeave(discard):true;},
+    busy(){const p=this.mod();return !!p&&p.busy();},
+    dirty(){const p=this.mod();return !!p&&p.dirty();},
+    reset(){const p=this.mod();if(p)p.reset();},
+    mount(form,user){const p=this.mod();if(p)p.mount(form,user);}
+  };
   function invalidateAdmin(keys) {
     forgetAdminViews(keys);
-    if(!keys) {tvForgetStoredLinks();tvSettings=null;tvDraft=null;tvSettingsSeq++;tvSaveSeq++;tvLink='';tvLinkField=false;tvSaveUi={state:'idle',text:''};tvLoadUi={status:'loading',error:''};tvPreviewView=null;ProfileUI.reset();mountedTab=null;resetAnalytics();adminEpoch++;adminCache.clear();adminPending.clear();adminVersions.clear();
+    if(!keys) {tvForgetStoredLinks();tvSettings=null;tvDraft=null;tvSettingsSeq++;tvSaveSeq++;tvLink='';tvLinkField=false;tvSaveUi={state:'idle',text:''};tvLoadUi={status:'loading',error:''};tvPreviewView=null;ProfileGuard.reset();mountedTab=null;resetAnalytics();adminEpoch++;adminCache.clear();adminPending.clear();adminVersions.clear();
       state.ann={filter:'all',items:[],page:0,totalPages:1,unreadCount:0,total:0,loading:false,error:'',seq:state.ann.seq+1};state.annDetail=null;state.announcements=null;state.support=null;state.sectionErrors={};state.todayAgenda=null;state.history={items:[],page:1,totalPages:1};state.proReviews=null;state.proReviewsOpen=new Set();state.subHistory=null;subHistSeq++;reviewsMoreSeq++;state.historyFilter='all';state.historyPage=1;state.pendingAppt='';state.agendaUi={filter:'all',month:false,monthKey:'',moreFilters:false,svcFilter:'all'};return;}
     if(keys.includes('analytics')){analyticsGeneration++;state.analyticsBusy=false;state.analyticsAiSummary='';}
     const affected=new Set([...adminCache.keys(),...adminPending.keys(),adminKey(state.adminTab)]);
@@ -307,7 +323,7 @@
     const key=adminKey(state.adminTab), data=adminCache.get(key)?.data||null, saved=savedViews.get(state.adminTab);
     if(saved&&saved.key===key&&saved.data===data&&state.adminHasData){el.replaceChildren(saved.fragment);savedViews.delete(state.adminTab);adminDirty=saved.dirty;if(state.adminTab==='analytics')AnalyticsUI.refreshChat(state);}
     else {savedViews.delete(state.adminTab);el.dataset.route=state.adminTab;el.innerHTML=ProUI.renderContent(state);}
-    if(state.adminTab==='profile')ProfileUI.mount(document.getElementById('form-profile'),state.user);
+    if(state.adminTab==='profile')ProfileGuard.mount(document.getElementById('form-profile'),state.user);
     if(state.adminTab==='tv')mountTvSettings();
     mountAdminView();
     openPendingAppt();
@@ -327,7 +343,7 @@
     try{
       const raw=localStorage.getItem(tvLinkStoreKey());if(!raw)return '';
       const v=JSON.parse(raw);
-      if(v&&typeof v.url==='string'&&state.user&&state.user.tv_enabled&&v.key_id&&v.key_id===state.user.tv_key_id&&/^https:\/\/[^\s#]+#tv=[a-f0-9]{128}$/.test(v.url))return v.url;
+      if(v&&typeof v.url==='string'&&state.user&&state.user.tv_enabled&&v.key_id&&v.key_id===state.user.tv_key_id&&/^https:\/\/[^\s#]+#tv=[a-f0-9]{128}$/.test(v.url))return AgendaLinks.tv(v.url,state.user.slug);
       localStorage.removeItem(tvLinkStoreKey());
     }catch(_){}
     return '';
@@ -410,7 +426,7 @@
   async function tvRotate(btn,revoke,inSheet){
     const run=async()=>{
       const result=await Api.rotateTvKey(revoke);
-      state.user.tv_enabled=!result.revoked;state.user.tv_key_id=result.key_id||'';tvLink=result.url||'';tvLinkField=false;
+      state.user.tv_enabled=!result.revoked;state.user.tv_key_id=result.key_id||'';tvLink=result.url?AgendaLinks.tv(result.url,state.user.slug):'';tvLinkField=false;
       if(tvLink)tvStoreLink(tvLink,result.key_id);else tvForgetStoredLinks();
     };
     if(inSheet){const ok=await proMutate(btn,revoke?'Revogando…':'Gerando…',run);if(!ok)return;closeModal();}
@@ -429,7 +445,7 @@
     const root=document.getElementById('tv-preview');if(!root||!window.TvView)return;
     const cfg=tvCfg();if(!cfg)return;
     const now=TvView.nowFromDevice(),u=state.user||{};
-    const data=TvView.sample(cfg,now,u.public_url||'',{name:u.name||'',subtitle:u.specialty||'',logo_url:u.photo_url||''});
+    const data=TvView.sample(cfg,now,AgendaLinks.profile(u.slug,u.public_url),{name:u.name||'',subtitle:u.specialty||'',logo_url:u.photo_url||''});
     const view=TvView.create(root,{preview:true});tvPreviewView={view,data,now};
     tvPreviewRender();view.fit();
   }
@@ -516,6 +532,13 @@
 
   /* ================= Helpers ================= */
 
+  /* Mensagem segura para o usuário: erros do contrato da API (têm "code") são mostrados; falhas internas do navegador
+     (ReferenceError, TypeError…) vão ao console para diagnóstico e nunca viram texto técnico no toast. */
+  function friendlyError(err,fallback) {
+    if(err&&err.code&&typeof err.message==='string'&&err.message)return err.message;
+    if(err&&/^(Reference|Type|Syntax|Range|Eval|URI)Error$/.test(err.name||'')){try{console.error(err);}catch(_){}return fallback||'Algo deu errado. Atualize a página e tente novamente.';}
+    return (err&&err.message)||fallback||'Erro.';
+  }
   function toast(msg) {
     if (!toastEl) return;
     toastEl.textContent = String(msg || '');
@@ -740,7 +763,7 @@
     modalSheet.classList.toggle('modal-sheet-wide',isDedicatedScreen);
     const todayStr=state.schedule?.today||BOOT.today||new Date().toISOString().slice(0,10);
     if (state.modal.type === 'auth') {
-      modalSheet.innerHTML = UI.renderAuthModal(state.modal.mode, { today: todayStr, role: state.modal.role || 'client', email: pendingVerifyEmail, offer: state.offer });
+      modalSheet.innerHTML = UI.renderAuthModal(state.modal.mode, { today: todayStr, role: state.modal.role || 'client', email: pendingVerifyEmail, from: pendingVerifyFrom, offer: state.offer });
       if(state.modal.mode==='register'){initModalLocation(modalSheet.querySelector('#form-auth'));if((state.modal.role||'client')==='professional')loadOffer(false);}
     } else if (state.modal.type === 'client-profile') {
       modalSheet.innerHTML = UI.renderClientProfileModal(state.user, todayStr);
@@ -809,7 +832,7 @@
     }
     if(mainEl&&!retainedChat){mainEl.innerHTML=html;uiMetrics.fullRenders++;}
     if(retainedChat)uiMetrics.retainedChatRenders++;
-    if(state.view==='admin'){mountAdminView();if(state.adminTab==='profile'&&!savedViews.has('profile'))ProfileUI.mount(document.getElementById('form-profile'),state.user);}else mountedTab=null;
+    if(state.view==='admin'){mountAdminView();if(state.adminTab==='profile'&&!savedViews.has('profile'))ProfileGuard.mount(document.getElementById('form-profile'),state.user);}else mountedTab=null;
     const log=document.getElementById('chat-messages'),input=document.getElementById('chat-input');
     if(retainedChat)refreshChatDom();
     if(log){if(!retainedChat)chatRenderedMessages=(state.chat.messages||[]).map(m=>JSON.stringify(m));log.scrollTop=stick?log.scrollHeight:oldScroll;}else chatRenderedMessages=[];
@@ -1655,7 +1678,7 @@
       if (!email || !password) { failAuth('Preencha seu e-mail e sua senha.'); return; }
       try {
         const res = await Api.login({ email: email, password: password });
-        if (res.verification_required) { pendingVerifyEmail = res.email || email; openModal('auth', 'verify'); toast('Confirme seu e-mail para entrar.'); return; }
+        if (res.verification_required) { pendingVerifyEmail = res.email || email; pendingVerifyFrom = 'login'; openModal('auth', 'verify'); toast('Confirme seu e-mail para entrar.'); return; }
         invalidateAdmin();state.team=null;state.inviteCode='';state.commercial=null;
         Api.setToken(res.authToken);
         state.user = res.user;
@@ -1726,7 +1749,7 @@
       if (submitButton) submitButton.textContent = 'Criando conta…';
       try {
         const res = await Api.register(payload);
-        pendingVerifyEmail = res.email || email;
+        pendingVerifyEmail = res.email || email; pendingVerifyFrom = 'register';
         openModal('auth', 'verify');
         toast('Enviamos um código para o seu e-mail.');
       } catch (err) {
@@ -1744,7 +1767,7 @@
         invalidateAdmin();state.team=null;state.inviteCode='';state.commercial=null;
         Api.setToken(res.authToken);
         state.user = res.user;
-        pendingVerifyEmail = '';
+        pendingVerifyEmail = ''; pendingVerifyFrom = '';
         closeModal();
         toast(state.user.role === 'professional' ? 'E-mail confirmado! Configure seu perfil e serviços.' : 'E-mail confirmado! Conta criada com sucesso.');
         if (state.user.role === 'professional' && !state.chat.resume && !state.pendingConfirm) {
@@ -1754,7 +1777,7 @@
           await afterLogin();
         }
       } catch (err) {
-        failAuth(err.message || 'Não foi possível confirmar o e-mail.');
+        failAuth(err.code === 'INVALID_CODE' ? (err.message || 'Código inválido ou expirado.').replace(/\.?$/, '') + '. Toque em “Reenviar código” para receber um novo.' : (err.message || 'Não foi possível confirmar o e-mail.'));
       }
       return;
     }
@@ -1849,7 +1872,15 @@
 
   async function handleLogout(btn) {
     return Api.withButtonLoading(btn||document.querySelector('[data-action="logout"]'),'Saindo…',async()=>{
-      try { await Api.logout(); } catch (err) {toast(err.message||'Não foi possível encerrar a sessão.');return;}
+      /* O servidor revoga a sessão e o Worker limpa os cookies na mesma resposta. Se essa resposta não chegou, NÃO sabemos se a
+         revogação ocorreu: a pessoa continua conectada neste aparelho (nada é apagado) e é avisada para tentar sair de novo.
+         Sessão já inválida (UNAUTHORIZED) não tem o que revogar: segue a limpeza local. */
+      try { await Api.logout(); } catch (err) {
+        if(!(err&&err.code==='UNAUTHORIZED')){
+          toast(err&&(err.code==='NETWORK'||err.code==='TIMEOUT')?'Sem conexão: não foi possível confirmar o encerramento da sessão. Você continua conectado neste aparelho; tente sair novamente.':friendlyError(err,'Não foi possível encerrar a sessão. Tente novamente.'));
+          return;
+        }
+      }
       Api.setToken('');
       clearAdSessionState();
       invalidateAdmin();state.team=null;state.inviteCode='';state.dashboard=null;state.review={items:[],page:1,totalPages:1};state.reviewPage=1;state.scheduleConfig={};state.agenda={date:'',appointments:[]};
@@ -2039,8 +2070,8 @@
   async function navigateAdmin(tab,opts){
     opts=opts||{};
     if(!ProUI.isRoute(tab))tab='overview';
-    if(state.adminTab==='profile'&&tab!=='profile'&&document.getElementById('form-profile')&&!ProfileUI.canLeave(false)){
-      if(ProfileUI.busy())toast('Aguarde o processamento do perfil.');return;
+    if(state.adminTab==='profile'&&tab!=='profile'&&document.getElementById('form-profile')&&!ProfileGuard.canLeave(false)){
+      if(ProfileGuard.busy())toast('Aguarde o processamento do perfil.');return;
     }
     if(tab==='history'){if(opts.filter)state.historyFilter=opts.filter;if(opts.filter||state.adminTab!=='history')state.historyPage=1;}
     if(!opts.keepPending)state.pendingAppt='';
@@ -2431,7 +2462,7 @@
         return;
       }
       case 'copy-public-link':{
-        const url=state.user&&state.user.public_url;if(!url)return;
+        const url=state.user&&AgendaLinks.profile(state.user.slug,state.user.public_url);if(!url)return;
         try{await navigator.clipboard.writeText(url);toast('Link copiado.');}
         catch(_){
           let field=document.getElementById('share-fallback');
@@ -2459,7 +2490,7 @@
   }
 
   async function handleSaveProfile(form) {
-    const token=Api.getToken(),res=await ProfileUI.save(form);
+    const token=Api.getToken(),pm=ProfileGuard.mod(),res=pm?await pm.save(form):null;
     if(!res){if(!Api.getToken()&&token)adminSessionExpired();return;}
     if(token!==Api.getToken())return;
     state.user=res;adminDirty=false;invalidateAdmin(['overview','team','profile']);invalidatePublic();catalogLoadedAt=0;
@@ -2482,8 +2513,8 @@
         const w=window.open(tvLink,'_blank','noopener,noreferrer');if(!w)toast('O navegador bloqueou a abertura. Use “Copiar link”.');return;
       }
       case 'tv-open-here':{ // sem credencial na URL: só funciona em aparelho que já foi autorizado antes (a TV guarda a chave dela)
-        const base=(state.user&&state.user.public_url)||'';if(!/^https:\/\//.test(base))return;
-        const w=window.open(base+'&page=tv','_blank','noopener,noreferrer');if(!w)toast('O navegador bloqueou a abertura.');return;
+        const pub=state.user&&AgendaLinks.profile(state.user.slug,state.user.public_url);if(!/^https?:\/\//.test(pub||''))return;
+        const w=window.open(window.AgendaTransport.mode==='http'?AgendaLinks.tv('',state.user.slug):pub+'&page=tv','_blank','noopener,noreferrer');if(!w)toast('O navegador bloqueou a abertura.');return;
       }
       case 'tv-copy':{
         if(!tvLink)return;
@@ -2714,7 +2745,7 @@
         return;
 
       case 'logout':
-        if(!ProfileUI.canLeave(true)){if(ProfileUI.busy())toast('Aguarde o processamento do perfil.');return;}
+        if(!ProfileGuard.canLeave(true)){if(ProfileGuard.busy())toast('Aguarde o processamento do perfil.');return;}
         if(state.chat.loading||manualBusy){toast('Aguarde a operação atual.');return;}
         await handleLogout(btn);
         return;
@@ -2725,7 +2756,7 @@
         return;
 
       case 'go-public':
-        if(state.adminTab==='profile'&&!ProfileUI.canLeave(false)){if(ProfileUI.busy())toast('Aguarde o processamento do perfil.');return;}
+        if(state.adminTab==='profile'&&!ProfileGuard.canLeave(false)){if(ProfileGuard.busy())toast('Aguarde o processamento do perfil.');return;}
         if(manualBusy)return;
         state.lookupBooking = null;
         state.lookupError = '';
@@ -2772,7 +2803,7 @@
       case 'resend-verify':
         if(authBusy||!pendingVerifyEmail)return;
         await Api.withButtonLoading(btn,'Enviando…',async()=>{
-          try { await Api.resendVerification(pendingVerifyEmail); toast('Se houver um cadastro aguardando confirmação, enviamos um novo código.'); }
+          try { await Api.resendVerification(pendingVerifyEmail); pendingVerifyFrom = 'resent'; toast('Se houver um cadastro aguardando confirmação, enviamos um novo código.'); }
           catch (err) { toast(err.message || 'Não foi possível reenviar o código.'); }
         });
         return;
@@ -2803,7 +2834,7 @@
   function attachListeners() {
     window.addEventListener('popstate',event=>{
       const target=event.state;if(!target?.agendaUi)return;
-      if(state.view==='admin'&&(target.view!=='admin'||target.tab!==state.adminTab)&&!ProfileUI.canLeave(false)){recordNavigation();return;}
+      if(state.view==='admin'&&(target.view!=='admin'||target.tab!==state.adminTab)&&!ProfileGuard.canLeave(false)){recordNavigation();return;}
       if(target.view==='admin'&&state.user?.role==='professional'){
         ensurePro().then(()=>{state.view='admin';return loadAdminTab(ProUI.isRoute(target.tab)?target.tab:'overview');}).catch(err=>toast(err.message||'Falha ao abrir aba.'));
       }else if(target.view==='client'){
@@ -2867,7 +2898,7 @@
       const t = e.target;
       if (!t || !t.closest) return;
       if(modalSheet&&!t.closest('.city-combo'))modalSheet.querySelectorAll('form').forEach(hideCitySuggestions);
-      const profileBtn=t.closest('[data-profile-action]');if(profileBtn){Promise.resolve(ProfileUI.onAction(profileBtn)).catch(err=>toast(err.message));return;}
+      const profileBtn=t.closest('[data-profile-action]');if(profileBtn&&ProfileGuard.mod()){Promise.resolve(ProfileGuard.mod().onAction(profileBtn)).catch(err=>toast(friendlyError(err)));return;}
       const btn = t.closest('[data-action]');
       if (!btn) return;
       const action = btn.getAttribute('data-action');
@@ -2875,7 +2906,7 @@
       // Links externos (WhatsApp/Maps) não devem ser interceptados
       if (btn.tagName === 'A' && btn.getAttribute('href')) return;
       Promise.resolve(handleAction(action, btn)).catch(function (err) {
-        toast((err && err.message) || 'Erro.');
+        toast(friendlyError(err));
       });
     });
 
@@ -2884,7 +2915,7 @@
     document.addEventListener('change',e=>{const sel=e.target&&e.target.closest&&e.target.closest('[data-action="reviews-sort"]');if(sel)setReviewsView({sort:sel.value});});
     document.addEventListener('fullscreenchange',()=>{if(tvPreviewView)setTimeout(()=>tvPreviewView&&tvPreviewView.view.fit(),120);});
     /* ProfileUI só existe depois do pacote profissional (PWA): até lá nenhum destes eventos tem o que tratar. */
-    const profileUi=()=>typeof ProfileUI!=='undefined'?ProfileUI:null;
+    const profileUi=()=>ProfileGuard.mod();
     window.addEventListener('beforeunload',e=>{const p=profileUi();if(p&&(p.dirty()||p.busy())){e.preventDefault();e.returnValue='';}});
     document.addEventListener('beforeinput',e=>{const p=profileUi();if(p)p.beforeInput(e);});
     document.addEventListener('change',e=>{const p=profileUi();if(p)p.onChange(e);});
@@ -2945,7 +2976,7 @@
       state.reviewComment=el.value;const counter=document.getElementById('review-counter'),privacy=document.getElementById('review-privacy'),has=!!el.value.trim();
       if(counter){counter.textContent=el.value.length+' / 1000';counter.hidden=!has;}if(privacy)privacy.hidden=!has;
       el.style.height='auto';el.style.height=Math.min(el.scrollHeight,320)+'px';return;}
-      if(state.view!=='admin')return;ProfileUI.onInput(e);if(el.closest('#admin-content form'))adminDirty=true;});
+      if(state.view!=='admin')return;{const p=profileUi();if(p)p.onInput(e);}if(el.closest('#admin-content form'))adminDirty=true;});
     function showChartPoint(target){const el=target.closest&&target.closest('[data-chart-point]');if(!el)return;const section=el.closest('.analytics-block,.analytics-section'), detail=section&&section.querySelector('.chart-detail');if(detail)detail.textContent=el.dataset.chartPoint;}
     document.addEventListener('click',e=>showChartPoint(e.target));
     document.addEventListener('click',e=>{if(!e.target.closest('.cx-menu'))closePrMenus();});

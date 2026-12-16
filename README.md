@@ -1,6 +1,6 @@
 # Agenda de Cortes — LEIA-ME PRIMEIRO
 
-Agenda de barbearia/salão: **Google Apps Script** (regras de negócio) + **Google Sheets** (banco de dados) + **PWA** servido pelo **Cloudflare Workers + Static Assets** (Worker `agenda-de-cortes`, plano gratuito). A versão tradicional (`google.script.run`, URL `/exec`) continua funcionando até o PWA ser publicado e validado.
+Agenda de barbearia/salão: **Google Apps Script** (regras de negócio) + **Google Sheets** (banco de dados) + **PWA** servido pelo **Cloudflare Workers + Static Assets** (Worker `agendar-corte`, plano gratuito). A versão tradicional (`google.script.run`, URL `/exec`) continua funcionando até o PWA ser publicado e validado.
 
 ## O que usar, em uma tabela
 
@@ -56,10 +56,10 @@ Regra de ouro: **corrija sempre a fonte e gere de novo**. Nenhuma alteração fe
 |---|---|
 | Código e histórico | GitHub, repositório `Danielalveslira/agendar_corte`, branch `main` |
 | Verificação de cada alteração (`.github/workflows/ci.yml`) | GitHub Actions — **só verifica, nunca publica** |
-| Publicação do PWA + Worker `agenda-de-cortes` | Cloudflare Workers Builds (depois da 1ª publicação manual validada) |
+| Publicação do PWA + Worker `agendar-corte` | Cloudflare Workers Builds (depois da 1ª publicação manual validada) |
 | Publicação do Apps Script | Manual, pelo pacote (`.github/workflows/apps-script-publicar.yml` é opcional e também manual) |
 
-Configuração a digitar na Cloudflare (Workers & Pages → agenda-de-cortes → Settings → Builds → Connect): repositório `Danielalveslira/agendar_corte` · branch de produção `main` · Root directory `/` · Build command `npm test && npm run build` · Deploy command `npx wrangler deploy` · Preview Builds **desativado**. Passo a passo e pré-requisitos: `docs/GUIA_PUBLICACAO_PRODUCAO.md`, Parte 13.
+Configuração a digitar na Cloudflare (Workers & Pages → agendar-corte → Settings → Builds → Connect): repositório `Danielalveslira/agendar_corte` · branch de produção `main` · Root directory `/` · Build command `npm test && npm run build` · Deploy command `npx wrangler deploy` · Preview Builds **desativado**. Passo a passo e pré-requisitos: `docs/GUIA_PUBLICACAO_PRODUCAO.md`, Parte 13.
 
 ## Integridade e versão
 

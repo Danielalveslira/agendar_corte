@@ -1,4 +1,4 @@
-// Cloudflare Worker "agenda-de-cortes": gateway da API (BFF) + entrega dos arquivos estáticos (binding ASSETS).
+// Cloudflare Worker "agendar-corte": gateway da API (BFF) + entrega dos arquivos estáticos (binding ASSETS).
 // Só /api e /api/* chegam aqui primeiro (wrangler.jsonc → assets.run_worker_first). Navegações a páginas vão direto aos Static Assets
 // (gratuitos e ilimitados). O que chega aqui fora da API é uma requisição que NÃO é navegação e não casou com nenhum arquivo:
 // deve ser um 404 de verdade (nunca o index.html do SPA no lugar de um .js/.css/.png ausente).

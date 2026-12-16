@@ -40,7 +40,7 @@ const SuperadminUI = (() => {
     not_required:'Isento / Gratuito',not_applicable:'Não aplicável',
     payment_pending:'Pagamento pendente',approval_pending:'Aprovação pendente',scheduled:'Agendada',
     ended:'Encerrado',invalid_dates:'Vigência inconsistente',cancelled:'Cancelada',reversed:'Estornado',private:'Privado',public:'Publicado',
-    reported:'Sinalizado',invalid:'Inválida',client:'Cliente',professional:'Profissional',
+    reported:'Sinalizado',invalid:'Inválida',client:'Cliente',professional:'Profissional',superadmin:'Superadmin',
     trial:'Período gratuito',promotion:'Oferta de lançamento',reserved:'Reservada',detail:'Visualizar detalhes',
     receipt:'Recebimento',reversal:'Estorno',subscription:'Assinatura',advertising:'Publicidade',
     pix:'Pix',cash:'Dinheiro',transfer:'Transferência',card:'Cartão',other:'Outro',
@@ -406,22 +406,20 @@ const SuperadminUI = (() => {
     const data=state.detail;if(!data)return '';
     const user=data.user||{},contracts=data.contracts||[],payments=data.payments||[],history=data.history||[];
     const payState=user.payment_status||(user.financial_status==='confirmed'?'confirmed':'pending');
-    return '<section class="sa-panel sa-details" id="sa-account-detail">'+heading(user.name||'Detalhes da conta','Situação cadastral, comercial, contratos e histórico',button('Fechar','close-detail'))+
-      '<div class="sa-grid">'+
-        metric('Conta',label(user.account_status))+
-        metric('Cadastro',label(user.approval_status))+
-        metric('Pagamento',label(payState))+
-        metric('Contratação',label(user.financial_status))+
-      '</div>'+
-      '<p class="sa-subtle" style="margin-top:10px;"><strong>Publicação:</strong> '+(user.published?badge('published','good'):badge('Não publicado','warn'))+' · '+esc(publicationLabel(user.publication_reason))+
-      (Array.isArray(user.missing_requirements)&&user.missing_requirements.length?' (Pendente no perfil: '+esc(user.missing_requirements.join(', '))+')':'')+'</p>'+
+    return '<section class="sa-panel sa-details" id="sa-account-detail">'+heading(user.name||'Detalhes da conta',user.role==='professional'?'Situação cadastral, comercial, contratos e histórico':'Situação da conta e histórico',button('Fechar','close-detail'))+
+      (user.role==='professional'
+        ?'<div class="sa-grid">'+metric('Conta',label(user.account_status))+metric('Cadastro',label(user.approval_status))+metric('Pagamento',label(payState))+metric('Contratação',label(user.financial_status))+'</div>'+
+          '<p class="sa-subtle" style="margin-top:10px;"><strong>Publicação:</strong> '+(user.published?badge('published','good'):badge('Não publicado','warn'))+' · '+esc(publicationLabel(user.publication_reason))+
+          (Array.isArray(user.missing_requirements)&&user.missing_requirements.length?' (Pendente no perfil: '+esc(user.missing_requirements.join(', '))+')':'')+'</p>'
+        :'<div class="sa-grid">'+metric('Conta',label(user.account_status))+(user.is_superadmin?metric('Papel','Superadmin')+metric('Segundo fator',user.two_factor_enabled?'Ativo (TOTP)':'Não configurado'):metric('Tipo',label(user.role)))+'</div>'+
+          (user.is_superadmin?'<p class="sa-subtle" style="margin-top:10px;">Conta administrativa protegida: não pode ser bloqueada, arquivada, removida nem alterada por esta tela. Não participa de aprovação, contratação ou publicação.</p>':''))+
       (user.approval_note?'<div class="sa-state info" style="margin-top:8px;"><strong>Observação / pendência cadastral:</strong> '+esc(user.approval_note)+'</div>':'')+
       '<p class="sa-subtle">'+esc(user.email||'')+' · '+esc(user.phone||'')+' · '+esc([user.city,user.state].filter(Boolean).join(' / ')||'Localização não informada')+' · Cadastro: '+date(user.created_at)+'</p>'+
       '<div class="sa-actions" style="margin:10px 0;">'+(accountActions(user).some(a=>a!=='detail')?
         accountActions(user).filter(a=>a!=='detail').slice(0,4).map(a=>button(label(a),'account-operation','data-kind="'+esc(a)+'" data-id="'+esc(user.user_id)+'"',a==='approve'||a==='confirm_payment'||a==='renew'?'':'secondary small')).join('')+
         (accountActions(user).filter(a=>a!=='detail').length>4?menu(accountActions(user).filter(a=>a!=='detail').slice(4).map(a=>menuAction('account-operation',user.user_id,'data-kind="'+a+'"',a))):'')
         :'')+'</div>'+
-      '<div class="sa-grid two"><div><h3>Contratações</h3><div class="sa-list">'+
+      (user.role==='professional'?'<div class="sa-grid two"><div><h3>Contratações</h3><div class="sa-list">'+
       (contracts.length?contracts.map(c=>'<div class="sa-list-item"><strong>'+esc(c.plan||label(c.kind))+'</strong><p>'+badge(c.status,accountTone(c.status))+' · '+date(c.start_date)+' a '+(c.end_date?date(c.end_date):'Sem prazo final')+'</p><div class="sa-actions">'+
         (['confirmed','trial','exempt'].includes(c.status)?button('Suspender','account-operation','data-kind="suspend_contract" data-id="'+esc(user.user_id)+'" data-contract="'+esc(c.id)+'"','secondary small'):'')+
         (['confirmed','trial','exempt','suspended'].includes(c.status)?button('Encerrar','account-operation','data-kind="end_contract" data-id="'+esc(user.user_id)+'" data-contract="'+esc(c.id)+'"','secondary small'):'')+
@@ -429,7 +427,7 @@ const SuperadminUI = (() => {
       '</div></div><div><h3>Pagamentos da plataforma</h3><div class="sa-list">'+
       (payments.length?payments.map(p=>'<div class="sa-list-item"><strong>'+money(p.amount_cents)+'</strong><p>'+esc(label(p.kind))+' · '+date(p.paid_date)+' · '+esc(label(p.method))+'</p>'+
         (p.kind==='receipt'&&(p.product_type||'subscription')==='subscription'?button('Estornar','account-operation','data-kind="reverse" data-id="'+esc(user.user_id)+'" data-payment="'+esc(p.id)+'"','secondary small'):'')+'</div>').join(''):empty('Nenhum pagamento registrado.'))+
-      '</div></div></div>'+
+      '</div></div></div>':'')+
       (history.length?'<details class="sa-details"><summary>Histórico cadastral e administrativo ('+history.length+')</summary><div class="sa-list" style="margin-top:8px;">'+
         history.map(h=>'<div class="sa-list-item"><strong>'+date(h.created_at)+' · '+esc(label(h.action))+'</strong>'+(h.reason?'<p>'+esc(h.reason)+'</p>':'')+'</div>').join('')+
       '</div></details>':'')+
@@ -450,7 +448,7 @@ const SuperadminUI = (() => {
       '</div>':'';
     const filters=approvals?'':'<form id="sa-accounts-filter" class="sa-form-grid four">'+
       field('query','Pesquisar',view.query,'search','placeholder="Nome, e-mail, telefone ou cidade"')+
-      select('role','Tipo',[['','Todos'],['client','Cliente'],['professional','Profissional']],view.role)+
+      select('role','Tipo',[['','Todos'],['client','Cliente'],['professional','Profissional'],['superadmin','Superadmin']],view.role)+
       select('state','Estado (UF)',ufOptions,view.state)+
       field('city','Cidade',view.city,'search','placeholder="Ex.: Natal"')+
       select('account_status','Conta',[['','Todas'],['active','Ativa'],['blocked','Bloqueada'],['archived','Arquivada']],view.account_status)+
@@ -469,7 +467,7 @@ const SuperadminUI = (() => {
         '<th>Contato</th><th>Data de cadastro</th><th>Situação cadastral</th><th>Situação comercial</th><th>Ações</th></tr></thead><tbody>'+
       rows.map(user=>'<tr>'+
         '<td data-label="Profissional">'+person(user.name,[user.specialty,[user.city,user.state].filter(Boolean).join('/')].filter(Boolean).join(' · '),user.photo_url)+'</td>'+
-        (approvals?'':'<td data-label="Tipo">'+badge(user.role)+'</td>')+
+        (approvals?'':'<td data-label="Tipo">'+(user.is_superadmin?badge('superadmin','info')+(user.role==='professional'?' <small class="sa-cell-note">'+esc(label(user.role))+'</small>':''):badge(user.role))+'</td>')+
         '<td data-label="Contato"><span class="sa-contact-cell"><span>'+esc(user.email)+'</span><small class="sa-subtle">'+esc(user.phone||'')+'</small></span></td>'+
         '<td data-label="Cadastro">'+date(user.created_at)+'</td>'+
         '<td data-label="Situação cadastral">'+(user.role==='professional'
@@ -1722,9 +1720,14 @@ const SuperadminUI = (() => {
       document.documentElement.dataset.theme=next;try{localStorage.setItem('agenda_corte_theme',next);}catch(_){}return;
     }
     if(action==='logout'){
+      const host=button.closest('.sa-section')||document.querySelector('.sa-section:not([hidden])');   // o botão "Sair" do topo fica fora das seções
       await withBtnLoading(button,'Saindo…',async()=>{
-        try{await rawCall('apiAdminLogout',state.admin);}catch(_){}
-        try{await rawCall('apiLogout',state.token);}catch(_){} // revoga também a sessão da conta (não só a administrativa)
+        /* Duas revogações independentes: a administrativa (2º fator) e a da conta comum. Só se afirma "encerrada" depois que o servidor respondeu às duas.
+           Sessão já inválida (expirada/revogada) conta como encerrada; falha de rede NÃO: nada é apagado e a pessoa é avisada para tentar de novo. */
+        const done=['UNAUTHORIZED','ADMIN_SESSION_EXPIRED'],failed=[];
+        try{await rawCall('apiAdminLogout',state.admin);}catch(error){if(!done.includes(error.code))failed.push('administrativa');}
+        try{await rawCall('apiLogout',state.token);}catch(error){if(!done.includes(error.code))failed.push('da conta');}
+        if(failed.length){status(host,'Não foi possível confirmar o encerramento da sessão '+failed.join(' e da sessão ')+' no servidor. Você continua conectado neste aparelho; verifique a conexão e tente novamente.');return;}
         invalidateSession('Sessão encerrada.');
       });
       return;

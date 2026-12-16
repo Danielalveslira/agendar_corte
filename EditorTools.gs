@@ -48,7 +48,7 @@ function notificacoesHints_(diag, gap, cfg, extra) {
   if (diag.trigger && diag.trigger.status === 'duplicated') hints.push('Há mais de um gatilho do processador. Execute prepararNotificacoesEmail (remove as duplicatas).');
   if (diag.trigger && diag.trigger.status === 'unverifiable') hints.push('Não foi possível ler os gatilhos desta conta (autorização pendente). Execute prepararNotificacoesEmail e conceda as permissões.');
   if (info.environment && info.environment.production === false) hints.push('APP_ENVIRONMENT está definido como "' + info.environment.name + '": fora de produção o envio é SIMULADO (dry-run), salvo para a lista de teste. Remova a propriedade para enviar de verdade.');
-  if (cfg.enabled && !diag.link_base_configured) hints.push('Não há URL pública válida (…/exec) para os links: os itens ficam adiados. Defina NOTIFICATIONS_BASE_URL ou publique a implantação.');
+  if (cfg.enabled && !diag.link_base_configured) hints.push('Não há URL pública válida (…/exec) para os links: os itens ficam adiados. Defina APP_PUBLIC_BASE_URL (endereço público da Cloudflare) ou, no modo legado, NOTIFICATIONS_BASE_URL.');
   if (diag.paused) hints.push('O processamento está PAUSADO (NOTIFICATIONS_PAUSED). Execute retomarNotificacoes.');
   if (cfg.enabled && diag.state === 'silent') hints.push('O processador não executa há mais de 10 minutos: confira Gatilhos no editor e o histórico de execuções.');
   if (diag.quota && diag.quota.known === false) hints.push('A cota de envio não pôde ser lida: por segurança nada é enviado até que seja possível ler. Execute prepararNotificacoesEmail e conceda as permissões.');
@@ -93,7 +93,7 @@ function prepararNotificacoesEmail() {
   }
   const base = Notifications.baseUrl(), source = Notifications.baseUrlSource();
   step('url_publica', !!base, base ? 'URL pública válida para os links (origem: ' + source + (source === 'learned' ? ' — memorizada pelo superadmin; confira que é a implantação atual' : '') + ').'
-    : 'URL pública (…/exec) indisponível. Defina NOTIFICATIONS_BASE_URL com a URL /exec da implantação (nunca /dev).');
+    : 'URL pública (…/exec) indisponível. Defina APP_PUBLIC_BASE_URL com o endereço público da Cloudflare (no modo legado: NOTIFICATIONS_BASE_URL com a URL /exec da implantação, nunca /dev).');
   const quota = EmailService.quota();
   step('cota', quota.known, quota.known ? 'Cota diária restante nesta conta: ' + quota.remaining + ' (reserva para autenticação: ' + EmailService.reserve() + ').' : 'Cota ilegível: conceda a permissão de envio de e-mail quando o Google pedir.');
   const env = EmailService.environment();
@@ -144,6 +144,11 @@ function removerGatilhoNotificacoes() { editorOwnerOnly_(); return desinstalarGa
  * Limite: o Apps Script não deixa o código listar os arquivos do próprio projeto sem ampliar permissões; arquivos EXTRAS/obsoletos no editor
  * não são detectáveis aqui (compare a lista do editor com pacotes/apps-script.sha256.txt).
  */
+/** Consulta segura a Utils (pode não estar colado ainda numa instalação incompleta): sem Utils, pwaMode = false e publicBaseUrl = válido (só a presença da propriedade conta). */
+function utilsFlag_(name) {
+  try { if (typeof Utils === 'undefined') return name === 'publicBaseUrl'; return !!Utils[name](); } catch (error) { return name === 'publicBaseUrl'; }
+}
+
 function diagnosticarInstalacao() {
   editorOwnerOnly_();
   const problems = [], warnings = [], lines = [];
@@ -162,7 +167,7 @@ function diagnosticarInstalacao() {
     { name: 'AUTH_HMAC_SECRET', level: 'obrigatória', ok: has('AUTH_HMAC_SECRET') },
     { name: 'GAS_API_KEY_ID', level: 'obrigatória para a PWA', ok: has('GAS_API_KEY_ID') },
     { name: 'GAS_API_SIGNING_SECRET', level: 'obrigatória para a PWA (≥ 32 caracteres)', ok: secret.length >= 32 },
-    { name: 'APP_PUBLIC_BASE_URL', level: 'recomendada (links, TV, redirecionamentos)', ok: has('APP_PUBLIC_BASE_URL') },
+    { name: 'APP_PUBLIC_BASE_URL', level: utilsFlag_('pwaMode') ? 'obrigatória para a PWA (perfil, TV, QR Code e e-mails; https://…, sem caminho)' : 'recomendada (links, TV, redirecionamentos)', ok: has('APP_PUBLIC_BASE_URL') && utilsFlag_('publicBaseUrl') },
     { name: 'NOTIFICATIONS_BASE_URL', level: 'recomendada (links dos e-mails)', ok: has('NOTIFICATIONS_BASE_URL') },
     { name: 'EDITOR_OWNER_EMAIL', level: 'recomendada (trava das funções do editor)', ok: has('EDITOR_OWNER_EMAIL') }
   ];

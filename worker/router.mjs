@@ -37,6 +37,9 @@ function log(env, fields) {
   console.log(JSON.stringify(Object.assign({ event: 'api', env: env.APP_ENVIRONMENT || '' }, fields)));
 }
 
+/** Server-Timing (visível no DevTools e em PerformanceResourceTiming.serverTiming): tempo da chamada ao Apps Script, para separar rede/Worker de backend. Sem dados pessoais. */
+function serverTiming(started) { return { 'Server-Timing': 'upstream;desc="Apps Script";dur=' + Math.max(0, Date.now() - started) }; }
+
 function reply(status, body, rid, cookies, extraHeaders) {
   const headers = apiHeaders(Object.assign({ 'X-Request-Id': rid }, extraHeaders || {}));
   (cookies || []).forEach(value => headers.append('Set-Cookie', value));
@@ -84,13 +87,15 @@ export function createRouter(deps = {}) {
     BOOTSTRAP_KEYS.forEach(key => { const v = url.searchParams.get(key); if (v) query[key] = v.slice(0, 200); });
     const session = readSession(request, secure), csrf = await csrfState(env, session, secure);
     try {
+      const started = Date.now();
       const result = await callGateway(env, 'apiGetBootstrap', [query], rid, upstreamOptions(env, true));
+      const timing = serverTiming(started);
       if (!result.ok) {
         const code = result.error && result.error.code || 'INTERNAL_ERROR';
-        return failure(statusForCode(code), code, result.error && result.error.message || 'Falha ao abrir o aplicativo.', rid, csrf.cookies);
+        return failure(statusForCode(code), code, result.error && result.error.message || 'Falha ao abrir o aplicativo.', rid, csrf.cookies, timing);
       }
       const data = Object.assign({}, result.data, { session: await sessionInfo_(session.sid, session.asid), csrfToken: csrf.token });
-      return reply(200, { ok: true, data }, rid, csrf.cookies);
+      return reply(200, { ok: true, data }, rid, csrf.cookies, timing);
     } catch (err) {
       const f = upstreamFailure(err, rid, csrf.cookies);
       log(env, { rid, op: 'apiGetBootstrap', status: f.response.status, code: f.code, detail: f.detail });
@@ -169,7 +174,7 @@ export function createRouter(deps = {}) {
       csrfToken = await issueCsrf(env.GAS_API_SIGNING_SECRET, { sid: nextSid, asid: nextAsid });
       cookies.push(csrfCookie(csrfToken, secure));
     }
-    const extra = csrfToken ? { 'X-CSRF-Token': csrfToken } : undefined;
+    const extra = Object.assign(serverTiming(started), csrfToken ? { 'X-CSRF-Token': csrfToken } : {});
     const sessionState = sessionChanged ? await sessionInfo_(nextSid, nextAsid) : null;
     log(env, { rid, op, status: result.ok ? 200 : statusForCode(code), code, ms: Date.now() - started });
     if (result.ok) {

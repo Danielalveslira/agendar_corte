@@ -967,7 +967,9 @@
         '</div>';
       } else if (m === 'verify') {
         inner = '<form id="form-auth" class="auth-form" data-mode="verify" novalidate>' +
-          '<p class="muted">Enviamos um código de 6 dígitos para <strong>' + esc(opts.email || 'o seu e-mail') + '</strong>. Digite-o para concluir o cadastro.</p>' +
+          (opts.from === 'login'
+            ? '<p class="muted">O cadastro de <strong>' + esc(opts.email || 'este e-mail') + '</strong> ainda não foi confirmado. Digite o código de 6 dígitos do e-mail que enviamos quando você se cadastrou, ou toque em “Reenviar código” para receber um novo.</p>'
+            : '<p class="muted">Enviamos um código de 6 dígitos para <strong>' + esc(opts.email || 'o seu e-mail') + '</strong>. Digite-o para concluir o cadastro.</p>') +
           '<input type="hidden" name="email" value="' + esc(opts.email || '') + '">' +
           '<div class="field"><label for="ver-code">Código de 6 dígitos</label>' +
             '<input class="input" type="text" id="ver-code" name="code" maxlength="6" inputmode="numeric" autocomplete="one-time-code" required></div>' +

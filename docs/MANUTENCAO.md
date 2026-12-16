@@ -110,7 +110,8 @@ Local: Apps Script, Configurações do projeto, Propriedades do script. **Este d
 | `GAS_API_KEY_ID` | Obrigatória para a PWA | Identificador curto da chave do gateway (`kid`); igual ao segredo de mesmo nome no Worker |
 | `GAS_API_SIGNING_SECRET` | Obrigatória para a PWA (32 caracteres ou mais) | Segredo de assinatura HMAC do gateway; igual ao do Worker. Sem chave válida, o `doPost` recusa tudo |
 | `GAS_API_KEY_ID_PREVIOUS`, `GAS_API_SIGNING_SECRET_PREVIOUS` | Temporárias | Chave anterior, só durante a rotação (seção 6) |
-| `APP_PUBLIC_BASE_URL` | Recomendada | URL pública do Worker (`https`, sem usuário e senha, sem `?` nem `#`) usada em links de e-mail, TV e redirecionamentos |
+| `APP_PUBLIC_BASE_URL` | **Obrigatória em modo PWA** | Origem pública do Worker (`https`, sem usuário e senha, sem `?` nem `#`) usada em links de e-mail, perfil, TV, QR e redirecionamentos. Sem ela, em modo PWA, nenhum link é criado |
+| `PUBLIC_LINKS` | Opcional | `legacy` = reversão total (links voltam ao Web App). Normalmente ausente |
 | `NOTIFICATIONS_BASE_URL` | Recomendada até a migração | URL `/exec` da implantação (nunca `/dev`) para os links dos e-mails gerados por gatilho. **Ignorada quando `APP_PUBLIC_BASE_URL` existe** (esta vence: os links seguem a Cloudflare); depois da migração pode ser apagada |
 | `EDITOR_OWNER_EMAIL` | Recomendada | Fixa o e-mail do proprietário e reforça a trava das funções do editor. Se for definida com outro e-mail, até o proprietário é recusado (falha segura) |
 | `APP_ENVIRONMENT` | Não deve existir em produção (ou `producao`) | Qualquer outro valor torna o envio de e-mails simulado e faz o gateway recusar o Worker de produção (`WRONG_ENVIRONMENT`) |

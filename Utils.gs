@@ -155,16 +155,40 @@ const Utils = (function () {
     return m ? raw.replace(/\/+$/, '') + '/' : '';
   }
 
-  /** Base dos links gerados pelo sistema: a URL pública configurada (PWA) ou, na falta dela, a do Web App do Apps Script. */
+  /**
+   * Modo PWA: o gateway assinado do Worker está configurado (chave e segredo). Nele a interface pública é a Cloudflare, nunca o Apps Script.
+   * Reversão total para o sistema antigo (docs/ROLLBACK.md): PUBLIC_LINKS = legacy desliga este modo e os links voltam ao endereço do Web App.
+   */
+  function pwaMode() {
+    try {
+      if (String(PropertiesService.getScriptProperties().getProperty('PUBLIC_LINKS') || '').trim().toLowerCase() === 'legacy') return false;
+      return typeof ApiGateway !== 'undefined' && ApiGateway.configured();
+    } catch (_) { return false; }
+  }
+
+  /**
+   * Base ÚNICA dos links públicos (perfil, TV, QR, e-mails): APP_PUBLIC_BASE_URL. Em modo PWA ela é obrigatória: sem ela devolve '' e NENHUM link é
+   * criado (em vez de apontar em silêncio para script.google.com); o diagnóstico do editor acusa a propriedade ausente. Só quando o gateway não está
+   * configurado (versão legada dentro do Apps Script) cai no endereço do Web App, como sempre foi.
+   */
   function appBaseUrl() {
     const configured = publicBaseUrl();
     if (configured) return configured;
+    if (pwaMode()) return '';
     try { return ScriptApp.getService().getUrl() || ''; } catch (_) { return ''; }
   }
 
+  /** Perfil público de agendamento: <base>?p=<slug>. '' quando não há base confiável. */
   function buildPublicUrl(slug) {
     const base = appBaseUrl();
-    return (base || '') + '?p=' + encodeURIComponent(slug);
+    return base ? base + '?p=' + encodeURIComponent(slug) : '';
+  }
+
+  /** Modo TV: <base>tv/?p=<slug> na Cloudflare (a chave vai só no fragmento, acrescentada por quem a emite). No Apps Script legado: ?p=<slug>&page=tv. */
+  function buildTvUrl(slug) {
+    const base = appBaseUrl();
+    if (!base) return '';
+    return publicBaseUrl() ? base + 'tv/?p=' + encodeURIComponent(slug) : base + '?p=' + encodeURIComponent(slug) + '&page=tv';
   }
 
   function bytesToHex(bytes) {
@@ -214,6 +238,8 @@ const Utils = (function () {
     slugify: slugify,
     cleanPhone: cleanPhone,
     buildPublicUrl: buildPublicUrl,
+    buildTvUrl: buildTvUrl,
+    pwaMode: pwaMode,
     publicBaseUrl: publicBaseUrl,
     appBaseUrl: appBaseUrl,
     bytesToHex: bytesToHex,

@@ -176,7 +176,7 @@ Operação e diagnóstico completos: `docs/CONFIGURACAO_NOTIFICACOES.md`.
 * **Envio real só autorizado.** Em produção (sem `APP_ENVIRONMENT`) o módulo ativado envia de verdade; fora de produção o envio é **simulado (dry-run)**, salvo `NOTIFICATIONS_REAL_SEND_AUTHORIZED=true` **e** destinatário na lista de caixas de teste (`NOTIFICATIONS_TEST_ALLOWLIST`, máx. 20). Em produção, **não** defina `APP_ENVIRONMENT`, `NOTIFICATIONS_REAL_SEND_AUTHORIZED` nem `NOTIFICATIONS_TEST_ALLOWLIST`. Testes de e-mail real dependem de autorização específica do proprietário.
 * **Sem retroativo.** Ativar vale para frente; nada acumulado é reenviado ao corrigir problema. Itens `failed`/`uncertain` só são reprocessados um a um, por superadmin, com decisão explícita.
 * Reservas: o processador nunca consome os últimos 30 envios do dia (ficam para código de cadastro e recuperação de senha); cota ilegível = nada é enviado; e-mail de cliente não verificado = item suprimido.
-* Links usam `APP_PUBLIC_BASE_URL` (vence) ou, antes da migração, `NOTIFICATIONS_BASE_URL`, válidos (`https`, sem credenciais); endereço de teste `/dev` nunca vira link.
+* Links usam `APP_PUBLIC_BASE_URL` (vence; obrigatória em modo PWA, onde a ausência dela **bloqueia** o link em vez de apontar para o Apps Script) ou, no modo legado, `NOTIFICATIONS_BASE_URL`, válidos (`https`, sem credenciais); endereço de teste `/dev` nunca vira link. No navegador, `AgendaLinks` reconstrói todo link público/TV sobre a origem atual, validando slug e chave (sem open redirect); a chave da TV só viaja no fragmento (`#tv=`) e o QR é sempre o perfil público, sem chave.
 * Pausa de emergência: `pausarNotificacoes` / `removerGatilhoNotificacoes` (reversíveis, nada é apagado).
 
 ## 10. Acesso legado (`LEGACY_WEB_ACCESS`)

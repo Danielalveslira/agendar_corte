@@ -4,7 +4,7 @@
   'use strict';
   var STORE = 'agenda_pwa', DISMISS_MS = 30 * 24 * 3600 * 1000, SHOW_AFTER_MS = 6000, UPDATE_CHECK_MS = 3600 * 1000;
   var ua = navigator.userAgent || '';
-  var deferred = null, card = null, updateBox = null, offlineBox = null, waiting = null, reloadRequested = false, busyCheck = null, lastUpdateCheck = 0;
+  var deferred = null, installedNow = false, cardTries = 0, card = null, updateBox = null, offlineBox = null, waiting = null, reloadRequested = false, busyCheck = null, lastUpdateCheck = 0;
 
   function standalone() {
     return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true;
@@ -19,7 +19,9 @@
   function button(label, cls, handler) { var b = el('button', cls, label); b.type = 'button'; b.addEventListener('click', handler); return b; }
 
   /* ---------- instalação ---------- */
-  function installed() { return standalone() || !!read().installedAt; }
+  /* "Instalado" = rodando como aplicativo (standalone) ou instalado nesta sessão (appinstalled). Uma preferência gravada de outra ocasião NÃO prova nada:
+     o app pode ter sido desinstalado. E, se o navegador oferece beforeinstallprompt, é porque o app NÃO está instalado. */
+  function installed() { return standalone() || installedNow; }
   function dismissedRecently() { var at = Number(read().dismissedAt) || 0; return at && Date.now() - at < DISMISS_MS; }
   function canPrompt() { return !!deferred; }
   function removeCard() { if (card && card.parentNode) card.parentNode.removeChild(card); card = null; }
@@ -28,6 +30,8 @@
     if (card || installed() || dismissedRecently()) return;
     var ios = platform() === 'ios';
     if (!deferred && !ios) return;   // sem convite nativo e fora do iOS: só a entrada permanente do menu
+    /* Convite contextual e discreto: nunca sobre modal, login, agendamento, pagamento ou formulário em edição. Tenta de novo adiante (poucas vezes). */
+    if (busy()) { if (++cardTries <= 6) setTimeout(showCard, 20000); return; }
     card = el('aside', 'pwa-card');
     card.setAttribute('role', 'region'); card.setAttribute('aria-label', 'Instalar aplicativo');
     card.appendChild(el('strong', '', 'Instale nosso aplicativo'));
@@ -76,10 +80,11 @@
   }
 
   window.addEventListener('beforeinstallprompt', function (event) {
-    event.preventDefault(); deferred = event;
+    event.preventDefault(); deferred = event; installedNow = false;
+    if (read().installedAt) write({ installedAt: 0 });   // o navegador só oferece instalar quando NÃO está instalado: a marca antiga era de um app já desinstalado
     setTimeout(showCard, SHOW_AFTER_MS);
   });
-  window.addEventListener('appinstalled', function () { deferred = null; write({ installedAt: Date.now() }); removeCard(); });
+  window.addEventListener('appinstalled', function () { deferred = null; installedNow = true; write({ installedAt: Date.now() }); removeCard(); });
 
   /* ---------- atualização ---------- */
   function busy() {

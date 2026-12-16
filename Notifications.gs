@@ -192,6 +192,7 @@ const Notifications = (() => {
   function baseUrl() {
     const configured = Utils.publicBaseUrl();   // APP_PUBLIC_BASE_URL: URL central da PWA (já validada: https, sem credenciais). Vence a explícita: após a migração todo link vai para a Cloudflare.
     if (configured) return configured;
+    if (Utils.pwaMode()) return '';   // PWA: link de e-mail nunca aponta ao Apps Script. Sem APP_PUBLIC_BASE_URL os itens ficam adiados (LINK_BASE_UNAVAILABLE) até ela ser definida.
     let raw = String(props_().getProperty('NOTIFICATIONS_BASE_URL') || '').trim();
     if (!raw) {
       try { raw = String(ScriptApp.getService().getUrl() || '').trim(); } catch (_) { raw = ''; }
@@ -203,6 +204,7 @@ const Notifications = (() => {
   /** Origem da URL usada nos links (diagnóstico): explicit | central | live | learned | none. */
   function baseUrlSource_() {
     if (Utils.publicBaseUrl()) return 'central';
+    if (Utils.pwaMode()) return 'none';
     if (String(props_().getProperty('NOTIFICATIONS_BASE_URL') || '').trim()) return validBase_(String(props_().getProperty('NOTIFICATIONS_BASE_URL')).trim()) ? 'explicit' : 'none';
     let live = '';
     try { live = String(ScriptApp.getService().getUrl() || '').trim(); } catch (_) { live = ''; }

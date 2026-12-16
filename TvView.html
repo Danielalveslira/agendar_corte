@@ -274,7 +274,7 @@
         renderFree(d, dv.free, !!disp.free && d.state.kind !== 'closed'); // fechado: o card "horário atual" já explica o motivo
         r.chip.hidden = false; r.chip.setAttribute('data-k', dv.chip.k); setText(r.chip, dv.chip.t);
       }
-      renderQr(d.public_url, disp.qr !== false);
+      renderQr(root.AgendaLinks ? root.AgendaLinks.profile((root.__TV__ && root.__TV__.slug) || '', d.public_url) : d.public_url, disp.qr !== false);
       renderMessage(model.message || null);
       r.main.setAttribute('data-hidden', hide ? '1' : '0');
       setColumns();

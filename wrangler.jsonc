@@ -1,9 +1,9 @@
 {
-  // Worker "agenda-de-cortes": gateway da API (BFF) + arquivos estáticos da PWA (Workers Static Assets). Plano gratuito, URL workers.dev.
+  // Worker "agendar-corte": gateway da API (BFF) + arquivos estáticos da PWA (Workers Static Assets). Plano gratuito, URL workers.dev.
   // Os VALORES dos segredos NÃO ficam aqui: ficam num arquivo privado FORA do projeto (npm run segredos) e vão junto da primeira publicação com `wrangler deploy --secrets-file` (docs/GUIA_PUBLICACAO_PRODUCAO.md). Não use `wrangler secret put`.
   // Abaixo só os NOMES obrigatórios: o `wrangler deploy` (inclusive o da Cloudflare Workers Builds) recusa publicar se algum faltar no Worker, e nas publicações seguintes os valores já gravados são mantidos.
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "agenda-de-cortes",
+  "name": "agendar-corte",
   "account_id": "733c31e5582c7e0ac268943d2c5a7a5b",
   "main": "worker/index.mjs",
   "compatibility_date": "2026-12-01",
@@ -17,7 +17,7 @@
     "run_worker_first": ["/api", "/api/*"]
   },
   "secrets": { "required": ["GAS_API_URL", "GAS_API_KEY_ID", "GAS_API_SIGNING_SECRET"] },
-  // Logs: desligado por padrão (sem custo/cota a acompanhar). Diagnóstico em tempo real: npx wrangler tail agenda-de-cortes.
+  // Logs: desligado por padrão (sem custo/cota a acompanhar). Diagnóstico em tempo real: npx wrangler tail agendar-corte.
   "observability": { "enabled": false },
   "vars": {
     "APP_ENVIRONMENT": "producao",
