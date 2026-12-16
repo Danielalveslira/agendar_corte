@@ -23,7 +23,7 @@ const model = (w, type) => T(w).sampleModel(type);
 
 test('E01 todos os tipos usam a MESMA estrutura institucional, com texto simples e sem recursos proibidos', () => {
   const w = world();
-  assert.equal(T(w).TYPES.length, 15);
+  assert.equal(T(w).TYPES.length, 17);
   for (const type of T(w).TYPES) {
     const out = T(w).render(type, model(w, type));
     assert.match(out.html, /^<!DOCTYPE html>/, type);
@@ -263,7 +263,7 @@ test('E18 relatório de lacunas: somente leitura, sem dados pessoais, sem criar 
 test('E19 e-mail de teste e prévia: dados fictícios, só para a própria conta admin, todos os modelos pré-visualizáveis sem gerar código real', () => {
   const w = world();
   const overview = w.api.Notifications.overview('adm', 'reauth');
-  assert.equal(overview.preview_events.length, 15);
+  assert.equal(overview.preview_events.length, 17);
   for (const item of overview.preview_events) {
     const p = w.api.Notifications.preview('adm', 'reauth', item.key);
     assert.equal(p.example, true); assert.ok(p.html.includes('EXEMPLO com dados fictícios'));

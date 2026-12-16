@@ -29,7 +29,7 @@ test('C12 the v25 migration creates only the three announcement sheets, preserve
   for (let i = 0; i < 3; i++) world.w.DB.ensureInitialized(true);
   assert.equal(snapshot(world), afterFirst, 'consecutive runs are a no-op (no duplicated headers or rows)');
   assert.equal(world.w.DB.verifySchemaIntegrity().valid, true);
-  assert.equal(world.w.AppCache.keys.dbInit(), 'db_init_v27', 'the init version was bumped so deployed workbooks re-verify');
+  assert.equal(world.w.AppCache.keys.dbInit(), 'db_init_v28', 'the init version was bumped so deployed workbooks re-verify');
 });
 
 test('C12 existing announcement data, extra columns and column order survive re-initialization', () => {

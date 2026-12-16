@@ -38,11 +38,12 @@ function createNotificationsWorld(options = {}) {
     newTrigger: handler => ({ timeBased: () => ({ everyMinutes: minutes => ({ create: () => { triggers.push(handler); triggers.everyMinutes = minutes; } }), everyDays: () => ({ atHour: () => ({ inTimezone: () => ({ create: () => triggers.push(handler) }) }) }) }) })
   };
   const capture = { info: (...a) => logs.push(a.join(' ')), warn: (...a) => logs.push(a.join(' ')), error: (...a) => logs.push(a.join(' ')), debug() {} };
-  const h = createHarness({ files: FILES.concat(opts.commerce ? ['AiOperations.gs', 'OperationalIntegrity.gs', 'PlatformDiagnostics.gs', 'PlatformCommerce.gs', 'PlatformAdmin.gs', 'AppointmentLifecycle.gs'] : []), globals: { Date: FakeDate, MailApp, ScriptApp, console: capture, Logger: { log() {} },
+  const h = createHarness({ files: FILES.concat(opts.extraFiles || [], opts.commerce ? ['AiOperations.gs', 'OperationalIntegrity.gs', 'PlatformDiagnostics.gs', 'PlatformCommerce.gs', 'PlatformAdmin.gs', 'AppointmentLifecycle.gs'] : []), globals: { Date: FakeDate, MailApp, ScriptApp, console: capture, Logger: { log() {} },
     /* Identidade do editor: o proprietário (ativo = efetivo). `opts.activeUser` simula visitante ('' = anônimo ou outro e-mail). */
     Session: { getActiveUser: () => ({ getEmail: () => (opts.activeUser === undefined ? 'dono@example.test' : opts.activeUser) }), getEffectiveUser: () => ({ getEmail: () => 'dono@example.test' }) } } });
   h.run('this.api = {DB, Utils, AppCache, Availability, Appointments, Reviews, Security, Users, EmailService, EmailTemplates, NotificationQueue, Notifications, PlatformMaintenance: typeof platformDailyMaintenance_, ' +
     'PlatformCommerce: typeof PlatformCommerce === "undefined" ? undefined : PlatformCommerce, PlatformAdmin: typeof PlatformAdmin === "undefined" ? undefined : PlatformAdmin, CommercialPolicy, processarNotificacoesEmail_, instalarGatilhoNotificacoesEmail_, desinstalarGatilhoNotificacoesEmail_, pausarNotificacoesEmail_, retomarNotificacoesEmail_, prepararNotificacoesEmail, diagnosticarNotificacoesEmail, notificacoesHints_, pausarNotificacoes, retomarNotificacoes, removerGatilhoNotificacoes, diagnosticarInstalacao, instalarGatilhosAgenda, auditarGatilhosAgenda, inventariarConfiguracao, editorOwnerOnly_, reconciliarComentariosAntigosSimular, reconciliarComentariosAntigosAplicar, reverterReconciliacaoComentariosSimular, reverterReconciliacaoComentariosAplicar};');
+  if (opts.extraApi) h.run('Object.assign(this.api, {' + opts.extraApi + '});');
   const api = h.context.api;
   api.DB.ensureInitialized(true);
   const { DB, Utils } = api;
