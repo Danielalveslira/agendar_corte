@@ -84,7 +84,7 @@ Regras do mapa:
 | Transporte | `Transport.html` → `window.AgendaTransport` | Único ponto de saída para o backend (nenhum outro arquivo chama `google.script.run`). Modo `gas` ou `http`, escolhido por `window.__AGENDA_CONFIG__.transport`. |
 | Carregador | `frontend/loader.js` (um por página) | Faz o bootstrap por API (no lugar dos dados que o `doGet` injetava), carrega os scripts em ordem e redireciona URLs antigas (`?page=superadmin` → `/superadmin/`; `?page=tv` → `/tv/?p=<slug>#tv=<chave>`). |
 | PWA | `frontend/pwa.js`, `pwa.css`, `sw.js`, `manifest.webmanifest`, `offline.*` | Instalação, atualização, offline. |
-| Carga sob demanda | `AgendaLazy.ensure('pro')` | Baixa o pacote do profissional (ProPanel, Analytic, ProfileUI, TvQr, TvView) só quando um profissional abre o painel. Clientes e visitantes nunca o baixam. |
+| Carga sob demanda | `AgendaLazy.ensure(nome)` (JS e CSS) | Pacotes baixados só quando a tela aparece: `pro` (StylesPro, TvStyles, Analytic, ProfileUI, TvQr, TvView, ProPanel, ProController; só profissional), `account` (StylesAccount, ComponentsAccount: cadastro, recuperação, verificação, dados e avaliações do cliente), `public` (StylesPublic, ComponentsPublic: perfil público e página de avaliações), `assistant` (StylesAssistant, ComponentsAssistant) e `md` (analisador Markdown). Visitantes e clientes nunca baixam `pro`. |
 | TV | `/tv/` | Página independente e leve; não carrega o pacote principal. |
 
 ---
@@ -254,7 +254,9 @@ Operações administrativas (nome `apiAdmin*`, 36 no total, distribuídas entre 
 
 `scripts/build.mjs` transforma os templates do Apps Script em páginas estáticas: extrai `<style>`/`<script>` inline para `/assets/<nome>.<hash>.js|css`, gera um loader por página, `manifest.webmanifest`, ícones, página offline, `sw.js` (com `BUILD_ID` e lista de pré-cache) e `_headers`. O CSP não usa `unsafe-inline` para scripts; estilo inline só como atributo (`style-src-attr`). O relatório do build vai para `dist-meta/` (fora do que é publicado).
 
-O Markdown (`MarkdownVendor`) é um *chunk* preguiçoso (`chunks.md`, marcado `client-md`): não entra no pré-cache nem na lista de scripts do carregador; `AgendaLazy.ensure('md')` o baixa quando o assistente ou o painel precisa. Até lá o texto aparece escapado e simples. `node scripts/medir-pacote.mjs` imprime bruto/gzip/brotli por grupo (ver `docs/MELHORIAS_MOBILE.md`).
+Os pacotes sob demanda são `LAZY_CHUNKS` em `scripts/build.mjs` (`pro`, `md`, `account`, `public`, `assistant`): cada um vira uma lista de URLs com hash em `__AGENDA_CONFIG__.chunks`, marcada `client-<nome>` no manifesto, fora do pré-cache e da lista de scripts do carregador; o build falha se um pacote ficar vazio. `AgendaLazy.ensure(nome)` carrega `.css` como `<link>` e `.js` como `<script async=false>`; a falha rejeita e libera nova tentativa. No Apps Script (legado) tudo já vem na página.
+
+Camadas do cliente: `Scripts.html` (núcleo: estado, navegação, agendamento, login, ponte para o painel) → `Components.html` (núcleo de telas + registro `UI.register`/`lazyCall`) → módulos de tela `ComponentsAccount/Public/Assistant.html` (registram suas funções em `UI`; enquanto não chegam aparece "Carregando…", com "Tentar novamente" se falhar) → `ProController.html` (controlador do painel; o núcleo o liga em `ensurePro()` e usa pontes inertes até lá). Não há mais abertura animada (`Intro.html` removido). O Markdown (`MarkdownVendor`) só é baixado quando um texto formatado precisa dele: texto corrido (sem listas, links, ênfase) sai idêntico sem o analisador (`plainText` em `MarkdownRenderer.html`, comparado ao analisador por teste); até lá o texto aparece escapado e simples. `node scripts/medir-pacote.mjs` imprime bruto/gzip/brotli por grupo (ver `docs/MELHORIAS_MOBILE.md`).
 
 **`_headers` dos estáticos**
 

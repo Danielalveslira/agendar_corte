@@ -59,9 +59,9 @@ Chrome/Edge headless via Playwright, com backend simulado (o Apps Script entra c
 
 | Tema | Arquivos (padrão de nome) |
 |---|---|
-| PWA e infraestrutura do navegador | `pwa` (manifest, ícones, headers, CSP sem violações, Service Worker, offline, instalação, aviso de atualização, kill switch, CSRF, sessão adulterada, multi-aba, o pacote do painel só baixa ao abrir o painel), `intro` (abertura sem apresentação: nada cobre a tela, interação imediata) |
-| Autenticação e cliente | `auth`, `auth-redesign` (login, cadastro em 2 etapas, recuperação em 3 etapas, 320–430 px, claro/escuro), `client-mobile`, `home-quick-booking` (reserva rápida na Início, 2 toques, rascunho após login), `markdown-lazy`, `chat`, `reviews-redesign` |
-| Desempenho móvel | `mobile-performance` (CLS, troca de aba, chamadas até a Início; LCP/INP só registrados, ver `docs/MELHORIAS_MOBILE.md`) |
+| PWA e infraestrutura do navegador | `pwa` (manifest, ícones, headers, CSP sem violações, Service Worker, offline, instalação, aviso de atualização, kill switch, CSRF, sessão adulterada, multi-aba, o pacote do painel só baixa ao abrir o painel), `intro` (abertura sem apresentação: nada cobre a tela, interação imediata), `lazy-modules` (LM1–LM5: a Início não baixa módulos secundários nem o painel; módulo baixado uma vez; falha e nova tentativa; cadastro só baixa a conta ao abrir) |
+| Autenticação e cliente | `auth`, `auth-redesign` (login, cadastro em 2 etapas, recuperação em 3 etapas, 320–430 px, claro/escuro), `client-mobile`, `home-quick-booking` (reserva rápida na Início, 2 toques, rascunho após login, login com uma só consulta privada, RS1 troca rápida de dia descarta resposta antiga, RS2 troca de conta sem dados anteriores, RS3 backend antigo sem `apiGetSessionBoot`), `markdown-lazy`, `chat`, `reviews-redesign` |
+| Desempenho móvel | `mobile-performance` (visitante abre só com `bootstrap`; LCP da carga ≤ 2,5 s sem estrangular; CLS; troca de aba: mediana, JS síncrono e pior caso; INP só registrado; ver `docs/MELHORIAS_MOBILE.md`) |
 | Painel profissional | `professional-panel`, `panel-refresh`, `pro-reviews-dashboard`, `analytics`, `home-and-tv-settings`, `activation-center`, `commercial-onboarding` |
 | Superadmin | `superadmin-layout`, `superadmin-modals`, `superadmin-offer`, `notifications-superadmin` |
 | Modo TV | `tv`, `tv-link`, `tv-rollback` |
