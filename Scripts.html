@@ -1977,7 +1977,7 @@
   /* Pacote profissional (ProPanel, Analytic, ProfileUI, TvQr, TvView): na PWA só é baixado quando um profissional abre o painel;
      clientes e visitantes nunca o carregam. No Apps Script (legado) já está na página e isto resolve na hora. */
   async function ensurePro() {
-    if(window.AgendaLazy)await window.AgendaLazy.ensure('pro');
+    if(window.AgendaLazy)await Promise.all([window.AgendaLazy.ensure('pro'),window.AgendaLazy.ensure('md').catch(()=>{})]);
     if(!TV_FLAG_NAMES.length&&typeof ProUI!=='undefined')TV_FLAG_NAMES=ProUI.TV_FLAGS.map(f=>f[0]);
   }
   async function loadAdmin() {
@@ -3183,6 +3183,10 @@
       if(state.view==='client'&&state.clientTab==='home'&&!state.modal)render();
       if(online)refreshOnReturn();
     };
+    // O analisador Markdown chegou: redesenha só o que estava como texto simples (chat do assistente e painéis já abertos).
+    document.addEventListener('agenda:markdown-ready',()=>{
+      if(state.view==='client'&&state.clientTab==='assistant'){chatRenderedMessages=[];refreshChatDom();}
+    });
     window.addEventListener('offline',()=>setOnline(false));
     window.addEventListener('online',()=>setOnline(true));
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshOnReturn();});

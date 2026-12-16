@@ -57,8 +57,20 @@ const MarkdownRenderer = (() => {
         }
       }).join('');
     }
+    // Na PWA o analisador Markdown (≈48 KB) só é baixado quando um texto formatado precisa dele: até lá (ou se o download
+    // falhar) o texto aparece como texto simples e seguro, e a tela é redesenhada quando o analisador chega.
+    if (!parserReady()) {ensureParser();return '<div class="markdown-body markdown-plain">'+escape(source)+'</div>';}
     try {return '<div class="markdown-body">'+tokens(marked.lexer(source,{gfm:true,breaks:true}))+'</div>';}
     catch (_) {return '<div class="markdown-body markdown-plain">'+escape(source)+'</div>';}
+  }
+  const parserReady = () => typeof marked !== 'undefined' && !!marked && typeof marked.lexer === 'function';
+  let parserLoad = null, parserFailedAt = 0;
+  function ensureParser() {
+    if (parserLoad || typeof window === 'undefined' || !window.AgendaLazy || Date.now() - parserFailedAt < 30000) return;
+    parserLoad = window.AgendaLazy.ensure('md').then(
+      () => {parserLoad = null; if (!parserReady()) {parserFailedAt = Date.now(); return;}   // pacote "carregado" sem analisador: não redesenha em laço
+        try {document.dispatchEvent(new Event('agenda:markdown-ready'));} catch (_) {}},
+      () => {parserLoad = null; parserFailedAt = Date.now();});
   }
   return {render, safeImageUrl, safeLink};
 })();

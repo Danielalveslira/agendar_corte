@@ -438,3 +438,25 @@ test('P16 instalação: marca antiga de "instalado" não impede reinstalar; conv
   assert.equal(await s.page.evaluate(() => AgendaPwa.installed()), true);
   await s.close();
 });
+
+const MD_CHUNK = /\/assets\/MarkdownVendor\.[0-9a-f]+\.js$/;
+test('P17 Markdown sob demanda: a Início não baixa o analisador; o assistente o baixa uma vez e o texto formatado aparece', { skip }, async () => {
+  const e = await env(); const s = await session(e, { serviceWorkers: 'block' });
+  const requested = [];
+  s.page.on('request', req => { if (MD_CHUNK.test(new URL(req.url()).pathname)) requested.push(new URL(req.url()).pathname); });
+  await ready(s.page, e.url);
+  assert.equal(await s.page.evaluate(() => typeof marked), 'undefined', 'o analisador Markdown não faz parte do carregamento inicial');
+  assert.deepEqual(requested, [], 'a Início não pede o analisador');
+  assert.equal(await s.page.evaluate(() => typeof MarkdownRenderer.render), 'function', 'o renderizador seguro (pequeno) continua disponível');
+  // texto formatado sem o analisador: texto simples seguro, sem executar nada
+  const plain = await s.page.evaluate(() => MarkdownRenderer.render('**oi** <img src=x onerror=window.__x=1>'));
+  assert.match(plain, /markdown-plain/);
+  assert.equal(plain.includes('<img'), false);
+  await s.page.waitForFunction(() => typeof marked !== 'undefined', null, { timeout: 15000 });   // o próprio render pediu o pacote
+  assert.equal(requested.length, 1, 'baixado uma única vez');
+  const formatted = await s.page.evaluate(() => MarkdownRenderer.render('**forte**'));
+  assert.match(formatted, /<strong>forte<\/strong>/);
+  assert.equal(await s.page.evaluate(() => window.__x), undefined);
+  assert.deepEqual(s.problems.filter(p => !/Failed to load resource|net::ERR_FAILED/.test(p)), []);
+  await s.close();
+});
