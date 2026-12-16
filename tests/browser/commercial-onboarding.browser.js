@@ -43,6 +43,16 @@ async function openRegister(app, role) {
   await app.page.waitForSelector('#form-auth[data-mode="register"]');
   if (role === 'professional') await app.page.click('[data-action="select-register-role"][data-role="professional"]');
 }
+/** O cadastro tem duas etapas curtas (sem RPC entre elas): preenche a primeira e avança para ver perfil profissional, oferta e senha. */
+async function goToRegisterStep2(app) {
+  const {page} = app;
+  await page.fill('#reg-name', 'Maria Clara Silva');
+  await page.fill('#reg-email', 'maria@example.com');
+  await page.fill('#reg-phone', '84999990000');
+  await page.fill('#reg-birth', '1990-05-10');
+  await page.click('[data-action="register-next"]');
+  await page.waitForSelector('#form-auth[data-step="2"]');
+}
 async function openSignup({width = 390, offer = OFFER, rpc} = {}) {
   return open({template: 'Index', variables: {bootJson: JSON.stringify(publicBoot())}, viewport: {width, height: 900}, touch: width < 768,
     rpc: async (name, args) => { if (name === 'apiGetCommercialOffer') return typeof offer === 'function' ? offer() : ok(offer); if (rpc) { const r = await rpc(name, args); if (r !== undefined) return r; } return ok(null); }});
@@ -88,6 +98,7 @@ test('cadastro: preços incompletos não exibem valor nem cobrança; falha da co
   let app = await openSignup({offer: {valid: false}});
   try {
     await openRegister(app, 'professional');
+    await goToRegisterStep2(app);
     await app.page.waitForFunction(() => /sendo definidas/.test(document.querySelector('#reg-offer')?.textContent || ''));
     assert.doesNotMatch(await app.page.innerText('#reg-offer'), /R\$/);
   } finally { await app.close(); }
@@ -95,6 +106,7 @@ test('cadastro: preços incompletos não exibem valor nem cobrança; falha da co
   app = await openSignup({offer: () => (++attempt === 1 ? fail('SERVER_ERROR', 'falhou') : ok(OFFER))});
   try {
     await openRegister(app, 'professional');
+    await goToRegisterStep2(app);
     await app.page.waitForSelector('#reg-offer [data-action="offer-retry"]');
     assert.equal(await app.page.locator('#form-auth button[type="submit"]').isEnabled(), true, 'o cadastro continua possível');
     await app.page.click('#reg-offer [data-action="offer-retry"]');

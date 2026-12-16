@@ -917,7 +917,7 @@
           '<button type="button" class="password-toggle" data-action="toggle-password" data-target="' + esc(inputId) + '" ' +
             'aria-pressed="false" aria-label="Mostrar senha">Mostrar</button>' +
         '</div>' +
-        '<small class="field-hint" data-password-hint>Mínimo de 10 caracteres</small></div>';
+        '<small class="field-hint" data-password-hint>Use de 10 a 100 caracteres</small></div>';
     }
 
     /** Condições comerciais antes do cadastro: só o que o servidor devolve (nada fixo aqui); oferta disponível ≠ benefício concedido. */
@@ -941,36 +941,38 @@
       const today = opts.today || new Date().toISOString().slice(0, 10);
       const role = opts.role === 'professional' ? 'professional' : 'client';
       const isPro = role === 'professional';
-      const title = m === 'register' ? 'Criar conta' : m === 'recover' ? 'Recuperar senha' : m === 'verify' ? 'Confirmar e-mail' : 'Entrar';
+      const title = m === 'register' ? 'Criar minha conta' : m === 'recover' ? 'Recuperar senha' : m === 'verify' ? 'Confirmar e-mail' : 'Acesse sua conta';
       let inner = '';
 
       if (m === 'register') {
-        inner = '<form id="form-auth" class="auth-form auth-register-form" data-mode="register" data-role="' + role + '" novalidate>' +
+        inner = '<form id="form-auth" class="auth-form auth-register-form" data-mode="register" data-role="' + role + '" data-step="1" novalidate>' +
           '<input type="hidden" name="role" value="' + role + '">' +
-          '<div class="role-selector" role="radiogroup" aria-label="Escolha o tipo de conta">' +
+          '<p class="auth-step-label" id="reg-step-label" aria-live="polite" data-reg-step="1">Etapa 1 de 2 · Seus dados</p>' +
+          '<p class="auth-step-label" data-reg-step="2" aria-live="polite">Etapa 2 de 2 · ' + (isPro ? 'Perfil profissional e senha' : 'Localização e senha') + '</p>' +
+          '<div class="role-selector" data-reg-step="1" role="radiogroup" aria-label="Escolha o tipo de conta">' +
             '<button type="button" role="radio" class="role-card' + (!isPro ? ' is-selected' : '') + '" ' +
               'data-action="select-register-role" data-role="client" aria-checked="' + (!isPro) + '">' +
-              '<span class="role-card-head"><span class="role-radio-dot" aria-hidden="true"></span><strong>Cliente</strong></span>' +
+              '<span class="role-card-head"><span class="role-radio-dot" aria-hidden="true"></span><strong>Sou cliente</strong></span>' +
               '<span class="role-card-desc">Quero encontrar profissionais e agendar atendimentos</span>' +
             '</button>' +
             '<button type="button" role="radio" class="role-card' + (isPro ? ' is-selected' : '') + '" ' +
               'data-action="select-register-role" data-role="professional" aria-checked="' + isPro + '">' +
-              '<span class="role-card-head"><span class="role-radio-dot" aria-hidden="true"></span><strong>Profissional</strong></span>' +
+              '<span class="role-card-head"><span class="role-radio-dot" aria-hidden="true"></span><strong>Sou profissional</strong></span>' +
               '<span class="role-card-desc">Quero divulgar meus serviços e receber agendamentos</span>' +
             '</button>' +
           '</div>' +
 
-          '<div class="auth-section-title reg-order-personal-head" data-pro-only' + (isPro ? '' : ' hidden') + '>Dados pessoais</div>' +
+          '<div class="auth-section-title reg-order-personal-head" data-reg-step="1" data-pro-only' + (isPro ? '' : ' hidden') + '>Dados pessoais</div>' +
 
-          '<div class="field reg-order-name"><label for="reg-name">Nome completo</label>' +
+          '<div class="field reg-order-name" data-reg-step="1"><label for="reg-name">Nome completo</label>' +
             '<input class="input" type="text" id="reg-name" name="name" maxlength="80" autocomplete="name" ' +
               'placeholder="Ex.: Maria Clara Silva" required></div>' +
 
-          '<div class="field reg-order-email"><label for="reg-email">E-mail</label>' +
-            '<input class="input" type="email" id="reg-email" name="email" maxlength="120" autocomplete="email" ' +
+          '<div class="field reg-order-email" data-reg-step="1"><label for="reg-email">E-mail</label>' +
+            '<input class="input" type="email" id="reg-email" name="email" maxlength="120" autocomplete="email" autocapitalize="none" spellcheck="false" ' +
               'inputmode="email" placeholder="voce@exemplo.com" required></div>' +
 
-          '<div class="auth-row-2 reg-order-contact">' +
+          '<div class="auth-row-2 reg-order-contact" data-reg-step="1">' +
             '<div class="field"><label for="reg-phone">Telefone / WhatsApp</label>' +
               '<input class="input" type="tel" id="reg-phone" name="phone" maxlength="19" autocomplete="tel" ' +
                 'inputmode="tel" placeholder="(84) 99999-9999" required></div>' +
@@ -980,35 +982,37 @@
               '<small class="field-hint" data-birth-hint aria-live="polite"></small></div>' +
           '</div>' +
 
-          '<div class="reg-order-password">' +
+          '<div class="reg-order-password" data-reg-step="2">' +
             renderPasswordInput('Senha', 'password', 'reg-password', 'new-password') +
           '</div>' +
 
-          '<div class="auth-section-title reg-order-pro-head" data-pro-only' + (isPro ? '' : ' hidden') + '>Dados profissionais</div>' +
+          '<div class="auth-section-title reg-order-pro-head" data-reg-step="2" data-pro-only' + (isPro ? '' : ' hidden') + '>Dados profissionais</div>' +
 
-          '<div class="field reg-order-specialty" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
+          '<div class="field reg-order-specialty" data-reg-step="2" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
             '<label for="reg-specialty">Especialidade</label>' +
             '<input class="input" type="text" id="reg-specialty" name="specialty" maxlength="80" ' +
               'placeholder="Ex.: Barbearia clássica e degradê"' + (isPro ? ' required' : ' disabled') + '></div>' +
 
-          '<div class="reg-order-location">' +
+          '<div class="reg-order-location" data-reg-step="2">' +
             renderLocationPicker('', '', '', 'reg') +
           '</div>' +
 
-          '<div class="field reg-order-address" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
+          '<div class="field reg-order-address" data-reg-step="2" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
             '<label for="reg-address">Endereço profissional</label>' +
             '<input class="input" type="text" id="reg-address" name="address" maxlength="140" ' +
               'placeholder="Rua, número e bairro (detalhes completos no Perfil)"' + (isPro ? '' : ' disabled') + '></div>' +
 
-          '<p class="pro-approval-note reg-order-pro-note" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
+          '<p class="pro-approval-note reg-order-pro-note" data-reg-step="2" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
             'A publicação do perfil profissional depende de aprovação administrativa e das condições comerciais da plataforma. ' +
             'Foto, apresentação, CEP detalhado e serviços podem ser configurados em seguida na aba <strong>Perfil</strong>.' +
           '</p>' +
-          '<div id="reg-offer" class="reg-order-offer" data-pro-only aria-live="polite"' + (isPro ? '' : ' hidden') + '>' + (isPro ? renderOfferSummary(opts.offer) : '') + '</div>' +
+          '<div id="reg-offer" class="reg-order-offer" data-reg-step="2" data-pro-only aria-live="polite"' + (isPro ? '' : ' hidden') + '>' + (isPro ? renderOfferSummary(opts.offer) : '') + '</div>' +
 
           '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>' +
 
-          '<button type="submit" class="btn btn-success btn-block reg-order-submit">Criar conta</button>' +
+          '<button type="submit" class="btn btn-block reg-order-submit" data-reg-step="2">Criar minha conta</button>' +
+          '<button type="button" class="btn btn-block reg-order-next" data-action="register-next" data-reg-step="1">Continuar</button>' +
+          '<button type="button" class="auth-link-btn reg-order-back" data-action="register-back" data-reg-step="2">Voltar aos meus dados</button>' +
         '</form>' +
         '<div class="auth-footer-links">' +
           '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Já tenho conta · Entrar</button>' +
@@ -1020,50 +1024,68 @@
             : '<p class="muted">Enviamos um código de 6 dígitos para <strong>' + esc(opts.email || 'o seu e-mail') + '</strong>. Digite-o para concluir o cadastro.</p>') +
           '<input type="hidden" name="email" value="' + esc(opts.email || '') + '">' +
           '<div class="field"><label for="ver-code">Código de 6 dígitos</label>' +
-            '<input class="input" type="text" id="ver-code" name="code" maxlength="6" inputmode="numeric" autocomplete="one-time-code" required></div>' +
+            '<input class="input input-code" type="text" id="ver-code" name="code" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" required></div>' +
           '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>' +
-          '<button type="submit" class="btn btn-success btn-block">Confirmar e-mail</button>' +
+          '<button type="submit" class="btn btn-block">Confirmar e-mail</button>' +
         '</form>' +
         '<div class="auth-footer-links">' +
           '<button type="button" class="auth-link-btn auth-link-primary" data-action="resend-verify">Reenviar código</button>' +
           '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Voltar ao login</button>' +
         '</div>';
       } else if (m === 'recover') {
-        inner = '<form id="form-auth" class="auth-form" data-mode="recover" novalidate>' +
-          '<div class="field"><label for="rec-email">E-mail cadastrado</label>' +
-            '<input class="input" type="email" id="rec-email" name="email" maxlength="120" autocomplete="email" inputmode="email" required></div>' +
-          '<div class="actions-inline">' +
-            '<button type="button" class="btn btn-outline btn-sm" data-action="request-reset">Enviar código por e-mail</button></div>' +
-          '<div class="field" style="margin-top:10px;"><label for="rec-code">Código de 6 dígitos</label>' +
-            '<input class="input" type="text" id="rec-code" name="code" maxlength="6" inputmode="numeric" autocomplete="one-time-code" required></div>' +
-          renderPasswordInput('Nova senha', 'newPassword', 'rec-password', 'new-password') +
-          '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>' +
-          '<button type="submit" class="btn btn-success btn-block">Confirmar nova senha</button>' +
-        '</form>' +
-        '<div class="auth-footer-links">' +
-          '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Voltar ao login</button>' +
-        '</div>';
+        const step = opts.recoverStep === 3 ? 3 : opts.recoverStep === 2 ? 2 : 1;
+        const rEmail = String(opts.email || '');
+        const stepper = '<ol class="auth-steps" aria-label="Etapas da recuperação">' + ['E-mail', 'Código', 'Nova senha'].map((label, k) =>
+          '<li' + (k + 1 === step ? ' aria-current="step" class="is-current"' : k + 1 < step ? ' class="is-done"' : '') + '><span aria-hidden="true">' + (k + 1) + '</span>' + label + '</li>').join('') + '</ol>';
+        const err = '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>';
+        if (step === 1) {
+          inner = '<form id="form-auth" class="auth-form" data-mode="recover" data-step="1" novalidate>' + stepper +
+            '<p class="auth-help">Informe o e-mail da sua conta para receber um código de recuperação.</p>' +
+            '<div class="field"><label for="rec-email">E-mail cadastrado</label>' +
+              '<input class="input" type="email" id="rec-email" name="email" maxlength="120" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" value="' + esc(rEmail) + '" required></div>' +
+            err + '<button type="submit" class="btn btn-block">Enviar código</button></form>' +
+            '<div class="auth-footer-links"><button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Voltar ao login</button></div>';
+        } else if (step === 2) {
+          inner = '<form id="form-auth" class="auth-form" data-mode="recover" data-step="2" novalidate>' + stepper +
+            '<p class="auth-help" role="status">Se o e-mail estiver cadastrado, enviaremos um código de recuperação.</p>' +
+            '<p class="auth-help">E-mail informado: <strong>' + esc(rEmail) + '</strong></p>' +
+            '<button type="button" class="auth-link-btn auth-inline" data-action="recover-change-email">Corrigir e-mail</button>' +
+            '<div class="field"><label for="rec-code">Código de 6 dígitos</label>' +
+              '<input class="input input-code" type="text" id="rec-code" name="code" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" required></div>' +
+            err + '<button type="submit" class="btn btn-block">Continuar</button></form>' +
+            '<div class="auth-footer-links"><button type="button" class="auth-link-btn auth-link-primary" data-action="request-reset">Reenviar código</button>' +
+              '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Voltar ao login</button></div>';
+        } else {
+          inner = '<form id="form-auth" class="auth-form" data-mode="recover" data-step="3" novalidate>' + stepper +
+            '<p class="auth-help">Escolha uma nova senha para <strong>' + esc(rEmail) + '</strong>.</p>' +
+            '<input class="sr-only" type="email" name="email" value="' + esc(rEmail) + '" autocomplete="username" readonly tabindex="-1" aria-hidden="true">' +
+            renderPasswordInput('Nova senha', 'newPassword', 'rec-password', 'new-password') +
+            err + '<button type="submit" class="btn btn-block">Salvar nova senha</button></form>' +
+            '<div class="auth-footer-links"><button type="button" class="auth-link-btn" data-action="recover-back">Voltar ao código</button></div>';
+        }
       } else {
-        inner = '<form id="form-auth" class="auth-form" data-mode="login" novalidate>' +
+        inner = '<form id="form-auth" class="auth-form auth-login-form" data-mode="login" novalidate>' +
           '<div class="field"><label for="login-email">E-mail</label>' +
-            '<input class="input" type="email" id="login-email" name="email" maxlength="120" autocomplete="email" inputmode="email" required></div>' +
+            '<input class="input" type="email" id="login-email" name="email" maxlength="120" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" value="' + esc(opts.prefillEmail || '') + '" required></div>' +
           '<div class="field"><label for="login-password">Senha</label>' +
             '<div class="password-wrap">' +
               '<input class="input" type="password" id="login-password" name="password" maxlength="100" autocomplete="current-password" required>' +
               '<button type="button" class="password-toggle" data-action="toggle-password" data-target="login-password" aria-pressed="false" aria-label="Mostrar senha">Mostrar</button>' +
             '</div></div>' +
+          '<button type="button" class="auth-forgot" data-action="switch-auth" data-mode="recover">Esqueci minha senha</button>' +
           '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>' +
-          '<button type="submit" class="btn btn-success btn-block">Entrar</button>' +
+          '<button type="submit" class="btn btn-block auth-submit">Entrar na minha conta</button>' +
         '</form>' +
-        '<div class="auth-footer-links">' +
-          '<button type="button" class="auth-link-btn auth-link-primary" data-action="switch-auth" data-mode="register">Criar conta</button>' +
-          '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="recover">Esqueci a senha</button>' +
-        '</div>';
+        '<div class="auth-divider" role="separator"><span>Primeiro acesso?</span></div>' +
+        '<button type="button" class="btn btn-outline btn-block" data-action="switch-auth" data-mode="register">Criar minha conta</button>' +
+        '<section class="auth-pro-box" aria-labelledby="auth-pro-h"><h3 id="auth-pro-h">Você é profissional?</h3>' +
+          '<p>Divulgue seus serviços e receba agendamentos.</p>' +
+          '<button type="button" class="btn btn-outline btn-block" data-action="register-as" data-role="professional">Cadastrar como profissional</button></section>';
       }
 
       return '<div class="auth-modal-shell">' +
         '<div class="auth-modal-head">' +
-          '<h2>' + esc(title) + '</h2>' +
+          '<h2 tabindex="-1">' + esc(title) + '</h2>' +
           '<button type="button" class="auth-close-btn" data-action="close-modal" aria-label="Fechar janela">✕</button>' +
         '</div>' +
         inner +

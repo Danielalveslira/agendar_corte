@@ -76,6 +76,9 @@
   }
 
   let toastTimer = null;
+  /** Recuperação de senha em 3 etapas visuais. O código fica só na memória desta tela (nunca em storage) e a senha nunca é guardada. */
+  let recoverFlow={step:1,email:'',code:'',resendAt:0};
+  const RESEND_COOLDOWN_MS=30000;
   let authBusy=false, serviceBusy=false, pendingVerifyEmail='', pendingVerifyFrom='';   // pendingVerifyFrom: 'register' (código enviado agora) | 'login' (conta pendente: nada foi enviado) | 'resent'
   let chatRenderedMessages=[];
   const reportedAds=new Set();
@@ -640,11 +643,14 @@
 
   /* ================= Modal ================= */
 
-  function openModal(type, mode, booking) {
+  function openModal(type, mode, booking, extra) {
     if(!state.modal)modalReturnFocus=document.activeElement;
-    state.modal = { type: type, mode: mode || 'login', booking: booking || state.activeBooking };
+    state.modal = Object.assign({ type: type, mode: mode || 'login', booking: booking || state.activeBooking }, extra || {});
+    if(type==='auth'&&mode==='recover'&&!(extra&&extra.keepRecover))recoverFlow={step:1,email:'',code:'',resendAt:0};
     renderModal();
-    modalSheet?.querySelector('input,select,textarea,button')?.focus({preventScroll:true});
+    // Entrar/Criar conta não focam campo algum (sem teclado aberto sozinho): o foco vai ao título da janela.
+    const quiet=type==='auth'&&(mode==='login'||mode==='register'||!mode);
+    (quiet?modalSheet?.querySelector('.auth-modal-head h2'):modalSheet?.querySelector('input,select,textarea,button'))?.focus({preventScroll:true});
   }
 
   function closeModal() {
@@ -745,7 +751,8 @@
   }
 
   function renderModal() {
-    if(state.modal?.type==='auth'&&modalSheet?.querySelector('#form-auth')?.dataset.mode===state.modal.mode)return;
+    if(state.modal?.type==='auth'){const shown=modalSheet?.querySelector('#form-auth');
+      if(shown&&shown.dataset.mode===state.modal.mode&&(state.modal.mode!=='recover'||shown.dataset.step===String(recoverFlow.step)))return;}
     if (!modalBackdrop || !modalSheet) return;
     if (!state.modal) {
       document.documentElement.classList.remove('modal-open');
@@ -763,7 +770,7 @@
     modalSheet.classList.toggle('modal-sheet-wide',isDedicatedScreen);
     const todayStr=state.schedule?.today||BOOT.today||new Date().toISOString().slice(0,10);
     if (state.modal.type === 'auth') {
-      modalSheet.innerHTML = UI.renderAuthModal(state.modal.mode, { today: todayStr, role: state.modal.role || 'client', email: pendingVerifyEmail, from: pendingVerifyFrom, offer: state.offer });
+      modalSheet.innerHTML = UI.renderAuthModal(state.modal.mode, { today: todayStr, role: state.modal.role || 'client', email: state.modal.mode==='recover'?recoverFlow.email:pendingVerifyEmail, from: pendingVerifyFrom, offer: state.offer, recoverStep: recoverFlow.step, prefillEmail: state.modal.prefillEmail||'' });
       if(state.modal.mode==='register'){initModalLocation(modalSheet.querySelector('#form-auth'));if((state.modal.role||'client')==='professional')loadOffer(false);}
     } else if (state.modal.type === 'client-profile') {
       modalSheet.innerHTML = UI.renderClientProfileModal(state.user, todayStr);
@@ -1521,7 +1528,7 @@
     if(state.chat.resume) {
       state.chat.resume=false;await refreshClientBoot();render();await sendChat('Retomar atendimento',true);
     } else if(state.pendingConfirm) {
-      state.pendingConfirm=false;if(state.user&&state.user.role==='client')loadReviewSummary();
+      state.pendingConfirm=false;   // o resumo de avaliações já vem no bootstrap abaixo: nada de segunda leitura
       // O rascunho (dia/horário) pertence à conta anônima: a chave da agenda muda com o login, então é guardado e restaurado.
       const draft=state.ag&&state.ag.mode==='new'&&state.ag.date&&state.ag.time?{date:state.ag.date,time:state.ag.time,slug:state.slug,service:state.schedule&&state.schedule.serviceId}:null;
       await refreshClientBoot();agSync();
@@ -1691,7 +1698,7 @@
     const original=button.textContent;
     setFormError(form,'');
     authBusy=true;button.disabled=true;button.classList.add('is-processing');
-    button.textContent=form.dataset.mode==='login'?'Entrando…':form.dataset.mode==='register'?'Validando…':'Processando…';
+    button.textContent=form.dataset.mode==='login'?'Entrando…':form.dataset.mode==='register'?'Criando conta…':form.dataset.mode==='recover'?(form.dataset.step==='1'?'Enviando…':form.dataset.step==='3'?'Salvando…':'Verificando…'):'Processando…';
     form.setAttribute('aria-busy','true');
     try {await submitAuth_(form,button);} finally {
       authBusy=false;if(button.isConnected){button.disabled=false;button.classList.remove('is-processing');button.textContent=original;}
@@ -1723,6 +1730,7 @@
     }
 
     if (mode === 'register') {
+      if (form.dataset.step === '1') { registerNext(form); return; }
       const role = form.getAttribute('data-role') === 'professional' ? 'professional' : 'client';
       const name = String(fd.get('name') || '').replace(/\s+/g, ' ').trim();
       const email = String(fd.get('email') || '').trim().toLowerCase();
@@ -1814,19 +1822,71 @@
     }
 
     if (mode === 'recover') {
-      const email = String(fd.get('email') || '').trim().toLowerCase();
-      const code = String(fd.get('code') || '').trim();
-      const newPassword = String(fd.get('newPassword') || '');
-      if (!email || !code || !newPassword) { failAuth('Preencha todos os campos.'); return; }
-      if (newPassword.length < 10) { failAuth('A nova senha deve ter pelo menos 10 caracteres.'); return; }
-      try {
-        await Api.confirmPasswordReset({ email: email, code: code, newPassword: newPassword });
-        toast('Senha atualizada. Faça login.');
-        openModal('auth', 'login');
-      } catch (err) {
-        failAuth(err.message || 'Erro ao redefinir senha.');
+      const step = form.dataset.step || '1';
+      if (step === '1') {
+        const email = String(fd.get('email') || '').trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { failAuth('Informe um e-mail válido.'); form.elements.email?.focus(); return; }
+        try { await Api.requestPasswordReset(email); }
+        catch (err) { failAuth(friendlyError(err, 'Não foi possível enviar o código agora. Tente novamente.')); return; }
+        recoverFlow = { step: 2, email: email, code: '', resendAt: Date.now() + RESEND_COOLDOWN_MS };
+        renderModal(); focusRecover('#rec-code');
+        return;
       }
+      if (step === '2') {
+        const code = String(fd.get('code') || '').replace(/\s+/g, '');
+        if (!/^\d{6}$/.test(code)) { failAuth('Digite o código de 6 dígitos que enviamos por e-mail.'); form.elements.code?.focus(); return; }
+        recoverFlow.code = code; recoverFlow.step = 3;
+        renderModal(); focusRecover('#rec-password');
+        return;
+      }
+      const newPassword = String(fd.get('newPassword') || '');
+      if (newPassword.length < 10 || newPassword.length > 100) { failAuth('A nova senha deve ter de 10 a 100 caracteres.'); form.elements.newPassword?.focus(); return; }
+      try {
+        await Api.confirmPasswordReset({ email: recoverFlow.email, code: recoverFlow.code, newPassword: newPassword });
+      } catch (err) {
+        if (err && err.code === 'INVALID_CODE') {
+          recoverFlow.step = 2; recoverFlow.code = '';
+          renderModal(); focusRecover('#rec-code');
+          setFormError(modalSheet && modalSheet.querySelector('#form-auth'), 'O código está incorreto ou expirou. Confira o código mais recente ou toque em “Reenviar código”.');
+          return;
+        }
+        failAuth(friendlyError(err, 'Não foi possível salvar a nova senha. Tente novamente.'));
+        return;
+      }
+      const doneEmail = recoverFlow.email;
+      recoverFlow = { step: 1, email: '', code: '', resendAt: 0 };
+      openModal('auth', 'login', null, { prefillEmail: doneEmail });
+      toast('Senha atualizada. Entre com a nova senha.');
+      const pass = modalSheet && modalSheet.querySelector('#login-password'); if (pass) pass.focus({ preventScroll: true });
     }
+  }
+  function focusRecover(selector) { const el = modalSheet && modalSheet.querySelector(selector); if (el) el.focus({ preventScroll: true }); }
+  /** Cadastro em duas etapas curtas, sem nenhuma chamada ao servidor entre elas: valida só o que já está na tela. */
+  function registerNext(form) {
+    const fail = (msg, field) => { setFormError(form, msg); toast(msg); if (field) field.focus(); };
+    const name = String(form.elements.name.value || '').replace(/\s+/g, ' ').trim();
+    const email = String(form.elements.email.value || '').trim().toLowerCase();
+    const phone = Api.normalizeBrazilPhone(String(form.elements.phone.value || '').trim());
+    const birth = String(form.elements.birth_date.value || '').trim();
+    const todayStr = state.schedule?.today || BOOT.today || new Date().toISOString().slice(0, 10);
+    if (name.length < 2) return fail('Informe seu nome completo.', form.elements.name);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return fail('Informe um e-mail válido.', form.elements.email);
+    if (!phone) return fail('Informe um telefone/WhatsApp válido com DDD, como (84) 99999-9999.', form.elements.phone);
+    if (!birth) return fail('Informe sua data de nascimento.', form.elements.birth_date);
+    if (birth > todayStr || Api.calculateAge(birth, todayStr) === null) return fail('Informe uma data de nascimento válida.', form.elements.birth_date);
+    setFormError(form, '');
+    form.dataset.step = '2';
+    const next = form.dataset.role === 'professional' ? form.querySelector('#reg-specialty') : form.querySelector('[data-loc-state]');
+    if (next) next.focus({ preventScroll: true });
+    modalSheet?.scrollTo?.(0, 0);
+  }
+  async function resendRecoveryCode(btn) {
+    if (!recoverFlow.email) return;
+    if (Date.now() < recoverFlow.resendAt) { toast('Aguarde alguns segundos para pedir outro código.'); return; }
+    await Api.withButtonLoading(btn, 'Enviando…', async () => {
+      try { await Api.requestPasswordReset(recoverFlow.email); recoverFlow.resendAt = Date.now() + RESEND_COOLDOWN_MS; toast('Se o e-mail estiver cadastrado, enviaremos um código de recuperação.'); }
+      catch (err) { toast(friendlyError(err, 'Não foi possível reenviar o código agora.')); }
+    });
   }
 
   async function handleClientProfileSubmit(form) {
@@ -1883,22 +1943,6 @@
       authBusy = false;
       if (button && button.isConnected) { button.disabled = false; button.classList.remove('is-processing'); button.textContent = original; }
     }
-  }
-
-  async function handleRequestReset(btn) {
-    const form = document.getElementById('form-auth');
-    if (!form) return;
-    const fd = new FormData(form);
-    const email = String(fd.get('email') || '').trim();
-    if (!email) { toast('Informe seu e-mail.'); return; }
-    return Api.withButtonLoading(btn||form.querySelector('[data-action="request-reset"]'),'Enviando…',async()=>{
-      try {
-        const res = await Api.requestPasswordReset(email);
-        toast((res && res.message) || 'Se o e-mail estiver cadastrado, enviamos um código de 6 dígitos.');
-      } catch (err) {
-        toast(err.message || 'Erro ao enviar código.');
-      }
-    });
   }
 
   async function handleLogout(btn) {
@@ -2734,6 +2778,7 @@
         const show=inp.type==='password';
         inp.type=show?'text':'password';
         btn.setAttribute('aria-pressed',String(show));
+        btn.setAttribute('aria-label',show?'Ocultar senha':'Mostrar senha');
         btn.textContent=show?'Ocultar':'Mostrar';
         inp.focus({preventScroll:true});
         return;
@@ -2830,8 +2875,28 @@
 
       case 'request-reset':
         if(authBusy)return;
-        await handleRequestReset(btn);
+        await resendRecoveryCode(btn);
         return;
+      case 'recover-change-email':
+        if(authBusy)return;
+        recoverFlow.step=1;recoverFlow.code='';renderModal();focusRecover('#rec-email');
+        return;
+      case 'recover-back':
+        if(authBusy)return;
+        recoverFlow.step=2;recoverFlow.code='';renderModal();focusRecover('#rec-code');
+        return;
+      case 'register-as':
+        if(authBusy)return;
+        openModal('auth','register',null,{role:btn.getAttribute('data-role')==='professional'?'professional':'client'});
+        return;
+      case 'register-next':{
+        const form=btn.closest('#form-auth');if(form&&!authBusy)registerNext(form);
+        return;
+      }
+      case 'register-back':{
+        const form=btn.closest('#form-auth');if(form&&!authBusy){form.dataset.step='1';setFormError(form,'');form.elements.name?.focus({preventScroll:true});}
+        return;
+      }
 
       case 'resend-verify':
         if(authBusy||!pendingVerifyEmail)return;
@@ -2986,7 +3051,7 @@
           const hint=el.closest('.field')?.querySelector('[data-password-hint]');
           if(hint){
             const len=el.value.length;
-            hint.textContent=len>=10?'✓ Senha com tamanho adequado':'Mínimo de 10 caracteres'+(len?' ('+len+'/10)':'');
+            hint.textContent=len>=10?'✓ Senha com tamanho adequado':'Use de 10 a 100 caracteres'+(len?' ('+len+'/10)':'');
             hint.classList.toggle('is-valid',len>=10);
           }
           return;

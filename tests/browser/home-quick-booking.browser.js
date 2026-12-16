@@ -167,8 +167,12 @@ test('QB5: visitante revisa, entra e o rascunho (dia, horário, serviço) é pre
     await page.waitForSelector('#form-auth[data-mode="login"]');
     await page.fill('#login-email', 'joao@example.com');
     await page.fill('#login-password', 'senhasegura123');
+    const beforeLogin = state.calls.length;
     await page.click('#form-auth button[type="submit"]');
     await page.waitForSelector('#sheet-title');
+    const afterLogin = state.calls.slice(beforeLogin);
+    assert.equal(afterLogin.filter(n => n === 'apiGetAppBoot').length, 1, 'um único bootstrap após o login: ' + afterLogin);
+    assert.equal(afterLogin.filter(n => /ReviewOverview/.test(n)).length, 0, 'sem leitura duplicada de avaliações: ' + afterLogin);
     const t = await text(page);
     assert.match(t, /Revise seu agendamento/);
     assert.match(t, /16:00/);
