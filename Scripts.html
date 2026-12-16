@@ -49,7 +49,7 @@
     adTokens:{},
     chat: {id:"", revision:0, proposal:null, messages:[], loading:false, resume:false},
     chatDraft:'',
-    clientTab:'home',ag:newAg(),homeNext:null,homeAsk:'',pickerQuery:'',sessionPending:false,
+    clientTab:'home',ag:newAg(),homeNext:null,homeSel:null,offline:false,homeAsk:'',pickerQuery:'',sessionPending:false,
     calendarSlotsLoading:false,
     pendingProfessional:'',
     publicError: BOOT.publicError || '',
@@ -1163,26 +1163,52 @@
   }
 
   /* ================= Início: próximo horário ================= */
-  async function homeFindNext() {
+  /** Busca a janela rápida (7 dias, só horários livres) do profissional/serviço atuais. `silent` não troca a tela por um carregando. */
+  async function homeFindNext(opts) {
     const schedule=state.schedule;if(!schedule)return;
-    const slug=state.slug,service=schedule.serviceId;
-    state.homeNext={slug,serviceId:service,status:'loading',data:null};
-    if(state.view==='client'&&state.clientTab==='home')render();
+    const silent=!!(opts&&opts.silent);
+    const slug=state.slug,service=schedule.serviceId,previous=state.homeNext;
+    if(!silent){state.homeNext={slug,serviceId:service,status:'loading',data:null,at:0};if(state.view==='client'&&state.clientTab==='home')render();}
     let result;
-    try{const next=await Api.getNextAvailable(slug,service);result={slug,serviceId:service,status:next?'ready':'none',data:next};}
-    catch(_){result={slug,serviceId:service,status:'error',data:null};}
+    try{const next=await Api.getNextAvailable(slug,service);result={slug,serviceId:service,status:next?'ready':'none',data:next,at:Date.now()};}
+    catch(_){result=silent&&previous?previous:{slug,serviceId:service,status:'error',data:null,at:0};}
     if(state.slug!==slug||!state.schedule||state.schedule.serviceId!==service)return;
     state.homeNext=result;
     if(state.view==='client'&&state.clientTab==='home')render();
   }
-  async function homeBook(btn) {
+  /** Idade (ms) dos horários exibidos na Início: o servidor sempre revalida, mas não oferecemos dados velhos como se fossem novos. */
+  const HOME_STALE_MS=30000;
+  function homeDataAge() {
+    const own=state.homeNext;
+    const at=own&&own.status==='ready'&&own.at?own.at:publicLoadedAt;
+    return Date.now()-at;
+  }
+  function homeSelect(date,time) {
     const model=UI.homeModel(state);
+    if(model.kind!=='next'||model.status!=='ready')return;
+    const day=model.days.find(d=>d.date===date);
+    if(!day||!day.slots.length)return;
+    state.homeSel={slug:state.slug,serviceId:model.service.id,date,time:time&&day.slots.includes(time)?time:''};
+    render();
+    focusAfterRender(time?'[data-action="home-slot"][data-time="'+time+'"]':'[data-action="home-day"][data-date="'+date+'"]');
+  }
+  /** Toque 1: abre a revisão direto da disponibilidade já carregada. Toque 2 (Confirmar) revalida no servidor. */
+  async function homeBook(btn) {
+    let model=UI.homeModel(state);
     if(model.kind!=='next'||model.status!=='ready'||manualBusy||state.chat.loading)return;
-    await Api.withButtonLoading(btn,'Consultando…',async()=>{
-      state.clientTab='agenda';recordNavigation();render();window.scrollTo(0,0);
-      const ok=await agPreselect(model.next.date,model.next.time);
-      if(ok)openReviewSheet();else toast('Esse horário acabou de ser preenchido. Escolha outro na agenda.');
-    });
+    if(state.offline||(typeof navigator!=='undefined'&&navigator.onLine===false)){toast('Sem conexão. Conecte-se para agendar.');return;}
+    const date=model.date,time=model.time,serviceId=model.service.id;
+    if(homeDataAge()>HOME_STALE_MS){
+      await Api.withButtonLoading(btn,'Conferindo…',async()=>{await homeFindNext({silent:true});});
+      model=UI.homeModel(state);
+      if(model.kind!=='next'||model.status!=='ready'||model.service.id!==serviceId)return;
+      const day=model.days.find(d=>d.date===date);
+      if(!day||!day.slots.includes(time)){toast('Esse horário acabou de ser preenchido. Escolha outro.');return;}
+    }
+    const ag=agSync();
+    if(ag.mode!=='new'||!ag.today)return;
+    ag.date=date;ag.time=time;ag.monthKey=date.slice(0,7);ag.weekStart=agWeekStartFor(date);
+    openReviewSheet();
   }
   async function changeService(id,origin) {
     if(manualBusy||!state.schedule||!(state.schedule.services||[]).some(x=>x.id===id)||state.schedule.serviceId===id)return;
@@ -1232,7 +1258,7 @@
   }
   function afterBookingWrite(message) {
     invalidateBookings();invalidatePublic();
-    state.ag=newAg();state.homeNext=null;manualRequest=null;
+    state.ag=newAg();state.homeNext=null;state.homeSel=null;manualRequest=null;
     if(state.modal)closeModal();
     state.clientTab='home';recordNavigation();render();window.scrollTo(0,0);
     toast(message);
@@ -1287,7 +1313,9 @@
         if(code==='UNAUTHORIZED'){state.pendingConfirm=true;sessionLost();return;}
         if(code==='SLOT_TAKEN'){
           manualRequest=null;ag.time='';closeModal();toast(err.message||'Esse horário acabou de ser reservado. Escolha outro.');
-          agSelectDate(ag.date,{fresh:true});return;
+          if(state.clientTab==='home'){Api.invalidatePublicReads();state.homeSel=null;homeFindNext({silent:true});}
+          else agSelectDate(ag.date,{fresh:true});
+          return;
         }
         if(code==='PRICE_CHANGED'||code==='INVALID_SERVICE'){
           manualRequest=null;await refreshClientBoot();agSync();
@@ -1494,7 +1522,10 @@
       state.chat.resume=false;await refreshClientBoot();render();await sendChat('Retomar atendimento',true);
     } else if(state.pendingConfirm) {
       state.pendingConfirm=false;if(state.user&&state.user.role==='client')loadReviewSummary();
+      // O rascunho (dia/horário) pertence à conta anônima: a chave da agenda muda com o login, então é guardado e restaurado.
+      const draft=state.ag&&state.ag.mode==='new'&&state.ag.date&&state.ag.time?{date:state.ag.date,time:state.ag.time,slug:state.slug,service:state.schedule&&state.schedule.serviceId}:null;
       await refreshClientBoot();agSync();
+      if(draft&&!state.activeBooking&&state.slug===draft.slug&&state.schedule&&state.schedule.serviceId===draft.service&&state.ag.mode==='new'&&!state.ag.time){state.ag.date=draft.date;state.ag.time=draft.time;}
       if(state.activeBooking){state.ag=newAg();state.clientTab='home';render();toast('Você já possui um agendamento ativo. Remarque ou cancele para escolher outro horário.');return;}
       render();
       await resumeAfterLogin();
@@ -2610,6 +2641,8 @@
         finally{state.reviewBusy=false;render();focusAfterRender('#review-visibility');}return;}
       case 'home-find-next':await homeFindNext();return;
       case 'home-book':await homeBook(btn);return;
+      case 'home-day':homeSelect(btn.dataset.date,'');return;
+      case 'home-slot':homeSelect(btn.dataset.date,btn.dataset.time);return;
       case 'chat-slot':await handleChatSlot(btn);return;
       case 'ag-shortcut':await agShortcut(btn.dataset.shortcut);return;
       case 'ag-retry-day':if(state.ag.date)await agSelectDate(state.ag.date,{fresh:true});return;
@@ -3078,6 +3111,15 @@
     attachListeners();
     const refreshOnReturn=async ()=>{await syncPlatform();refreshCatalog();if(state.user?.role==='client'&&Date.now()-reviewSummaryLoadedAt>60000)loadReviewSummary();};
     window.addEventListener('focus',refreshOnReturn);
+    state.offline=typeof navigator!=='undefined'&&navigator.onLine===false;
+    const setOnline=online=>{
+      if(state.offline===!online)return;
+      state.offline=!online;
+      if(state.view==='client'&&state.clientTab==='home'&&!state.modal)render();
+      if(online)refreshOnReturn();
+    };
+    window.addEventListener('offline',()=>setOnline(false));
+    window.addEventListener('online',()=>setOnline(true));
     document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshOnReturn();});
     window.setInterval(()=>{if(state.view==='admin'&&state.user?.role==='professional')syncPlatform();},45000);
     // O intervalo lento só vale fora do painel profissional (lá o de 45 s já cobre): evita sondagem duplicada.

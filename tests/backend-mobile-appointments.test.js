@@ -82,7 +82,7 @@ test('boot: nextAvailable is null on the early path of a professional without se
 test('boot: nextAvailable reads the cached structured summary, never parses its text', () => {
   const { api, day } = setup();
   const ver = api.AppCache.getScheduleVersion('pro_1');
-  const key = 'boot_v6_pro_1_' + ver + '_svc_pro_1_' + api.Utils.todayStr();
+  const key = 'boot_v7_pro_1_' + ver + '_svc_pro_1_' + api.Utils.todayStr();
   api.AppCache.put(key, { maxDate: day(30), firstDate: day(2), firstTime: '15:30', text: 'Olá! Temos vagas às 08:15 de hoje.' }, 60);
   const boot = api.Availability.getPublicScheduleBoot('rafael', null, null, false, 'rafael');
   assert.deepEqual(plain(boot.nextAvailable), { date: day(2), time: '15:30', serviceId: 'svc_pro_1', slug: 'rafael' });
@@ -93,11 +93,47 @@ test('boot: nextAvailable reads the cached structured summary, never parses its 
 test('boot: a cached first slot that already passed today is not returned', () => {
   const { api, today } = setup();
   const ver = api.AppCache.getScheduleVersion('pro_1');
-  const key = 'boot_v6_pro_1_' + ver + '_svc_pro_1_' + today;
+  const key = 'boot_v7_pro_1_' + ver + '_svc_pro_1_' + today;
   api.AppCache.put(key, { maxDate: today, firstDate: today, firstTime: '00:00', text: 'velho' }, 60);
   const boot = api.Availability.getPublicScheduleBoot('rafael', null, null, false, 'rafael');
   assert.notEqual(boot.summary, 'velho');
   assert.equal(boot.nextAvailable && boot.nextAvailable.time === '00:00' && boot.nextAvailable.date === today, false);
+});
+
+test('boot e nextAvailable: janela rápida da Início com até 7 dias e só horários livres, igual à agenda do dia', () => {
+  const { api } = setup();
+  const boot = api.Availability.getPublicScheduleBoot('rafael', null, null, false, 'rafael');
+  const quick = plain(boot.quick);
+  assert.ok(quick && quick.start === boot.nextAvailable.date, 'a janela começa na primeira vaga');
+  assert.ok(quick.days.length >= 1 && quick.days.length <= 7);
+  assert.equal(quick.days[0].date, quick.start);
+  assert.equal(quick.days[0].slots[0], boot.nextAvailable.time);
+  quick.days.forEach(d => {
+    const truth = api.Availability.computeDayTimeline('pro_1', d.date, false, 'svc_pro_1').slots.filter(x => x.status === 'available').map(x => x.time);
+    assert.deepEqual(d.slots, plain(truth), 'horários de ' + d.date + ' devem coincidir com a agenda do dia');
+    d.slots.forEach(t => assert.match(t, /^\d{2}:\d{2}$/));
+  });
+  assert.equal(Object.keys(quick.days[0]).sort().join(), 'date,slots', 'sem campos extras: nada de dados de outras pessoas');
+  const next = plain(api.Availability.nextAvailable('rafael', 'svc_pro_1'));
+  assert.equal(next.date, boot.nextAvailable.date);
+  assert.equal(next.time, boot.nextAvailable.time);
+  assert.deepEqual(next.quick, { start: quick.start, days: quick.days });
+  assert.equal(quick.serviceId, 'svc_pro_1');
+  assert.equal(quick.slug, 'rafael');
+});
+
+test('boot: um horário reservado deixa de aparecer na janela rápida', () => {
+  const { api, DB, day } = setup();
+  const before = plain(api.Availability.getPublicScheduleBoot('rafael', null, null, false, 'rafael').quick);
+  const date = before.days[0].date, time = before.days[0].slots[0];
+  const dur = 30;
+  const [hh, mm] = time.split(':').map(Number);
+  const end = String(Math.floor((hh * 60 + mm + dur) / 60)).padStart(2, '0') + ':' + String((hh * 60 + mm + dur) % 60).padStart(2, '0');
+  DB.appendRows('APPOINTMENTS', [{ appointment_id: 'apt_quick', user_id: 'pro_1', appointment_date: date, start_time: time, end_time: end, status: 'confirmed' }]);
+  api.AppCache.invalidateUserSchedule && api.AppCache.invalidateUserSchedule('pro_1');
+  const after = plain(api.Availability.getPublicScheduleBoot('rafael', null, null, false, 'rafael').quick);
+  const d0 = after.days.find(d => d.date === date);
+  assert.ok(!d0 || !d0.slots.includes(time), 'o horário reservado deixou de ser oferecido');
 });
 
 /* ---------- breakStart / breakEnd ---------- */

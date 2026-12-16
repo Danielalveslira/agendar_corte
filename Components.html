@@ -210,16 +210,35 @@
       if (!services.length) return { kind: 'no-services', professional: schedule.professional };
       const service = services.find(x => x.id === schedule.serviceId) || services[0];
       const clock = agendaClock(today);
-      const fresh = n => n && /^\d{4}-\d{2}-\d{2}$/.test(n.date) && /^\d{2}:\d{2}$/.test(n.time) && (n.date > clock.date || (n.date === clock.date && n.time > clock.time));
-      const own = s.homeNext && s.homeNext.slug === schedule.professional.slug && s.homeNext.serviceId === service.id ? s.homeNext : null;
-      let status, next = null;
+      const slug = schedule.professional.slug;
+      const own = s.homeNext && s.homeNext.slug === slug && s.homeNext.serviceId === service.id ? s.homeNext : null;
+      const bootQuick = schedule.quick && schedule.quick.serviceId === service.id && schedule.quick.slug === slug ? schedule.quick : null;
+      const fromNext = own && own.status === 'ready' && own.data ? (own.data.quick || { start: own.data.date, days: [{ date: own.data.date, slots: [own.data.time] }] }) : null;
+      const hint = schedule.nextAvailable && schedule.nextAvailable.serviceId === service.id && schedule.nextAvailable.slug === slug ? schedule.nextAvailable : null;
+      // Sem janela no bootstrap (servidor antigo durante uma publicação): só a primeira vaga é conhecida; "Calendário completo" cobre o resto.
+      const fromHint = hint ? { start: hint.date, days: [{ date: hint.date, slots: [hint.time] }] } : null;
+      const raw = own ? fromNext : (bootQuick || fromHint);
+      let status, days = [], date = '', time = '', next = null;
       if (own && own.status === 'loading') status = 'loading';
       else if (own && own.status === 'error') status = 'error';
       else if (own && own.status === 'none') status = 'none';
-      else if (own && own.status === 'ready' && fresh(own.data)) { status = 'ready'; next = own.data; }
-      else if (schedule.nextAvailable && schedule.nextAvailable.serviceId === service.id && schedule.nextAvailable.slug === schedule.professional.slug && fresh(schedule.nextAvailable)) { status = 'ready'; next = schedule.nextAvailable; }
+      else if (raw && Array.isArray(raw.days)) {
+        days = raw.days.filter(d => d && /^\d{4}-\d{2}-\d{2}$/.test(d.date) && Array.isArray(d.slots)).map(d => ({
+          date: d.date, slots: d.slots.filter(t => /^\d{2}:\d{2}$/.test(t) && (d.date > clock.date || (d.date === clock.date && t > clock.time)))
+        }));
+        const withSlots = days.filter(d => d.slots.length);
+        if (!withSlots.length) status = 'none';
+        else {
+          status = 'ready';
+          const sel = s.homeSel && s.homeSel.slug === slug && s.homeSel.serviceId === service.id ? s.homeSel : null;
+          const day = (sel && withSlots.find(d => d.date === sel.date)) || withSlots[0];
+          date = day.date;
+          time = sel && sel.date === date && day.slots.includes(sel.time) ? sel.time : day.slots[0];
+          next = { date: withSlots[0].date, time: withSlots[0].slots[0] };
+        }
+      }
       else status = 'unknown';
-      return { kind: 'next', status: status, next: next, service: service, services: services, professional: schedule.professional,
+      return { kind: 'next', status: status, next: next, days: days, date: date, time: time, service: service, services: services, professional: schedule.professional,
         professionals: schedule.professionals || [schedule.professional], today: clock.date, user: s.user || null };
     }
 
@@ -308,38 +327,67 @@
       if (s.publicError) html += '<p class="cx-note" role="status">Não foi possível atualizar o catálogo. <button type="button" class="cx-link" data-action="retry-public">Atualizar</button></p>';
       return html;
     }
+    function periodOf(time) { const n = minutesOf(time); return n === null || n < 720 ? 'Manhã' : n < 1080 ? 'Tarde' : 'Noite'; }
+    /** Linha compacta do profissional: perfil à esquerda, "Trocar" só quando há mais de um. */
+    function renderHomeProfessional(m) {
+      const pro = m.professional, multiple = (m.professionals || []).length > 1;
+      return '<div class="cx-card cx-prorow"><button type="button" class="cx-prorow-main" data-action="open-pro-details" aria-label="Ver perfil de ' + esc(pro.name) + '">' + renderAvatar(pro, 'cx-avatar is-sm') +
+        '<span class="cx-pro-text"><strong>' + esc(pro.name) + '</strong><span>' + (pro.specialty ? esc(pro.specialty) + ' · ' : '') + repLine(pro.reputation) + '</span>' + sponsoredTag(pro) + '</span></button>' +
+        (multiple ? '<button type="button" class="cx-link" data-action="open-picker">Trocar</button>' : '') + '</div>';
+    }
+    /** Linha do serviço; com vários, um <select> nativo transparente cobre a linha ("Alterar") e dispara o mesmo fluxo de troca. */
+    function renderHomeService(m) {
+      const service = m.service, multiple = m.services.length > 1;
+      const detail = [service.duration ? service.duration + ' min' : 'Duração a confirmar', money(service.price)].join(' · ');
+      return '<div class="cx-card cx-svcrow' + (multiple ? ' has-select' : '') + '"><span class="cx-svc-text"><small>Serviço</small><strong>' + esc(service.name) + '</strong><span>' + esc(detail) + '</span></span>' +
+        (multiple ? '<span class="cx-svc-change" aria-hidden="true">Alterar</span><label class="sr-only" for="home-service">Alterar serviço</label><select id="home-service" class="cx-svc-select" data-service-select="home">' +
+          m.services.map(x => '<option value="' + esc(x.id) + '"' + (x.id === service.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select>' : '') + '</div>';
+    }
+    function renderHomeDays(m) {
+      const names = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+      return '<div class="cx-week cx-homeweek" role="group" aria-label="Escolha o dia" data-scroll-x>' + m.days.map(d => {
+        const dt = new Date(d.date + 'T12:00:00Z'), n = d.slots.length, today = d.date === m.today;
+        const label = (today ? 'Hoje' : d.date === addDays(m.today, 1) ? 'Amanhã' : names[dt.getUTCDay()]);
+        const long = formatDateLong(d.date).toLowerCase() + ', ' + (n ? n + ' ' + plural(n, 'horário livre', 'horários livres') : 'sem horários livres');
+        return '<button type="button" class="cx-day' + (today ? ' is-today' : '') + '" data-action="home-day" data-date="' + esc(d.date) + '" aria-pressed="' + (d.date === m.date) + '" aria-label="' + esc(long) + '"' + (n ? '' : ' disabled') + '>' +
+          '<small>' + esc(label) + '</small><b>' + dt.getUTCDate() + '</b><i' + (n ? ' class="has"' : '') + ' aria-hidden="true">' + (n ? '●' : '—') + '</i></button>';
+      }).join('') + '</div>';
+    }
+    /** Só horários livres, agrupados por período. O servidor revalida tudo na confirmação. */
+    function renderHomeSlots(m) {
+      const day = m.days.find(d => d.date === m.date);
+      if (!day || !day.slots.length) return '';
+      return ['Manhã', 'Tarde', 'Noite'].map(period => {
+        const list = day.slots.filter(t => periodOf(t) === period);
+        return list.length ? '<div class="cx-slot-head"><strong>' + period + '</strong></div><div class="cx-slots" role="group" aria-label="Horários da ' + period.toLowerCase() + '">' + list.map(t =>
+          '<button type="button" class="cx-slot" data-action="home-slot" data-date="' + esc(day.date) + '" data-time="' + esc(t) + '" aria-pressed="' + (t === m.time) + '">' + esc(t) + '</button>').join('') + '</div>' : '';
+      }).join('');
+    }
+    function renderHomeAssistant(s) {
+      return '<form class="cx-ask" id="form-home-ask" autocomplete="off"><h2>' + icon('sparkle', 18) + 'Prefere outro horário?</h2>' +
+        '<div class="cx-ask-row"><label class="sr-only" for="home-ask">Diga ao assistente quando prefere cortar</label><input id="home-ask" name="ask" type="text" maxlength="500" enterkeyhint="send" placeholder="Ex.: amanhã à tarde" value="' + esc(s.homeAsk || '') + '">' +
+        '<button type="submit" class="cx-iconbtn" aria-label="Enviar para o assistente">' + icon('up', 18) + '</button></div></form>';
+    }
     function renderHomeNext(s, m) {
-      const pro = m.professional, service = m.service;
-      const multiple = (m.professionals || []).length > 1;
-      let html = '<h1 class="cx-greet">' + (m.user ? 'Olá, ' + esc(firstName(m.user.name)) + '!' : 'Encontre seu próximo corte') + '</h1><p class="cx-sub">' + (m.user ? 'Vamos renovar seu visual?' : 'Veja horários e agende em poucos toques.') + '</p>';
-      html += '<div class="cx-head"><h2>Seu profissional</h2>' + (multiple ? '<button type="button" class="cx-link" data-action="open-picker">Trocar</button>' : '') + '</div>';
-      html += '<button type="button" class="cx-card cx-pro" data-action="open-pro-details" aria-label="Ver perfil de ' + esc(pro.name) + '">' + renderAvatar(pro, 'cx-avatar') +
-        '<span class="cx-pro-text"><strong>' + esc(pro.name) + '</strong>' + (pro.specialty ? '<span>' + esc(pro.specialty) + '</span>' : '') + '<span>' + repLine(pro.reputation) + '</span>' + sponsoredTag(pro) + '</span>' + icon('right', 18).replace('class="ico"', 'class="ico cx-chev"') + '</button>';
-      const price = money(service.price), dur = service.duration ? service.duration + ' min' : 'Duração a confirmar';
-      html += '<section class="cx-card cx-next" aria-label="Próximo horário disponível">';
-      if (m.services.length > 1) {
-        html += '<label class="cx-field-label" for="home-service">Serviço</label><div class="cx-select-wrap"><select id="home-service" class="cx-select" data-service-select="home">' +
-          m.services.map(x => '<option value="' + esc(x.id) + '"' + (x.id === service.id ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('') + '</select>' + icon('down', 18) + '</div><div style="height:10px"></div>';
-      }
+      const service = m.service, offline = !!s.offline;
+      let html = '<h1 class="cx-greet cx-greet-compact">Agende seu corte</h1>' + (m.user ? '<p class="cx-sub">Olá, ' + esc(firstName(m.user.name)) + '!</p>' : '');
+      html += renderHomeProfessional(m) + renderHomeService(m);
+      if (offline) html += '<p class="cx-note cx-offline" role="status">Você está sem conexão. Os horários abaixo podem estar desatualizados e o agendamento só é confirmado online.</p>';
+      html += '<section class="cx-card cx-next cx-quick" aria-label="Escolha o dia e o horário">';
       if (m.status === 'ready') {
-        html += '<p class="cx-eyebrow">Próximo horário disponível</p><p class="cx-time">' + esc(dayWord(m.next.date, m.today)) + ', ' + esc(hLabel(m.next.time)) + '</p>' +
-          '<p class="cx-meta">' + esc(service.name) + ' · ' + esc(dur) + ' · ' + esc(price) + '</p>' +
-          '<button type="button" class="btn cx-cta" data-action="home-book">Agendar horário</button>' +
-          '<div class="cx-center"><button type="button" class="cx-link" data-action="go-tab" data-tab="agenda">Ver outros horários</button></div>';
+        html += '<div class="cx-head cx-quick-head"><h2>Escolha o dia</h2><button type="button" class="cx-link" data-action="go-tab" data-tab="agenda">Calendário completo</button></div>' + renderHomeDays(m) + renderHomeSlots(m) +
+          '<div class="cx-quick-cta"><p class="cx-meta cx-quick-summary" aria-live="polite">' + esc(dayWord(m.date, m.today)) + ' · ' + esc(formatDateBr(m.date).slice(0, 5)) + ' · ' + esc(m.time) + ' · ' + esc(money(service.price)) + '</p>' +
+          '<button type="button" class="btn cx-cta" data-action="home-book" data-date="' + esc(m.date) + '" data-time="' + esc(m.time) + '"' + (offline ? ' disabled' : '') + '>Agendar às ' + esc(m.time) + '</button></div>';
       } else if (m.status === 'loading') {
-        html += '<p class="cx-eyebrow" role="status">Buscando o próximo horário…</p><div class="cx-skeleton" style="height:36px;width:70%;margin:8px 0"></div>';
+        html += '<p class="cx-eyebrow" role="status">Buscando horários…</p><div class="cx-skeleton" style="height:64px;margin:8px 0"></div><div class="cx-skeleton" style="height:96px"></div>';
       } else if (m.status === 'error') {
         html += '<p class="cx-eyebrow">Não foi possível buscar horários agora.</p><button type="button" class="btn cx-cta" data-action="home-find-next">Tentar novamente</button>';
       } else {
         html += '<p class="cx-eyebrow">' + (m.status === 'none' ? 'Sem vagas no período consultado' : 'Sem horários nos próximos dias') + '</p>' +
-          '<p class="cx-meta">' + esc(service.name) + ' · ' + esc(dur) + ' · ' + esc(price) + '</p>' +
           '<button type="button" class="btn cx-cta" data-action="home-find-next">Buscar próxima vaga</button>' +
           '<div class="cx-center"><button type="button" class="cx-link" data-action="go-tab" data-tab="agenda">Abrir agenda</button></div>';
       }
-      html += '</section>';
-      html += '<form class="cx-ask" id="form-home-ask" autocomplete="off"><h2>' + icon('sparkle', 18) + 'Assistente inteligente</h2><p>Quando você prefere cortar?</p>' +
-        '<div class="cx-ask-row"><label class="sr-only" for="home-ask">Mensagem para o assistente</label><input id="home-ask" name="ask" type="text" maxlength="500" enterkeyhint="send" placeholder="Ex.: amanhã à tarde" value="' + esc(s.homeAsk || '') + '">' +
-        '<button type="submit" class="cx-iconbtn" aria-label="Enviar para o assistente">' + icon('up', 18) + '</button></div></form>';
+      html += '</section>' + renderHomeAssistant(s) + (m.status === 'ready' ? '<div class="cx-reviewbar-spacer" aria-hidden="true"></div>' : '');
       return html;
     }
     function renderHome(s) {

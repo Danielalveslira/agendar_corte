@@ -173,11 +173,27 @@ const Availability = (function () {
     const user = resolveProfessional_(slug);
     return {...monthFromContext_(loadContext_(user.user_id,false,serviceId,excludeId),monthKey),scheduleVersion:AppCache.getScheduleVersion(user.user_id)};
   }
+  /**
+   * Janela compacta da Início: até 7 dias a partir da primeira vaga, só com horários livres (HH:mm em ordem).
+   * O período (Manhã/Tarde/Noite) não viaja: a tela o deriva do horário, com a mesma regra de buildSlotsForDate_.
+   * Calcula apenas sobre o contexto já carregado: não lê a planilha de novo.
+   */
+  const QUICK_DAYS=7;
+  function quickWeek_(ctx,startDate) {
+    const days=[];
+    for(let i=0;i<QUICK_DAYS;i++) {
+      const date=Utils.addDays(startDate,i);
+      if(date>ctx.maxDate)break;
+      const day=ctx.day(date);
+      days.push({date,slots:day.slots.filter(item=>item.status==='available').map(item=>item.time)});
+    }
+    return {start:startDate,days};
+  }
   function nextAvailable(slug,serviceId){
     const user=resolveProfessional_(slug),ctx=loadContext_(user.user_id,false,serviceId);
     for(let date=ctx.today;date<=ctx.maxDate;date=Utils.addDays(date,1)){
       const slot=ctx.day(date).slots.find(item=>item.status==='available');
-      if(slot)return {date,time:slot.time};
+      if(slot)return {date,time:slot.time,quick:quickWeek_(ctx,date)};
     }
     return null;
   }
@@ -241,7 +257,7 @@ const Availability = (function () {
     }
     serviceId=serviceList.some(s=>s.id===serviceId)?serviceId:serviceList[0].id;
     const today=Utils.todayStr(), ver=AppCache.getScheduleVersion(user.user_id);
-    const key='boot_v6_'+user.user_id+'_'+ver+'_'+serviceId+'_'+today;
+    const key='boot_v7_'+user.user_id+'_'+ver+'_'+serviceId+'_'+today;
     let ctx;
     function getContext(){return ctx||(ctx=loadContext_(user.user_id,false,serviceId));}
     let summary=AppCache.get(key);
@@ -254,10 +270,10 @@ const Availability = (function () {
         if(day.freeCount) days.push({date,time:day.slots.find(x=>x.status==='available').time});
       }
       const first=days[0];
-      summary={maxDate:current.maxDate,firstDate:first?first.date:today,firstTime:first?first.time:null,text:Conversation.greeting(days,today,user,serviceList)};
+      summary={maxDate:current.maxDate,firstDate:first?first.date:today,firstTime:first?first.time:null,quick:first?quickWeek_(current,first.date):null,text:Conversation.greeting(days,today,user,serviceList)};
       AppCache.put(key,summary,15);
     }
-    const result={professional,professionals,services:serviceList,serviceId,today,maxDate:summary.maxDate,summary:summary.text,selectedDate:summary.firstDate,nextAvailable:summary.firstTime?{date:summary.firstDate,time:summary.firstTime,serviceId:serviceId,slug:user.slug}:null,scheduleVersion:ver};
+    const result={professional,professionals,services:serviceList,serviceId,today,maxDate:summary.maxDate,summary:summary.text,selectedDate:summary.firstDate,nextAvailable:summary.firstTime?{date:summary.firstDate,time:summary.firstTime,serviceId:serviceId,slug:user.slug}:null,quick:summary.quick?{start:summary.quick.start,days:summary.quick.days,serviceId:serviceId,slug:user.slug}:null,scheduleVersion:ver};
     if(includeCalendar) {
       const current=getContext();
       const requested=requestedDateStr?Validation.validateDateStr(requestedDateStr,'Data'):'';
