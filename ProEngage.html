@@ -1,0 +1,413 @@
+<script>
+/**
+ * ProEngage.html — painel profissional: Clientes (carteira, filtros, busca, detalhe), Lista de espera da agenda e Fidelidade (programa, clientes,
+ * resgate no recebimento). Pacote sob demanda "proeng": só é baixado quando o profissional abre uma dessas telas ou o recebimento.
+ * Somente leitura para clientes (sem exportação, sem envio de mensagens); todo cálculo de regra e de valor vem do servidor (centavos inteiros).
+ * Todo texto vindo do servidor é escapado. Os dados pertencem ao profissional logado: trocar de conta descarta o estado.
+ */
+(function () {
+  'use strict';
+  const { esc, icon } = UI;
+  const brl = cents => (cents === null || cents === undefined || !Number.isFinite(Number(cents)) ? '—' : (Number(cents) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }));
+  const day = v => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || '')); return m ? m[3] + '/' + m[2] + '/' + m[1] : '—'; };
+  const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+  const SITUATION = { lapsed: 'Sem retorno recente', recurring: 'Recorrente', new: 'Novo', none: 'Sem atendimento concluído' };
+  const STATUS = { scheduled: 'Agendado', confirmed: 'Confirmado', completed: 'Concluído', cancelled: 'Cancelado', no_show: 'Faltou', expired: 'Expirado' };
+  const FILTERS = [['all', 'Todos'], ['recurring', 'Recorrentes'], ['lapsed', 'Sem retorno recente'], ['new', 'Novos'], ['no_completed', 'Sem atendimento concluído'], ['upcoming', 'Com agendamento futuro']];
+  const SORTS = [['last', 'Atendimento mais recente'], ['name', 'Nome (A–Z)'], ['frequency', 'Mais frequentes']];
+  const WAIT_STATUS = { active: 'Ativa', fulfilled: 'Atendida', cancelled: 'Cancelada', expired: 'Encerrada' };
+  const REWARD_STATUS = { available: 'Disponível', redeemed: 'Usada', expired: 'Vencida', revoked: 'Cancelada' };
+
+  const fresh = () => ({
+    owner: '',
+    c: { f: { query: '', filter: 'all', sort: 'last', window_days: 30, limit: 20, page: 1 }, data: null, loading: false, error: '', detail: null, scroll: 0, seq: 0, at: 0,
+      d: { tab: 'summary', summary: null, loading: false, error: '', hist: null, histLoading: false, histError: '', histPage: 1, seq: 0 } },
+    w: { status: 'active', page: 1, limit: 20, data: null, loading: false, error: '', seq: 0 },
+    l: { program: null, loading: false, error: '', form: null, busy: false, msg: '', confirm: false, reqKey: '', reqId: '', seq: 0,
+      clients: { filter: '', query: '', page: 1, limit: 20, data: null, loading: false, error: '', seq: 0 } }
+  });
+
+  function create(core) {
+    const { state, toast } = core;
+    const pageHead = (title, action) => '<div class="pro-pagehead"><button type="button" class="pro-back" data-action="' + (action || 'admin-back') + '" aria-label="Voltar">' + icon('left', 20) + '<span>Voltar</span></button><h1 class="pro-title">' + esc(title) + '</h1></div>';
+    const card = html => '<section class="pro-card">' + html + '</section>';
+    const note = text => '<p class="pro-muted">' + esc(text) + '</p>';
+    const loading = text => '<section class="pro-card" role="status" aria-live="polite"><div class="pro-skeleton" aria-hidden="true"></div><p class="pro-muted">' + esc(text || 'Carregando…') + '</p></section>';
+    const failure = (message, action) => '<section class="pro-card" role="alert"><p>' + esc(message) + '</p><button type="button" class="btn btn-outline btn-sm" data-action="' + action + '">Tentar novamente</button></section>';
+    const ownerId = () => (state.user && state.user.user_id) || '';
+    function S() { if (!state.pe || state.pe.owner !== ownerId()) { state.pe = fresh(); state.pe.owner = ownerId(); } return state.pe; }
+    function expired(err) { if (err && (err.code === 'UNAUTHORIZED' || !Api.getToken())) { core.adminSessionExpired(); return true; } return false; }
+    const rerender = () => core.rerender();
+    const opt = (list, value) => list.map(o => '<option value="' + o[0] + '"' + (String(o[0]) === String(value) ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('');
+    function pager(page, pages, prev, next, label) {
+      if (pages <= 1) return '';
+      return '<nav class="pe-pager" aria-label="' + esc(label) + '"><button type="button" class="btn btn-outline btn-sm" data-action="' + prev + '"' + (page <= 1 ? ' disabled' : '') + '>Anterior</button><span aria-live="polite">Página ' + page + ' de ' + pages + '</span><button type="button" class="btn btn-outline btn-sm" data-action="' + next + '"' + (page >= pages ? ' disabled' : '') + '>Próxima</button></nav>';
+    }
+
+    /* ------------------------------------------------------------------ Clientes */
+    async function loadClients(opts) {
+      const quiet = !!(opts && opts.quiet), s = S().c, seq = ++s.seq;
+      s.loading = true; s.error = '';
+      if (quiet) paintResults(); else rerender();
+      try {
+        const data = await Api.getProClients(Object.assign({}, s.f));
+        if (seq !== s.seq) return;
+        s.data = data; s.f.page = data.page; s.at = Date.now();
+      } catch (err) { if (seq !== s.seq) return; if (expired(err)) return; s.error = (err && err.message) || 'Não foi possível carregar os clientes.'; }
+      s.loading = false;
+      if (state.adminTab !== 'clients' || s.detail) return;
+      if (quiet && document.getElementById('pe-results')) { paintResults(); paintCards(); } else rerender();
+    }
+    function cardButton(label, value, filter, f) {
+      return '<button type="button" class="pe-stat" data-action="pe-filter" data-filter="' + filter + '" aria-pressed="' + (f.filter === filter) + '"><span class="pe-stat-n">' + (value === undefined ? '—' : value) + '</span><span class="pe-stat-l">' + esc(label) + '</span></button>';
+    }
+    function cardsHtml(s) {
+      const c = (s.data && s.data.counts) || {};
+      return cardButton('Total de clientes', c.total, 'all', s.f) + cardButton('Recorrentes', c.recurring, 'recurring', s.f) + cardButton('Sem retorno recente', c.lapsed, 'lapsed', s.f);
+    }
+    function rowHtml(item) {
+      const sit = item.situation || {};
+      return '<li><button type="button" class="pe-client" data-action="pe-client-open" data-id="' + esc(item.client_id) + '"><span class="pe-client-main"><strong>' + esc(item.name) + '</strong>' +
+        '<small>' + (item.completed ? plural(item.completed, 'atendimento concluído', 'atendimentos concluídos') + ' · último em ' + esc(day(item.last_completed)) : 'Nenhum atendimento concluído') +
+        (item.has_upcoming ? ' · tem agendamento futuro' : '') + '</small></span><span class="pe-badge pe-' + esc(sit.key || 'none') + '">' + esc(sit.label || SITUATION[sit.key] || '') + '</span><span class="pro-chev" aria-hidden="true">' + icon('right', 18) + '</span></button></li>';
+    }
+    function resultsHtml(s) {
+      if (s.loading && !s.data) return loading('Carregando clientes…');
+      if (s.error && !s.data) return failure(s.error, 'pe-retry');
+      const data = s.data; if (!data) return '';
+      const err = s.error ? '<p class="cx-error" role="alert">' + esc(s.error) + '</p>' : '';
+      if (!data.items.length) {
+        const filtered = s.f.query || s.f.filter !== 'all';
+        return err + '<div class="pro-card pe-empty"><p>' + (filtered ? 'Nenhum cliente encontrado com estes filtros.' : 'Você ainda não tem clientes com agendamento.') + '</p>' +
+          (filtered ? '<button type="button" class="btn btn-outline btn-sm" data-action="pe-clear">Limpar filtros</button>' : note('Quem agendar com você pelo aplicativo aparecerá aqui.')) + '</div>';
+      }
+      return err + '<p class="pro-muted" role="status" aria-live="polite">' + plural(data.total, 'cliente', 'clientes') + (s.loading ? ' · atualizando…' : '') + '</p><ul class="pe-list" aria-busy="' + !!s.loading + '">' + data.items.map(rowHtml).join('') + '</ul>' +
+        pager(data.page, data.pages, 'pe-page-prev', 'pe-page-next', 'Paginação de clientes');
+    }
+    function paintResults() { const el = document.getElementById('pe-results'); if (el) el.innerHTML = resultsHtml(S().c); }
+    function paintCards() { const el = document.getElementById('pe-cards'); if (el) el.innerHTML = cardsHtml(S().c); }
+    function renderClients() {
+      const s = S().c;
+      if (s.detail) return renderDetail();
+      const wins = (s.data && s.data.windows) || [7, 15, 30, 60, 90, 180, 365];
+      return pageHead('Clientes') +
+        '<p class="pro-muted">Pessoas que já agendaram com você. Os dados são só para consulta: não há envio de mensagens nem exportação.</p>' +
+        '<div class="pe-stats" id="pe-cards" role="group" aria-label="Resumo da carteira">' + cardsHtml(s) + '</div>' +
+        '<div class="pe-tools"><div class="field"><label for="pe-search">Buscar por nome ou telefone</label><input class="input" id="pe-search" type="search" data-pe-search maxlength="100" autocomplete="off" value="' + esc(s.f.query) + '"></div>' +
+        '<div class="field"><label for="pe-filter">Situação</label><select class="input" id="pe-filter" data-pe-select="filter">' + opt(FILTERS, s.f.filter) + '</select></div>' +
+        '<div class="field"><label for="pe-sort">Ordenar por</label><select class="input" id="pe-sort" data-pe-select="sort">' + opt(SORTS, s.f.sort) + '</select></div>' +
+        '<div class="field"><label for="pe-window">Considerar “sem retorno” após</label><select class="input" id="pe-window" data-pe-select="window_days">' + wins.map(d => '<option value="' + d + '"' + (d === s.f.window_days ? ' selected' : '') + '>' + d + ' dias</option>').join('') + '</select></div>' +
+        '<div class="field"><label for="pe-limit">Por página</label><select class="input" id="pe-limit" data-pe-select="limit">' + opt([[20, '20'], [50, '50']], s.f.limit) + '</select></div></div>' +
+        '<div id="pe-results">' + resultsHtml(s) + '</div>';
+    }
+
+    /* ----- detalhe do cliente (filtros, página e rolagem da lista ficam guardados para o "Voltar") */
+    async function openClient(id) {
+      const s = S().c; s.scroll = window.scrollY || 0; s.detail = id; s.d = fresh().c.d; s.d.loading = true;
+      const seq = ++s.d.seq; rerender(); window.scrollTo(0, 0);
+      try { const out = await Api.getProClientDetail(id); if (seq !== s.d.seq) return; s.d.summary = out; }
+      catch (err) { if (seq !== s.d.seq) return; if (expired(err)) return; s.d.error = (err && err.message) || 'Não foi possível carregar o cliente.'; }
+      s.d.loading = false; if (s.detail === id) rerender();
+    }
+    async function loadHistory(page) {
+      const s = S().c, id = s.detail, seq = ++s.d.seq; s.d.histLoading = true; s.d.histError = ''; s.d.histPage = page || 1; rerender();
+      try { const out = await Api.getProClientHistory(id, s.d.histPage, 20); if (seq !== s.d.seq) return; s.d.hist = out; s.d.histPage = out.page; }
+      catch (err) { if (seq !== s.d.seq) return; if (expired(err)) return; s.d.histError = (err && err.message) || 'Não foi possível carregar o histórico.'; }
+      s.d.histLoading = false; if (s.detail === id) rerender();
+    }
+    function fact(label, value, hint) { return '<div class="pe-fact"><dt>' + esc(label) + '</dt><dd>' + value + (hint ? '<small>' + esc(hint) + '</small>' : '') + '</dd></div>'; }
+    function summaryPanel(d) {
+      const sm = d.summary, c = d.client, avg = sm.average_return_days, none = avg === null || avg === undefined;
+      return '<dl class="pe-facts">' + fact('Atendimentos concluídos', String(sm.completed)) + fact('Cancelados', String(sm.cancelled)) + fact('Faltas', String(sm.no_show)) +
+        fact('Primeiro atendimento', esc(day(sm.first_completed))) + fact('Último atendimento', esc(day(sm.last_completed))) +
+        fact('Serviço mais frequente', sm.favorite_service ? esc(sm.favorite_service.name) : '—', sm.favorite_service ? plural(sm.favorite_service.count, 'vez', 'vezes') : '') +
+        fact('Retorno médio', none ? 'Dados insuficientes' : plural(avg, 'dia', 'dias'), none ? 'São necessários ao menos 3 atendimentos concluídos.' : 'Média entre os atendimentos concluídos.') +
+        fact('Valor registrado (recebimentos)', esc(brl(sm.recorded_value_cents)), sm.recorded_count ? plural(sm.recorded_count, 'recebimento registrado', 'recebimentos registrados') : 'Nenhum recebimento registrado') +
+        fact('Valor contratado (preço do serviço)', esc(brl(sm.contracted_value_cents)), sm.completed_without_receipt ? plural(sm.completed_without_receipt, 'atendimento sem recebimento registrado', 'atendimentos sem recebimento registrado') : '') + '</dl>' +
+        '<p class="pro-muted">“Valor registrado” soma os recebimentos que você informou; “contratado” soma o preço dos serviços. Eles podem diferir (descontos, pendências).</p>' +
+        (c.phone ? '<p><a class="cx-link" href="tel:' + esc(String(c.phone).replace(/[^\d+]/g, '')) + '">' + esc(c.phone) + '</a></p>' : '');
+    }
+    function historyPanel(s) {
+      const d = s.d;
+      if (d.histLoading && !d.hist) return loading('Carregando histórico…');
+      if (d.histError && !d.hist) return failure(d.histError, 'pe-hist-retry');
+      if (!d.hist) return '';
+      if (!d.hist.items.length) return note('Nenhum atendimento no histórico.');
+      return '<ul class="pe-list pe-hist" aria-busy="' + !!d.histLoading + '">' + d.hist.items.map(a => '<li class="pe-hist-row"><span><strong>' + esc(day(a.appointment_date)) + ' · ' + esc(a.start_time) + '</strong><small>' + esc(a.service_name || 'Serviço') + '</small></span>' +
+        '<span class="pe-hist-side"><span class="pe-badge pe-st-' + esc(a.status) + '">' + esc(STATUS[a.status] || a.status) + '</span><small>' + (a.status === 'completed' ? 'Registrado: ' + esc(brl(a.recorded_cents)) + ' · Contratado: ' + esc(brl(a.contracted_cents)) : '') + '</small></span></li>').join('') + '</ul>' +
+        pager(d.hist.page, d.hist.pages, 'pe-hist-prev', 'pe-hist-next', 'Paginação do histórico');
+    }
+    function nextPanel(d) {
+      const n = d.next;
+      return n ? '<div class="pe-next"><strong>' + esc(day(n.appointment_date)) + ' · ' + esc(n.start_time) + (n.end_time ? ' – ' + esc(n.end_time) : '') + '</strong><span>' + esc(n.service_name || 'Serviço') + ' · ' + esc(STATUS[n.status] || n.status) + '</span></div>' : note('Nenhum agendamento futuro.');
+    }
+    function loyaltyPanel(d) {
+      const l = d.loyalty;
+      if (!l) return note('O programa de fidelidade não está ativo na plataforma.');
+      if (!l.enabled && !(l.rewards && l.rewards.length)) return note('Você não está com o programa de fidelidade ativo.');
+      const p = l.progress || { count: 0, target: 0 }, pct = p.target ? Math.max(0, Math.min(100, p.count / p.target * 100)) : 0;
+      return '<div class="pe-prog"><span class="pe-prog-n">' + p.count + ' de ' + p.target + '</span><span class="pe-bar" role="progressbar" aria-label="Progresso do cartão" aria-valuemin="0" aria-valuemax="' + p.target + '" aria-valuenow="' + p.count + '"><i style="width:' + pct.toFixed(0) + '%"></i></span></div>' +
+        ((l.rewards || []).length ? '<ul class="pe-list">' + l.rewards.map(r => '<li class="pe-hist-row"><span><strong>' + r.discount_percent + '% de desconto</strong><small>' + esc(REWARD_STATUS[r.status] || '') + (r.status === 'available' ? ' até ' + esc(day(r.expires_at)) : r.status === 'redeemed' ? ' em ' + esc(day(r.redeemed_at)) : '') + '</small></span></li>').join('') + '</ul>' : note('Nenhuma recompensa ainda.'));
+    }
+    function renderDetail() {
+      const s = S().c, d = s.d;
+      let html = pageHead(d.summary ? d.summary.client.name : 'Cliente', 'pe-client-back');
+      if (d.loading && !d.summary) return html + loading('Carregando cliente…');
+      if (d.error && !d.summary) return html + failure(d.error, 'pe-detail-retry');
+      if (!d.summary) return html;
+      const sit = d.summary.summary.situation || {}, tabs = [['summary', 'Resumo'], ['history', 'Histórico'], ['next', 'Próximo atendimento']];
+      if (d.summary.loyalty) tabs.push(['loyalty', 'Fidelidade']);
+      html += '<p><span class="pe-badge pe-' + esc(sit.key || 'none') + '">' + esc(sit.label || '') + '</span> <small class="pro-muted">Cliente desde ' + esc(day(d.summary.client.linked_since)) + '</small></p>' +
+        '<div class="pe-tabs" role="group" aria-label="Seções do cliente">' + tabs.map(t => '<button type="button" class="pe-tab" data-action="pe-dtab" data-t="' + t[0] + '" aria-pressed="' + (d.tab === t[0]) + '">' + t[1] + '</button>').join('') + '</div>';
+      const body = d.tab === 'history' ? historyPanel(s) : d.tab === 'next' ? nextPanel(d.summary) : d.tab === 'loyalty' ? loyaltyPanel(d.summary) : summaryPanel(d.summary);
+      return html + '<section class="pro-card" aria-live="polite">' + body + '</section>';
+    }
+    function closeClient() {
+      const s = S().c, y = s.scroll; s.detail = null; s.d = fresh().c.d; rerender();
+      requestAnimationFrame(() => window.scrollTo(0, y));
+      if (!s.data) loadClients();
+    }
+
+    /* ------------------------------------------------------------------ Lista de espera (agenda) */
+    async function loadWaitlist() {
+      const s = S().w, seq = ++s.seq; s.loading = true; s.error = ''; rerender();
+      try { const data = await Api.getProWaitlist({ status: s.status, page: s.page, limit: s.limit }); if (seq !== s.seq) return; s.data = data; s.page = data.page; }
+      catch (err) { if (seq !== s.seq) return; if (expired(err)) return; s.error = (err && err.message) || 'Não foi possível carregar a lista de espera.'; }
+      s.loading = false; if (state.adminTab === 'waitlist') rerender();
+    }
+    function renderWaitlist() {
+      const s = S().w, d = s.data;
+      let html = pageHead('Lista de espera');
+      if (s.loading && !d) return html + loading('Carregando lista de espera…');
+      if (s.error && !d) return html + failure(s.error, 'pe-retry');
+      if (!d) return html;
+      if (!d.enabled && !d.items.length) return html + card(note('A lista de espera não está ativa na plataforma no momento.'));
+      const sm = d.summary, pl = sm.periods || {}, nt = sm.notices || {};
+      html += '<p class="pro-muted">Clientes que pediram aviso quando surgir uma vaga. Eles são avisados por e-mail; nada é reservado automaticamente e você não precisa agir.</p>' +
+        '<div class="pe-stats" role="group" aria-label="Resumo da lista de espera"><div class="pe-stat"><span class="pe-stat-n">' + sm.active + '</span><span class="pe-stat-l">Ativas</span></div>' +
+        '<div class="pe-stat"><span class="pe-stat-n">' + sm.opportunities + '</span><span class="pe-stat-l">Com horário livre agora</span></div>' +
+        '<div class="pe-stat"><span class="pe-stat-n">' + sm.fulfilled_30d + '</span><span class="pe-stat-l">Atendidas em 30 dias</span></div></div>' +
+        '<p class="pro-muted">Atendidas após aviso (30 dias): ' + sm.fulfilled_after_notice_30d + ' · Por período: manhã ' + (pl.morning || 0) + ', tarde ' + (pl.afternoon || 0) + ', noite ' + (pl.evening || 0) + ', qualquer ' + (pl.any || 0) +
+        ' · Avisos enviados/gerados: ' + (nt.sent || 0) + '/' + (nt.generated || 0) + '</p>' +
+        '<div class="field"><label for="pe-wstatus">Mostrar</label><select class="input" id="pe-wstatus" data-pe-select="wstatus">' + opt([['active', 'Ativas'], ['fulfilled', 'Atendidas'], ['all', 'Todas']], s.status) + '</select></div>';
+      if (s.error) html += '<p class="cx-error" role="alert">' + esc(s.error) + '</p>';
+      if (!d.items.length) return html + card(note('Nenhuma solicitação nesta visão.'));
+      return html + '<ul class="pe-list" aria-busy="' + !!s.loading + '">' + d.items.map(i => '<li class="pe-hist-row"><span><strong>' + esc(i.client_name) + '</strong><small>' + esc(i.service_name) + ' · ' + esc(day(i.date_start)) + (i.date_end !== i.date_start ? ' a ' + esc(day(i.date_end)) : '') + ' · ' + esc(i.period_label) + '</small></span>' +
+        '<span class="pe-hist-side"><span class="pe-badge' + (i.opportunity ? ' pe-recurring' : '') + '">' + esc(i.opportunity ? 'Há horário livre' : WAIT_STATUS[i.status] || 'Encerrada') + '</span>' + (i.notices ? '<small>' + plural(i.notices, 'aviso', 'avisos') + '</small>' : '') + '</span></li>').join('') + '</ul>' +
+        pager(d.page, d.pages, 'pe-w-prev', 'pe-w-next', 'Paginação da lista de espera');
+    }
+
+    /* ------------------------------------------------------------------ Fidelidade (programa e clientes) */
+    async function loadProgram() {
+      const s = S().l, seq = ++s.seq; s.loading = true; s.error = ''; rerender();
+      try { const out = await Api.getLoyaltyProgram(); if (seq !== s.seq) return; s.program = out; s.form = null; }
+      catch (err) { if (seq !== s.seq) return; if (expired(err)) return; s.error = (err && err.message) || 'Não foi possível carregar o programa.'; }
+      s.loading = false; if (state.adminTab === 'loyalty') rerender();
+      if (s.program && s.program.enabled_module && !s.clients.data) loadLoyaltyClients();
+    }
+    async function loadLoyaltyClients(opts) {
+      const quiet = !!(opts && opts.quiet), c = S().l.clients, seq = ++c.seq; c.loading = true; c.error = '';
+      if (quiet) paintLoyaltyClients(); else rerender();
+      try { const out = await Api.getLoyaltyClients({ filter: c.filter, query: c.query, page: c.page, limit: c.limit }); if (seq !== c.seq) return; c.data = out; c.page = out.page; }
+      catch (err) { if (seq !== c.seq) return; if (expired(err)) return; c.error = (err && err.message) || 'Não foi possível carregar os clientes do programa.'; }
+      c.loading = false;
+      if (state.adminTab !== 'loyalty') return;
+      if (quiet && document.getElementById('pe-lclients')) paintLoyaltyClients(); else rerender();
+    }
+    function formOf(p) {
+      const cur = p.program;
+      return { enabled: cur ? cur.status === 'active' : true, target: cur ? cur.target : 5, discount: cur ? cur.discount_percent : 10, validity: cur ? cur.validity_days : 30,
+        services: !cur || cur.services === 'all' ? 'all' : cur.services.map(x => x.id) };
+    }
+    function previewText(f) {
+      const t = Number(f.target), d = Number(f.discount), v = Number(f.validity);
+      if (![t, d, v].every(Number.isInteger)) return 'Preencha os números para ver o resumo.';
+      return 'A cada ' + plural(t, 'atendimento concluído', 'atendimentos concluídos') + ', o cliente ganha ' + d + '% de desconto em um próximo atendimento' + (f.services === 'all' ? '' : ' dos serviços escolhidos') + ', válido por ' + plural(v, 'dia', 'dias') + '. O desconto é aplicado por você ao registrar o recebimento; não é automático.';
+    }
+    function lcRow(c) {
+      return '<li class="pe-hist-row"><span><strong>' + esc(c.name) + '</strong><small>' + c.progress + ' de ' + c.target + ' no ciclo ' + c.cycle + (c.last_credit_at ? ' · último ponto em ' + esc(day(c.last_credit_at)) : '') + '</small></span>' +
+        '<span class="pe-hist-side">' + (c.rewards_available ? '<span class="pe-badge pe-recurring">' + plural(c.rewards_available, 'recompensa disponível', 'recompensas disponíveis') + '</span>' : '') + (c.rewards_redeemed ? '<small>' + plural(c.rewards_redeemed, 'usada', 'usadas') + '</small>' : '') + '</span></li>';
+    }
+    function lcHtml(c) {
+      if (c.loading && !c.data) return loading('Carregando clientes do programa…');
+      if (c.error && !c.data) return failure(c.error, 'pe-lc-retry');
+      if (!c.data) return '';
+      if (!c.data.items.length) return note(c.query || c.filter ? 'Nenhum cliente encontrado com estes filtros.' : 'Nenhum cliente pontuou ainda. Os pontos começam a valer a partir da ativação do programa.');
+      return '<ul class="pe-list" aria-busy="' + !!c.loading + '">' + c.data.items.map(lcRow).join('') + '</ul>' + pager(c.data.page, c.data.pages, 'pe-lc-prev', 'pe-lc-next', 'Paginação dos clientes do programa');
+    }
+    function paintLoyaltyClients() { const el = document.getElementById('pe-lclients'); if (el) el.innerHTML = lcHtml(S().l.clients); }
+    function renderLoyalty() {
+      const s = S().l, p = s.program;
+      let html = pageHead('Fidelidade');
+      if (s.loading && !p) return html + loading('Carregando programa…');
+      if (s.error && !p) return html + failure(s.error, 'pe-retry');
+      if (!p) return html;
+      if (!p.enabled_module) return html + card(note('O programa de fidelidade ainda não está disponível na plataforma.'));
+      const f = s.form || (s.form = formOf(p)), st = p.stats || {}, rw = st.rewards || {}, b = p.bounds;
+      html += '<p class="pro-muted">Um ponto por atendimento concluído. O desconto é um benefício separado: o preço do serviço não muda e o valor final aparece ao registrar o recebimento.</p>' +
+        '<div class="pe-stats" role="group" aria-label="Resumo do programa"><div class="pe-stat"><span class="pe-stat-n">' + (st.participants || 0) + '</span><span class="pe-stat-l">Participantes</span></div><div class="pe-stat"><span class="pe-stat-n">' + (st.in_progress || 0) + '</span><span class="pe-stat-l">Com cartão em andamento</span></div>' +
+        '<div class="pe-stat"><span class="pe-stat-n">' + (rw.available || 0) + '</span><span class="pe-stat-l">Recompensas disponíveis</span></div></div>' +
+        '<p class="pro-muted">Usadas: ' + (rw.redeemed || 0) + ' · Vencidas: ' + (rw.expired || 0) + ' · Vencendo em 7 dias: ' + (st.expiring_soon || 0) + '</p>';
+      html += '<section class="pro-card"><h2 class="pro-h2">Regras do programa</h2>' +
+        '<label class="pro-toggle"><input type="checkbox" id="pe-l-enabled" data-pe-l="enabled"' + (f.enabled ? ' checked' : '') + '><span>Programa ativo</span></label>' +
+        '<div class="pro-two"><div class="field"><label for="pe-l-target">Atendimentos para a recompensa (' + b.target.min + ' a ' + b.target.max + ')</label><input class="input" id="pe-l-target" data-pe-l="target" type="number" inputmode="numeric" min="' + b.target.min + '" max="' + b.target.max + '" value="' + esc(f.target) + '"></div>' +
+        '<div class="field"><label for="pe-l-discount">Desconto (' + b.discount_percent.min + '% a ' + b.discount_percent.max + '%)</label><input class="input" id="pe-l-discount" data-pe-l="discount" type="number" inputmode="numeric" min="' + b.discount_percent.min + '" max="' + b.discount_percent.max + '" value="' + esc(f.discount) + '"></div></div>' +
+        '<div class="field"><label for="pe-l-validity">Validade da recompensa, em dias (' + b.validity_days.min + ' a ' + b.validity_days.max + ')</label><input class="input" id="pe-l-validity" data-pe-l="validity" type="number" inputmode="numeric" min="' + b.validity_days.min + '" max="' + b.validity_days.max + '" value="' + esc(f.validity) + '"></div>' +
+        '<fieldset class="pro-methods"><legend>Serviços participantes</legend><label class="pro-method"><input type="radio" name="pe-l-svc" value="all" data-pe-l="svcmode"' + (f.services === 'all' ? ' checked' : '') + '><span>Todos</span></label>' +
+        '<label class="pro-method"><input type="radio" name="pe-l-svc" value="some" data-pe-l="svcmode"' + (f.services !== 'all' ? ' checked' : '') + '><span>Escolher</span></label></fieldset>' +
+        (f.services !== 'all' ? '<div class="pe-svc">' + p.services.map(x => '<label class="pro-toggle"><input type="checkbox" data-pe-l="svc" value="' + esc(x.id) + '"' + (f.services.indexOf(x.id) !== -1 ? ' checked' : '') + '><span>' + esc(x.name) + '</span></label>').join('') + '</div>' : '') +
+        '<p class="pro-note" id="pe-l-preview" role="status">' + esc(previewText(f)) + '</p>' +
+        '<p class="pro-muted">Mudar as regras vale só para o próximo cartão de cada cliente; cartões em andamento e recompensas já emitidas mantêm as regras de quando começaram. Não há pontos retroativos.</p>' +
+        (s.confirm ? '<p class="pro-note" role="alert">' + esc(s.msg) + '</p>' : s.msg ? '<p class="cx-error" role="alert">' + esc(s.msg) + '</p>' : '') +
+        '<div class="cx-sheet-actions"><button type="button" class="btn" data-action="pe-l-save"' + (s.busy ? ' disabled aria-busy="true"' : '') + '>' + (s.busy ? 'Salvando…' : s.confirm ? 'Confirmar e salvar' : 'Salvar programa') + '</button></div></section>';
+      return html + '<h2 class="pro-h2">Clientes no programa</h2><div class="pe-tools"><div class="field"><label for="pe-lsearch">Buscar por nome</label><input class="input" id="pe-lsearch" type="search" data-pe-lsearch maxlength="100" autocomplete="off" value="' + esc(s.clients.query) + '"></div>' +
+        '<div class="field"><label for="pe-lfilter">Mostrar</label><select class="input" id="pe-lfilter" data-pe-select="lfilter">' + opt([['', 'Todos'], ['in_progress', 'Com cartão em andamento'], ['available', 'Com recompensa disponível']], s.clients.filter) + '</select></div></div>' +
+        '<div id="pe-lclients">' + lcHtml(s.clients) + '</div>';
+    }
+    function readForm() {
+      const f = S().l.form; if (!f) return;
+      const v = id => { const el = document.getElementById(id); return el ? el.value : ''; };
+      f.enabled = !!(document.getElementById('pe-l-enabled') || {}).checked; f.target = v('pe-l-target'); f.discount = v('pe-l-discount'); f.validity = v('pe-l-validity');
+      const mode = document.querySelector('input[name="pe-l-svc"]:checked');
+      if (mode && mode.value === 'all') f.services = 'all';
+      else { const boxes = [...document.querySelectorAll('input[data-pe-l="svc"]')]; f.services = boxes.length ? boxes.filter(b => b.checked).map(b => b.value) : (f.services === 'all' ? [] : f.services); }
+    }
+    async function saveProgram() {
+      const s = S().l; if (s.busy || !s.program) return; readForm(); const f = s.form;
+      const body = f.enabled ? { enabled: true, target: Number(f.target), discount_percent: Number(f.discount), validity_days: Number(f.validity), services: f.services === 'all' ? 'all' : f.services } : { enabled: false };
+      if (f.enabled && (![body.target, body.discount_percent, body.validity_days].every(Number.isInteger) || (body.services !== 'all' && !body.services.length))) { s.msg = 'Confira os números e escolha ao menos um serviço participante.'; s.confirm = false; rerender(); return; }
+      const key = JSON.stringify([body, s.program.revision, s.confirm]);
+      if (s.reqKey !== key) { s.reqKey = key; s.reqId = core.requestId(); }      // mesma intenção reenviada = mesma operação (resposta perdida não duplica revisão)
+      s.busy = true; rerender();
+      try {
+        await Api.saveLoyaltyProgram(Object.assign({ request_id: s.reqId, expected_revision: s.program.revision, confirm_in_progress: s.confirm === true }, body));
+        s.confirm = false; s.msg = ''; s.form = null; s.busy = false; toast('Programa de fidelidade salvo.'); await loadProgram(); return;
+      } catch (err) {
+        if (expired(err)) return;
+        if (err && err.code === 'CONFIRMATION_REQUIRED') { s.confirm = true; s.msg = err.message; }
+        else if (err && err.code === 'STALE_ACTION') { s.confirm = false; s.msg = ''; s.busy = false; toast(err.message); await loadProgram(); return; }
+        else { s.confirm = false; s.msg = (err && err.message) || 'Não foi possível salvar. Tente novamente.'; }
+      }
+      s.busy = false; rerender();
+    }
+
+    /* ------------------------------------------------------------------ Resgate no recebimento (folha "Concluir atendimento") */
+    function rewardBlock(m) {
+      const l = m && m.loy; if (!l) return '';
+      if (l.loading) return '<div class="pe-reward" role="status"><small class="pro-muted">Verificando recompensas de fidelidade…</small></div>';
+      if (l.benefit) return '<div class="pe-reward" role="status"><strong>Benefício de fidelidade aplicado</strong><p class="pro-muted">' + esc(l.benefit.discount_percent + '% de desconto') + ' · valor original ' + esc(brl(l.benefit.original_cents)) + ' · desconto ' + esc(brl(l.benefit.discount_cents)) + ' · <strong>valor a receber ' + esc(brl(l.benefit.final_cents)) + '</strong></p></div>';
+      if (!l.rewards || !l.rewards.length) return '';
+      if (l.price_cents == null) return '<div class="pe-reward"><p class="pro-muted">Este cliente tem recompensa de fidelidade, mas o atendimento não tem valor registrado para calcular o desconto.</p></div>';
+      return '<fieldset class="pe-reward"><legend>Recompensa de fidelidade disponível</legend><label class="pro-method"><input type="radio" name="pe-reward" value=""' + (!l.selected ? ' checked' : '') + ' data-pe-reward><span>Não usar agora</span></label>' +
+        l.rewards.map(r => '<label class="pro-method"><input type="radio" name="pe-reward" value="' + esc(r.id) + '"' + (l.selected === r.id ? ' checked' : '') + ' data-pe-reward><span>' + r.discount_percent + '% de desconto · vence em ' + esc(day(r.expires_at)) + (r.preview ? ' · <strong>receber ' + esc(brl(r.preview.final_cents)) + '</strong> (de ' + esc(brl(r.preview.original_cents)) + ')' : '') + '</span></label>').join('') +
+        '<small class="pro-muted">O desconto é aplicado antes da cobrança; o preço do serviço não muda e o valor recebido precisa ser o valor final.</small></fieldset>';
+    }
+    function paintReward(m) { const el = document.getElementById('pe-reward-block'); if (el) el.innerHTML = rewardBlock(m); }
+    function setAmount(cents, onlyIfUntouched) {
+      const el = document.getElementById('pay-amount'); if (!el) return;
+      if (onlyIfUntouched && el.dataset.touched === '1') return;
+      el.value = (cents / 100).toFixed(2).replace('.', ',');
+    }
+    /** Chamado ao abrir a folha de conclusão/recebimento. Só mostra algo se o servidor confirmar módulo ligado e recompensa/benefício. */
+    async function prepareComplete(m) {
+      if (!m || m.loy !== undefined) return;
+      m.loy = null;
+      let features = state.engFeatures;
+      if (!features || !features.loyalty) return;
+      const loy = m.loy = { loading: true, rewards: [], benefit: null, selected: '', price_cents: null, reqId: '' };
+      paintReward(m);
+      try {
+        const out = await Api.getLoyaltyRewardsForAppointment(m.id);
+        if (state.modal !== m) return;
+        loy.loading = false; loy.rewards = out.rewards || []; loy.benefit = out.benefit || null; loy.price_cents = out.price_cents;
+        if (!out.enabled || (!loy.rewards.length && !loy.benefit)) m.loy = null;
+        paintReward(m);
+        if (loy.benefit) setAmount(loy.benefit.final_cents, true);
+      } catch (err) { if (state.modal !== m) return; if (expired(err)) return; m.loy = null; paintReward(m); }
+    }
+    function pickReward(m, id) {
+      const l = m && m.loy; if (!l || l.loading || l.benefit) return;
+      l.selected = id; l.reqId = '';
+      const r = l.rewards.find(x => x.id === id);
+      if (r && r.preview) setAmount(r.preview.final_cents, false);
+      else if (!id && l.price_cents != null) setAmount(l.price_cents, false);
+    }
+    /** Antes de qualquer chamada: com benefício (escolhido ou já aplicado) o valor recebido tem de ser o final. Devolve mensagem de erro ou ''. */
+    function checkAmount(m, amountText, noPayment) {
+      const l = m && m.loy; if (!l || noPayment) return '';
+      const chosen = l.selected ? ((l.rewards.find(x => x.id === l.selected) || {}).preview || {}).final_cents : null;
+      const final = l.benefit ? l.benefit.final_cents : chosen;
+      if (final === null || final === undefined) return '';
+      return Math.round(Number(amountText) * 100) === final ? '' : 'Com o benefício de fidelidade, o valor recebido deve ser ' + brl(final) + '.';
+    }
+    /** Resgate (idempotente por request_id): depois de concluir o atendimento e antes de registrar o recebimento. */
+    async function redeemSelected(m) {
+      const l = m && m.loy; if (!l || !l.selected || l.benefit) return;
+      if (!l.reqId) l.reqId = core.requestId();
+      const out = await Api.redeemLoyaltyReward({ request_id: l.reqId, reward_id: l.selected, appointment_id: m.id });
+      l.benefit = { discount_percent: out.reward.discount_percent, original_cents: out.reward.original_cents, discount_cents: out.reward.discount_cents, final_cents: out.reward.final_cents };
+      l.selected = ''; l.rewards = [];
+    }
+
+    /* ------------------------------------------------------------------ roteamento */
+    function render(tab) { return tab === 'clients' ? renderClients() : tab === 'waitlist' ? renderWaitlist() : renderLoyalty(); }
+    function enter(tab) {
+      const s = S();
+      if (tab === 'clients') { if (!s.c.detail && (!s.c.data || Date.now() - s.c.at > 60000)) loadClients(); else rerender(); }
+      else if (tab === 'waitlist') loadWaitlist();
+      else if (tab === 'loyalty') loadProgram();
+    }
+    async function handle(action, btn) {
+      const s = S();
+      switch (action) {
+        case 'pe-retry': return enter(state.adminTab);
+        case 'pe-filter': s.c.f.filter = btn.dataset.filter; s.c.f.page = 1; return loadClients();
+        case 'pe-clear': s.c.f.query = ''; s.c.f.filter = 'all'; s.c.f.page = 1; return loadClients();
+        case 'pe-page-prev': s.c.f.page = Math.max(1, s.c.f.page - 1); return loadClients();
+        case 'pe-page-next': s.c.f.page += 1; return loadClients();
+        case 'pe-client-open': return openClient(btn.dataset.id);
+        case 'pe-client-back': return closeClient();
+        case 'pe-detail-retry': return openClient(s.c.detail);
+        case 'pe-dtab': s.c.d.tab = btn.dataset.t; rerender(); if (s.c.d.tab === 'history' && !s.c.d.hist && !s.c.d.histLoading) loadHistory(1); return undefined;
+        case 'pe-hist-prev': return loadHistory(Math.max(1, s.c.d.histPage - 1));
+        case 'pe-hist-next': return loadHistory(s.c.d.histPage + 1);
+        case 'pe-hist-retry': return loadHistory(s.c.d.histPage);
+        case 'pe-w-prev': s.w.page = Math.max(1, s.w.page - 1); return loadWaitlist();
+        case 'pe-w-next': s.w.page += 1; return loadWaitlist();
+        case 'pe-l-save': return saveProgram();
+        case 'pe-lc-prev': s.l.clients.page = Math.max(1, s.l.clients.page - 1); return loadLoyaltyClients();
+        case 'pe-lc-next': s.l.clients.page += 1; return loadLoyaltyClients();
+        case 'pe-lc-retry': return loadLoyaltyClients();
+        default: return undefined;
+      }
+    }
+    /* Busca com debounce (300 ms): só a lista é repintada, o campo mantém foco e cursor; respostas antigas são descartadas (seq). */
+    let timer = 0, ltimer = 0;
+    function onInput(e) {
+      const t = e.target; if (!t || !t.matches) return;
+      if (t.matches('#pay-amount')) { t.dataset.touched = '1'; return; }
+      if (t.matches('[data-pe-search]')) { clearTimeout(timer); timer = setTimeout(() => { const s = S().c; s.f.query = t.value.trim(); s.f.page = 1; loadClients({ quiet: true }); }, 300); }
+      if (t.matches('[data-pe-lsearch]')) { clearTimeout(ltimer); ltimer = setTimeout(() => { const c = S().l.clients; c.query = t.value.trim(); c.page = 1; loadLoyaltyClients({ quiet: true }); }, 300); }
+      if (t.matches('[data-pe-l]') && S().l.form) { readForm(); const el = document.getElementById('pe-l-preview'); if (el) el.textContent = previewText(S().l.form); }
+    }
+    function onChange(e) {
+      const t = e.target; if (!t || !t.matches) return;
+      if (t.matches('[data-pe-reward]')) { pickReward(state.modal, t.value); return; }
+      if (t.matches('[data-pe-l="svcmode"]')) { readForm(); const f = S().l.form; if (f && t.value === 'some' && f.services === 'all') f.services = []; rerender(); return; }
+      if (t.matches('[data-pe-l="svc"]')) { readForm(); return; }
+      const key = t.dataset && t.dataset.peSelect; if (!key) return;
+      const s = S();
+      if (key === 'wstatus') { s.w.status = t.value; s.w.page = 1; loadWaitlist(); return; }
+      if (key === 'lfilter') { s.l.clients.filter = t.value; s.l.clients.page = 1; loadLoyaltyClients(); return; }
+      s.c.f[key] = key === 'filter' || key === 'sort' ? t.value : Number(t.value); s.c.f.page = 1; loadClients();
+    }
+    if (!window.__agendaPeBound) {
+      window.__agendaPeBound = true;
+      document.addEventListener('input', e => { if (window.AgendaPE) window.AgendaPE.onInput(e); });
+      document.addEventListener('change', e => { if (window.AgendaPE) window.AgendaPE.onChange(e); });
+    }
+    return { render, enter, handle, onInput, onChange, rewardBlock, prepareComplete, checkAmount, redeemSelected };
+  }
+  window.AgendaPEFactory = create;
+})();
+</script>

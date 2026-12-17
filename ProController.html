@@ -267,6 +267,35 @@
     p.view.update({data:p.data,now:p.now,sync:{state:'ok',text:'Prévia'},message:items.length?items[tvPreviewIdx%items.length]:null});
     p.view.layout();
   }
+  /* ---- Clientes, lista de espera e fidelidade: pacote sob demanda "proeng" (baixado só ao abrir essas telas ou o recebimento) ---- */
+  const PE_ROUTES=['clients','loyalty','waitlist'];let peLoading=null,engAt=0,engBusy=false;
+  async function peEnsure(){
+    if(window.AgendaPE)return window.AgendaPE;
+    if(!peLoading)peLoading=(async()=>{
+      if(window.AgendaLazy)await window.AgendaLazy.ensure('proeng');
+      if(!window.AgendaPEFactory)throw new Error('Esta parte do aplicativo não foi carregada.');
+      window.AgendaPE=window.AgendaPEFactory({state,toast,adminSessionExpired,rerender:()=>renderAdminBody(),requestId:core.requestId});
+    })().finally(()=>{peLoading=null;});
+    await peLoading;return window.AgendaPE;
+  }
+  async function peEnter(tab){
+    state.peError='';
+    try{const pe=await peEnsure();if(state.view==='admin'&&state.adminTab===tab)pe.enter(tab);}
+    catch(err){state.peError=(err&&err.message)||'Não foi possível carregar esta parte do aplicativo.';if(state.view==='admin'&&state.adminTab===tab)renderAdminBody();}
+  }
+  /** Recursos globais (lista de espera/fidelidade): uma leitura pequena e em cache; só decide quais atalhos aparecem. */
+  async function loadEngFeatures(){
+    if(engBusy||(state.engFeatures&&Date.now()-engAt<300000))return;
+    engBusy=true;const before=JSON.stringify(state.engFeatures||null);
+    try{const f=await Api.getEngagementFeatures();state.engFeatures={waitlist:!!(f&&f.waitlist),loyalty:!!(f&&f.loyalty)};}catch(_){if(!state.engFeatures)state.engFeatures={waitlist:false,loyalty:false};}
+    engAt=Date.now();engBusy=false;
+    if(state.view==='admin'&&JSON.stringify(state.engFeatures)!==before&&(state.adminTab==='more'||state.adminTab==='agenda')&&!state.modal)renderAdminBody();
+  }
+  async function peComplete(){
+    await loadEngFeatures();
+    if(!state.engFeatures||!state.engFeatures.loyalty||!modalIs('complete'))return;
+    try{const pe=await peEnsure();if(modalIs('complete'))pe.prepareComplete(state.modal);}catch(_){/* sem o pacote o recebimento segue normal, sem benefício */}
+  }
   async function loadAdmin() {
     if(!state.user||state.user.role!=='professional') return;
     try{await ensurePro();}catch(err){toast(err.message||'Não foi possível abrir o painel agora.');return;}
@@ -296,6 +325,8 @@
     if(entry) adminData(key,entry.data);
     state.adminLoading=!LOCAL_ROUTES.includes(key)&&(!entry||Date.now()-entry.at>=adminTtl(key));
     if(state.adminTab==='announcements'&&!state.ann.items.length&&!state.ann.loading&&!state.ann.error)loadAnnouncements(true);
+    if(PE_ROUTES.includes(state.adminTab))peEnter(state.adminTab);
+    if(state.adminTab==='more'||state.adminTab==='agenda')loadEngFeatures();
     const body=document.getElementById('admin-content');
     if(!body) {render();if(savedViews.has(state.adminTab))renderAdminBody();}
     else {
@@ -550,6 +581,8 @@
     if(!skipPayment&&!pending){
       amount=parseMoney(draft.amount);
       if(!amount){showSheetError('Informe um valor recebido maior que zero.');return;}
+      const loyaltyError=window.AgendaPE?window.AgendaPE.checkAmount(m,amount,false):'';
+      if(loyaltyError){showSheetError(loyaltyError);return;}
       if(!draft.method){showSheetError('Escolha a forma de pagamento.');return;}
       if(!draft.date||draft.date>(state.dashboard?.date||BOOT.today||'9999')){showSheetError('A data do recebimento não pode estar no futuro.');return;}
     }
@@ -562,6 +595,7 @@
         await Api.updateAppointmentStatus(apt.appointment_id,'completed');
         completed=true;Object.assign(apt,{status:'completed',needs_result:false,can_mark_no_show:false});
       }
+      if(window.AgendaPE&&m.loy&&m.loy.selected)await window.AgendaPE.redeemSelected(m);   // benefício de fidelidade: depois de concluir e antes do recebimento (idempotente)
       if(!skipPayment)await Api.recordPayment({appointment_id:apt.appointment_id,state:pending?'pending':'paid',amount,method:draft.method,date:draft.date});
       if(token!==Api.getToken())return;
       closeModal();
@@ -750,6 +784,7 @@
   }
 
   async function handleProAction(action,btn){
+    if(action.startsWith('pe-')){const pe=window.AgendaPE;return pe?pe.handle(action,btn):undefined;}
     const ui=state.agendaUi;
     switch(action){
       case 'admin-back':return navigateAdmin(ProUI.parentOf(state.adminTab,state)||'overview');
@@ -764,8 +799,8 @@
       case 'appt-back':return patchSheet({kind:'appt',confirm:'',error:'',partial:false});
       case 'appt-ask':return patchSheet({confirm:btn.dataset.status,error:''});
       case 'appt-do':return doApptStatus(btn.dataset.status,btn);
-      case 'appt-complete':return patchSheet({kind:'complete',error:'',draft:null});
-      case 'appt-pay':return patchSheet({kind:'complete',error:'',draft:null,partial:false});
+      case 'appt-complete':patchSheet({kind:'complete',error:'',draft:null});return peComplete();
+      case 'appt-pay':patchSheet({kind:'complete',error:'',draft:null,partial:false});return peComplete();
       case 'complete-no-payment':return submitComplete(btn.closest('form'),'none');
       case 'pro-pay-pending':return submitComplete(btn.closest('form'),'pending');
       case 'reviews-more':return loadMoreReviews();
