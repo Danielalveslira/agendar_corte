@@ -1773,7 +1773,7 @@ const SuperadminUI = (() => {
     if(action==='toggle-menu'){openFloatingMenu(button);return;}
     closeFloatingMenu();
     if(action==='collapse-nav'){const next=root.dataset.collapsed!=='true';root.dataset.collapsed=String(next);button.setAttribute('aria-pressed',String(next));button.setAttribute('aria-label',next?'Expandir menu lateral':'Recolher menu lateral');try{localStorage.setItem('agenda_sa_nav',next?'collapsed':'expanded');}catch(_){}return;}
-    if(action&&(action.startsWith('u-')||action.startsWith('rv-'))){whenPeople(m=>m.action(action,button));return;}
+    if(action&&(action.startsWith('u-')||action.startsWith('rv-')||action.startsWith('loy-'))){whenPeople(m=>m.action(action,button));return;}
     if(button.dataset.tab){navigate(button.dataset.tab);return;}
     if(String(action||'').startsWith('ann-')){await handleAnnouncementAction(button,action);return;}
     if(String(action||'').startsWith('notif-')){await handleNotificationAction(button,action);return;}

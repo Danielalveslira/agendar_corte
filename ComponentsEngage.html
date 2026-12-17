@@ -44,7 +44,7 @@
     return '<div class="cx-agenda-head"><button type="button" class="cx-back" data-action="engage-back" aria-label="Voltar ao perfil">' + icon('left', 22) + '</button><h1>' + esc(title) + '</h1></div>';
   }
   function state_(box, retryAction, emptyText) {
-    if (box.loading && !box.data) return '<p class="cx-note" role="status" aria-busy="true">Carregando…</p>';
+    if (!box.data && !box.error) return '<p class="cx-note" role="status" aria-busy="true">Carregando…</p>';
     if (box.error && !box.data) return '<p class="cx-error" role="alert">' + esc(box.error) + '</p><button type="button" class="btn btn-outline" data-action="' + retryAction + '">Tentar novamente</button>';
     return '';
   }
