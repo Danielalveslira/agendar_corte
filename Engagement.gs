@@ -25,7 +25,7 @@ const Engagement = (() => {
   function defaults_() {
     const waitlist = { enabled: false };
     Object.keys(LIMITS).forEach(key => { waitlist[key] = LIMITS[key].def; });
-    return { revision: 0, updated_at: '', last_operation: '', waitlist, loyalty: { enabled: false } };
+    return { revision: 0, updated_at: '', last_operation: '', waitlist, loyalty: { enabled: false, enabled_since: '' } };
   }
   /** Dados corrompidos ou ausentes caem no padrão seguro (desligado), nunca em "ligado". */
   function config() {
@@ -40,6 +40,7 @@ const Engagement = (() => {
     base.waitlist.enabled = wl.enabled === true;
     Object.keys(LIMITS).forEach(key => { base.waitlist[key] = intIn_(wl[key], LIMITS[key]); });
     base.loyalty.enabled = !!(saved.loyalty && saved.loyalty.enabled === true);
+    base.loyalty.enabled_since = base.loyalty.enabled && saved.loyalty && typeof saved.loyalty.enabled_since === 'string' ? saved.loyalty.enabled_since : '';
     return base;
   }
   const waitlistOn = () => config().waitlist.enabled === true;
@@ -122,6 +123,8 @@ const Engagement = (() => {
       next.waitlist.enabled = input.waitlist_enabled;
       Object.keys(LIMITS).forEach(key => { next.waitlist[key] = limits[key] !== undefined ? limits[key] : current.waitlist[key]; });
       next.loyalty.enabled = input.loyalty_enabled;
+      // Instante em que o módulo foi (re)ligado: atendimentos concluídos com o módulo desligado nunca viram crédito retroativo na reconciliação.
+      next.loyalty.enabled_since = !input.loyalty_enabled ? '' : current.loyalty.enabled && current.loyalty.enabled_since ? current.loyalty.enabled_since : current.loyalty.enabled ? '' : Utils.nowIso();
       next.revision = current.revision + 1;
       next.updated_at = Utils.nowIso();
       next.last_operation = operationId;

@@ -10,7 +10,7 @@ const Payments = (() => {
     if(!payload||typeof payload!=='object')Utils.throwError('Pagamento inválido.','INVALID_INPUT');
     const pending=payload.state==='pending';
     const amount=pending?'':Validation.validateServicePrice(payload.amount);
-    if(!pending&&(!amount||Number(amount)<=0||!['pix','cash','card','other'].includes(payload.method)))Utils.throwError('Informe valor positivo e forma de pagamento.','INVALID_INPUT');
+    if(!pending&&(!amount||!['pix','cash','card','other'].includes(payload.method)))Utils.throwError('Informe valor positivo e forma de pagamento.','INVALID_INPUT');
     const receivedDate=pending?'':payload.date?Validation.validateDateStr(payload.date,'Data de recebimento'):Utils.todayStr();
     if(!pending&&receivedDate>Utils.todayStr())Utils.throwError('O recebimento não pode estar no futuro.','INVALID_DATE');
     const id=Validation.requireString(payload.appointment_id,'agendamento',3,80);
@@ -25,6 +25,8 @@ const Payments = (() => {
       if(old){if(!pending&&old.amount===amount&&old.method===payload.method&&(old.date===receivedDate||!payload.date))return receiptView_(old);Utils.throwError('Recebimento já registrado. Não é permitido sobrescrevê-lo.','PAYMENT_EXISTS');}
       if(apt.status!=='completed')Utils.throwError('Conclua o atendimento antes de registrar o recebimento.','INVALID_STATUS');
       // Benefício de fidelidade já aplicado a este atendimento: o valor recebido é o valor final registrado no resgate (o preço contratado não é alterado).
+      // Valor zero só é aceito para o benefício de fidelidade de 100% (valor final registrado no resgate = 0); em qualquer outro caso o recebimento é positivo.
+      if(!pending&&Number(amount)<=0){const zero=typeof Loyalty!=='undefined'?Loyalty.benefitFor(id):null;if(!zero||zero.final_cents!==0||Number(amount)!==0)Utils.throwError('Informe valor positivo e forma de pagamento.','INVALID_INPUT');}
       if(!pending&&typeof Loyalty!=='undefined'){const benefit=Loyalty.benefitFor(id);if(benefit&&Math.round(Number(amount)*100)!==benefit.final_cents)Utils.throwError('Com o benefício de fidelidade aplicado, o valor a receber é R$ '+(benefit.final_cents/100).toFixed(2).replace('.',',')+'.','BENEFIT_AMOUNT_MISMATCH');}
       if(pending){DB.updateRowByKey('APPOINTMENTS','appointment_id',id,{payment_state:'pending',updated_at:Utils.nowIso()});SpreadsheetApp.flush();AppCache.bumpAnalyticsVersion(user.user_id);Security.audit('payment_pending',id);return {state:'pending'};}
       if(apt.created_at&&/^\d{4}-\d{2}-\d{2}/.test(apt.created_at)&&receivedDate<apt.created_at.slice(0,10))Utils.throwError('Recebimento anterior ao cadastro do agendamento.','INVALID_DATE');

@@ -23,7 +23,7 @@ const Loyalty = (() => {
   const PAGE_SIZES = [20, 50];
   const SWEEP_DAYS = 14;
   const NOTICE_WINDOW_DAYS = 3;
-  const EVENT_COLUMNS = ['id', 'user_id', 'client_user_id', 'type', 'cycle', 'program_revision', 'appointment_id', 'reward_id', 'delta', 'created_at'];
+  const EVENT_COLUMNS = ['id', 'user_id', 'client_user_id', 'type', 'cycle', 'program_revision', 'appointment_id', 'reward_id', 'delta', 'reason', 'operation_id', 'created_at'];
 
   const digest_ = text => Security.digest(text).slice(0, 24);
   const eventId_ = (...parts) => 'lye_' + digest_(parts.join('|'));
@@ -159,6 +159,7 @@ const Loyalty = (() => {
     const programs = new Map();
     DB.readAll('LOYALTY_PROGRAMS').map(normalize_).forEach(program => { const list = programs.get(program.user_id) || []; list.push(program); programs.set(program.user_id, list); });
     programs.forEach(list => list.sort((a, b) => a.revision - b.revision));
+    const enabledSince = Engagement.config().loyalty.enabled_since || '';
     const since = sinceDays > 0 ? Utils.addDays(Utils.todayStr(), -sinceDays) + 'T00:00:00' : '';
     const credited = new Set(DB.readColumns('LOYALTY_EVENTS', ['type', 'user_id', 'appointment_id']).filter(event => event.type === 'credit').map(event => event.user_id + '|' + event.appointment_id));
     const missing = DB.readColumns('APPOINTMENTS', ['appointment_id', 'user_id', 'client_user_id', 'status', 'service_id', 'completed_at', 'status_changed_at'])
@@ -167,6 +168,7 @@ const Loyalty = (() => {
         report.scanned++;
         const at = apt.completed_at || apt.status_changed_at || '';
         if (since && at < since) return false;
+        if (enabledSince && at < enabledSince) return false;      // concluído com o módulo desligado: sem crédito retroativo
         const list = programs.get(apt.user_id), program = currentOf_(list);
         return !!program && program.status === 'active' && inIntervals_(list, at) && participates_(program, apt.service_id) && !credited.has(apt.user_id + '|' + apt.appointment_id);
       })
@@ -212,7 +214,9 @@ const Loyalty = (() => {
   /** Persiste a expiração de recompensas vencidas (a leitura já as trata como expiradas). */
   function expireDue() {
     const now = now_();
-    const changed = DB.updateRowsWhere('LOYALTY_REWARDS', reward => reward.status === 'available' && reward.expires_at && String(reward.expires_at) <= now, () => ({ status: 'expired' }));
+    const guarded = NotificationQueue.locked(10000, () => DB.updateRowsWhere('LOYALTY_REWARDS', reward => reward.status === 'available' && reward.expires_at && String(reward.expires_at) <= now, () => ({ status: 'expired' })));
+    if (!guarded.locked) return 0;
+    const changed = guarded.value;
     if (changed.length) {
       DB.appendRows('LOYALTY_EVENTS', changed.map(reward => ({ id: eventId_('expire', reward.id), user_id: reward.user_id, client_user_id: reward.client_user_id, type: 'expire', cycle: reward.cycle,
         program_revision: reward.program_revision, appointment_id: '', reward_id: reward.id, delta: '0', reason: 'validity_ended', operation_id: '', created_at: now })));
@@ -414,6 +418,9 @@ const Loyalty = (() => {
     if (reward.client_user_id !== apt.client_user_id) return 'CLIENT_MISMATCH';
     if (reward.user_id !== apt.user_id) return 'SCOPE_MISMATCH';
     if (effectiveStatus_(reward, now) !== 'available') return 'NOT_AVAILABLE';
+    // Estorno interrompido antes de revogar a recompensa: nunca conceder desconto sobre crédito já estornado.
+    const events = ledger_(reward.user_id, reward.client_user_id), reversedApts = new Set(events.filter(event => event.type === 'reversal').map(event => event.appointment_id)), ids = idsOf_(reward);
+    if (events.some(event => event.type === 'credit' && ids.indexOf(event.id) !== -1 && reversedApts.has(event.appointment_id))) return 'CREDIT_REVERSED';
     let services = null;
     try { services = reward.services_json ? JSON.parse(reward.services_json) : null; } catch (_) { services = null; }
     if (services && services.indexOf(String(apt.service_id || '')) === -1) return 'SERVICE_NOT_PARTICIPATING';
@@ -422,7 +429,7 @@ const Loyalty = (() => {
     if (origin && startOf_(apt) <= startOf_(origin)) return 'NOT_LATER_APPOINTMENT';
     return '';
   }
-  const REASON_TEXT = { CLIENT_MISMATCH: 'A recompensa pertence a outro cliente.', SCOPE_MISMATCH: 'A recompensa pertence a outro profissional.', NOT_AVAILABLE: 'A recompensa não está disponível (já usada, vencida ou revogada).',
+  const REASON_TEXT = { CLIENT_MISMATCH: 'A recompensa pertence a outro cliente.', SCOPE_MISMATCH: 'A recompensa pertence a outro profissional.', CREDIT_REVERSED: 'Um dos créditos desta recompensa foi estornado. Ela será revisada pelo administrador.', NOT_AVAILABLE: 'A recompensa não está disponível (já usada, vencida ou revogada).',
     SERVICE_NOT_PARTICIPATING: 'Este serviço não participa da recompensa.', SAME_APPOINTMENT: 'A recompensa gerada por um atendimento só vale para um atendimento posterior.',
     NOT_LATER_APPOINTMENT: 'A recompensa só vale para um atendimento posterior ao que a gerou.' };
 
@@ -472,7 +479,7 @@ const Loyalty = (() => {
       const reward = DB.readByKey('LOYALTY_REWARDS', 'id', rewardIdInput);
       if (!reward || reward.user_id !== user.user_id) Utils.throwError('Recompensa não encontrada.', 'NOT_FOUND');
       const why = ineligibleReason_(reward, apt, now);
-      if (why) Utils.throwError(REASON_TEXT[why] || 'Recompensa indisponível.', why === 'NOT_AVAILABLE' ? 'REWARD_UNAVAILABLE' : 'INVALID_STATUS');
+      if (why) Utils.throwError(REASON_TEXT[why] || 'Recompensa indisponível.', why === 'NOT_AVAILABLE' || why === 'CREDIT_REVERSED' ? 'REWARD_UNAVAILABLE' : 'INVALID_STATUS');
       const existing = DB.readByKey('LOYALTY_REWARDS', 'redeemed_appointment_id', apt.appointment_id);
       if (existing && existing.status === 'redeemed') Utils.throwError('Este atendimento já recebeu um benefício de fidelidade.', 'BENEFIT_ALREADY_APPLIED');
       if (DB.readByKey('PAYMENTS', 'appointment_id', apt.appointment_id)) Utils.throwError('O recebimento deste atendimento já foi registrado. O benefício precisa ser informado antes da cobrança.', 'PAYMENT_EXISTS');
@@ -615,7 +622,11 @@ const Loyalty = (() => {
         return { replayed: true, outcome };
       }
       const ctx = correctionContext_(id);
-      if (ctx.reversed) Utils.throwError('O crédito deste atendimento já foi estornado.', 'INVALID_STATUS');
+      if (ctx.reversed) {                               // estorno anterior pode ter sido interrompido antes dos efeitos: completa (idempotente) e informa
+        const earlier = DB.readAll('LOYALTY_EVENTS').find(event => event.type === 'reversal' && event.appointment_id === id);
+        if (earlier) { applyCorrectionEffects_(ctx.credit, earlier.operation_id || operationId, now); SpreadsheetApp.flush(); }
+        Utils.throwError('O crédito deste atendimento já foi estornado.', 'INVALID_STATUS');
+      }
       if (ctx.stateToken !== expected) Utils.throwError('O estado da fidelidade mudou desde a prévia. Atualize a prévia e confirme novamente.', 'STALE_ACTION');
       const credit = ctx.credit, reversalId = eventId_('reversal', credit.user_id, id);
       DB.appendRows('LOYALTY_EVENTS', [{ id: reversalId, user_id: credit.user_id, client_user_id: credit.client_user_id, type: 'reversal', cycle: credit.cycle, program_revision: credit.program_revision,

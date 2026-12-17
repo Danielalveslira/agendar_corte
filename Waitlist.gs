@@ -64,7 +64,12 @@ const Waitlist = (() => {
       const rows = DB.readWhere(SHEET, ['client_user_id'], row => row.client_user_id === user.user_id);   // leitura seletiva: só as linhas do próprio cliente
       const today = Utils.todayStr();
       const replay = rows.find(row => row.request_id === requestId);
-      if (replay) return { created: true, replayed: true, request: clientView_(replay, today, Users.findById(replay.user_id)) };
+      if (replay) {      // mesmo request_id com outro conteúdo não é reenvio: recusa, como nos agendamentos
+        let same = false;
+        try { same = Availability.resolveProfessional(payload.slug).user_id === replay.user_id && String(payload.service_id || '') === replay.service_id && period === replay.period; } catch (_) { same = false; }
+        if (!same) Utils.throwError('Este identificador de operação já foi usado em outra solicitação.', 'REQUEST_USED');
+        return { created: true, replayed: true, request: clientView_(replay, today, Users.findById(replay.user_id)) };
+      }
       const pro = Availability.resolveProfessional(payload.slug);
       if (payload.origin_slug && !Users.colleagues(Availability.resolveProfessional(payload.origin_slug)).some(item => item.user_id === pro.user_id)) Utils.throwError('Profissional não pertence mais ao estabelecimento.', 'FORBIDDEN');
       const fresh = Users.findById(pro.user_id, true);
@@ -106,6 +111,7 @@ const Waitlist = (() => {
     return Engagement.withLock_(() => {
       const user = Auth.requireAuth(token);
       Engagement.requireFeature_('waitlist');
+      Security.limit('waitlist_edit', user.user_id, 30, 3600, 150);
       const today = Utils.todayStr();
       const rows = DB.readWhere(SHEET, ['client_user_id'], row => row.client_user_id === user.user_id);
       const row = ownOpen_(rows, user.user_id, cleanId);
@@ -128,6 +134,7 @@ const Waitlist = (() => {
     const cleanId = Validation.requireString(id, 'solicitação', 3, 80);
     return Engagement.withLock_(() => {
       const user = Auth.requireAuth(token);
+      Security.limit('waitlist_edit', user.user_id, 30, 3600, 150);
       const row = ownOpen_(DB.readWhere(SHEET, ['client_user_id'], item => item.client_user_id === user.user_id), user.user_id, cleanId);
       if (!row) Utils.throwError('Solicitação não encontrada.', 'NOT_FOUND');
       const today = Utils.todayStr();
@@ -278,7 +285,7 @@ const Waitlist = (() => {
       let picked = 0;
       for (const wait of candidates) {
         if (already.has(wait.id)) {
-          picked++;
+          picked++; notifiedNow.add(wait.id);
           if (!wait.last_notified_at || String(wait.last_notified_at) < String(entry.at || '')) healed.push(wait.id);   // aviso gravado, contador perdido na falha anterior
           continue;
         }
@@ -298,14 +305,13 @@ const Waitlist = (() => {
     const stored = NotificationQueue.materialize(rows.map(item => item.row));
     report.queued = stored.created; report.deduped = stored.deduped;
     const freshKeys = new Set(stored.rows.map(row => row.event_key));
-    rows.forEach(item => {
-      if (!freshKeys.has(item.row.event_key)) return;
-      const wait = waitById.get(item.waitId);
-      DB.updateRowByKey(SHEET, 'id', item.waitId, { last_notified_at: now, notify_count: String((Number(wait && wait.notify_count) || 0) + 1), updated_at: now });
-    });
-    Array.from(new Set(healed)).forEach(id => {
+    // Um único incremento por solicitação (avisos novos + contadores recuperados), a partir do contador lido no início do ciclo.
+    const increments = new Map();
+    rows.forEach(item => { if (freshKeys.has(item.row.event_key)) increments.set(item.waitId, (increments.get(item.waitId) || 0) + 1); });
+    healed.forEach(id => { if (!increments.has(id)) increments.set(id, 1); });
+    increments.forEach((count, id) => {
       const wait = waitById.get(id);
-      DB.updateRowByKey(SHEET, 'id', id, { last_notified_at: now, notify_count: String((Number(wait && wait.notify_count) || 0) + 1), updated_at: now });
+      DB.updateRowByKey(SHEET, 'id', id, { last_notified_at: now, notify_count: String((Number(wait && wait.notify_count) || 0) + count), updated_at: now });
     });
     // Só depois de a fila estar gravada o diário é esvaziado.
     const done = new Map();
@@ -327,9 +333,9 @@ const Waitlist = (() => {
   /** Rotina diária: persiste a expiração (a leitura já trata janelas vencidas como expiradas). */
   function expireDue() {
     const today = Utils.todayStr(), now = Utils.nowIso();
-    const changed = DB.updateRowsWhere(SHEET, row => row.status === 'active' && /^\d{4}-\d{2}-\d{2}$/.test(String(row.date_end)) && String(row.date_end) < today,
-      () => ({ status: 'expired', closed_reason: 'window_ended', closed_at: now, updated_at: now }));
-    return changed.length;
+    const guarded = NotificationQueue.locked(10000, () => DB.updateRowsWhere(SHEET, row => row.status === 'active' && /^\d{4}-\d{2}-\d{2}$/.test(String(row.date_end)) && String(row.date_end) < today,
+      () => ({ status: 'expired', closed_reason: 'window_ended', closed_at: now, updated_at: now })));     // com o lock: um cancelamento simultâneo não é sobrescrito
+    return guarded.locked ? guarded.value.length : 0;
   }
 
   /**
