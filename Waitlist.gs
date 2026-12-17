@@ -61,7 +61,7 @@ const Waitlist = (() => {
       Engagement.requireFeature_('waitlist');
       Security.limit('waitlist_create', user.user_id, 8, 3600, 40);
       const cfg = Engagement.config().waitlist;
-      const rows = DB.readAll(SHEET).filter(row => row.client_user_id === user.user_id);
+      const rows = DB.readWhere(SHEET, ['client_user_id'], row => row.client_user_id === user.user_id);   // leitura seletiva: só as linhas do próprio cliente
       const today = Utils.todayStr();
       const replay = rows.find(row => row.request_id === requestId);
       if (replay) return { created: true, replayed: true, request: clientView_(replay, today, Users.findById(replay.user_id)) };
@@ -107,7 +107,7 @@ const Waitlist = (() => {
       const user = Auth.requireAuth(token);
       Engagement.requireFeature_('waitlist');
       const today = Utils.todayStr();
-      const rows = DB.readAll(SHEET);
+      const rows = DB.readWhere(SHEET, ['client_user_id'], row => row.client_user_id === user.user_id);
       const row = ownOpen_(rows, user.user_id, cleanId);
       if (!row) Utils.throwError('Solicitação não encontrada.', 'NOT_FOUND');
       if (!isOpen_(row, today)) Utils.throwError('Esta solicitação não está mais ativa.', 'INVALID_STATUS');
@@ -128,7 +128,7 @@ const Waitlist = (() => {
     const cleanId = Validation.requireString(id, 'solicitação', 3, 80);
     return Engagement.withLock_(() => {
       const user = Auth.requireAuth(token);
-      const row = ownOpen_(DB.readAll(SHEET), user.user_id, cleanId);
+      const row = ownOpen_(DB.readWhere(SHEET, ['client_user_id'], item => item.client_user_id === user.user_id), user.user_id, cleanId);
       if (!row) Utils.throwError('Solicitação não encontrada.', 'NOT_FOUND');
       const today = Utils.todayStr();
       if (row.status === 'active') {
@@ -145,7 +145,7 @@ const Waitlist = (() => {
   function mine(token) {
     const user = Auth.requireAuth(token);
     const today = Utils.todayStr();
-    const rows = DB.readAll(SHEET).filter(row => row.client_user_id === user.user_id);
+    const rows = DB.readWhere(SHEET, ['client_user_id'], row => row.client_user_id === user.user_id);
     const open = rows.filter(row => isOpen_(row, today)).sort((a, b) => String(a.date_start).localeCompare(String(b.date_start)) || byAdhesion_(a, b));
     const closed = rows.filter(row => !isOpen_(row, today)).sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at))).slice(0, CLOSED_VIEW_LIMIT);
     const pros = new Map();
@@ -160,7 +160,8 @@ const Waitlist = (() => {
   function onBooked(clientId, apt) {
     try {
       if (!clientId || !apt || !Engagement.waitlistOn()) return;
-      const matches = DB.readAll(SHEET).filter(row => row.client_user_id === clientId && row.status === 'active' && row.user_id === apt.user_id && row.service_id === apt.service_id &&
+      // Roda em TODA reserva com o módulo ligado: só as colunas de filtro são lidas e, das linhas, apenas as do próprio cliente ainda ativas.
+      const matches = DB.readWhere(SHEET, ['client_user_id', 'status'], row => row.client_user_id === clientId && row.status === 'active').filter(row => row.user_id === apt.user_id && row.service_id === apt.service_id &&
         String(row.date_start) <= apt.appointment_date && apt.appointment_date <= String(row.date_end) && Engagement.matchesPeriod(row.period, apt.start_time));
       const now = Utils.nowIso();
       for (const row of matches) {
@@ -226,6 +227,22 @@ const Waitlist = (() => {
     return timeline.slots.find(slot => slot.status === 'available' && Utils.timeToMinutes(slot.time) < to && Utils.timeToMinutes(slot.endTime) > from && Engagement.matchesPeriod(wait.period, slot.time)) || null;
   }
 
+  /** Mapa liberação (chave do diário) → solicitações que já têm aviso gravado. A chave do evento é engage:waitlist:<solicitação>:<liberação>:<HH:MM>. */
+  function noticedByRelease_(needed) {
+    const map = new Map();
+    if (!needed) return map;
+    DB.readColumns(NotificationQueue.SHEET, ['event_key']).forEach(row => {
+      const key = String(row.event_key || '');
+      if (key.indexOf('engage:waitlist:') !== 0) return;
+      const rest = key.slice(16), cut = rest.indexOf(':');
+      if (cut < 1) return;
+      const release = rest.slice(cut + 1).replace(/:\d{2}:\d{2}$/, '');
+      if (!map.has(release)) map.set(release, new Set());
+      map.get(release).add(rest.slice(0, cut));
+    });
+    return map;
+  }
+
   /** Chamar com o lock da fila retido (NotificationQueue.locked). Idempotente: repetir não duplica avisos nem apaga diários não processados. */
   function drainLocked_() {
     const report = { entries: 0, candidates: 0, queued: 0, deduped: 0, dropped: 0, invalid: 0 };
@@ -241,21 +258,32 @@ const Waitlist = (() => {
     const cfg = Engagement.config().waitlist;
     const today = Utils.todayStr(), now = Utils.nowIso();
     const waits = cfg.enabled && work.length ? DB.readAll(SHEET).filter(row => isOpen_(row, today)) : [];
+    const byProfessional = new Map(), waitById = new Map();     // índices montados uma vez por ciclo (evita varrer todas as solicitações por liberação)
+    waits.forEach(row => { waitById.set(row.id, row); if (!byProfessional.has(row.user_id)) byProfessional.set(row.user_id, []); byProfessional.get(row.user_id).push(row); });
     const busy = waits.length ? clientsWithActiveBooking_(today) : new Set();
     const cache = new Map(), rows = [], proCache = new Map();
+    // Avisos já gravados para cada liberação (uma nova tentativa após falha parcial não pode abrir outro lote por causa do cooldown).
+    const noticed = noticedByRelease_(work.length && waits.length);
+    const healed = [], notifiedNow = new Set();     // notifiedNow: o cooldown vale também entre liberações do MESMO ciclo (os contadores só são gravados no fim)
     const proOf = id => { if (!proCache.has(id)) proCache.set(id, Users.findById(id, true)); return proCache.get(id); };
     for (const item of work) {
       const entry = item.entry;
       report.entries++;
       if (!cfg.enabled || NotificationQueue.minutesBetween(entry.at || now, now) > JOURNAL_MAX_AGE_MINUTES || Rules.minutesUntil(entry.d, entry.e) <= 0) { report.dropped++; continue; }
-      const candidates = waits.filter(row => row.user_id === entry.u && String(row.date_start) <= entry.d && entry.d <= String(row.date_end)).sort(byAdhesion_);
+      const candidates = (byProfessional.get(entry.u) || []).filter(row => String(row.date_start) <= entry.d && entry.d <= String(row.date_end)).sort(byAdhesion_);
       if (!candidates.length) continue;
       const pro = proOf(entry.u);
       if (!pro || !Users.isPublicProfessional(pro)) { report.dropped++; continue; }
+      const already = noticed.get(entry.k) || new Set();
       let picked = 0;
       for (const wait of candidates) {
+        if (already.has(wait.id)) {
+          picked++;
+          if (!wait.last_notified_at || String(wait.last_notified_at) < String(entry.at || '')) healed.push(wait.id);   // aviso gravado, contador perdido na falha anterior
+          continue;
+        }
         if (picked >= cfg.batch_per_release) break;
-        if (busy.has(wait.client_user_id)) continue;
+        if (busy.has(wait.client_user_id) || notifiedNow.has(wait.id)) continue;
         if ((Number(wait.notify_count) || 0) >= cfg.max_notices_per_request) continue;
         if (wait.last_notified_at && NotificationQueue.minutesBetween(wait.last_notified_at, now) < cfg.cooldown_minutes) continue;
         const slot = freeSlotFor_(cache, entry, wait);
@@ -263,7 +291,7 @@ const Waitlist = (() => {
         const built = Notifications.engagementRow('waitlist_slot', wait.client_user_id, 'waitlist:' + wait.id + ':' + entry.k + ':' + slot.time,
           { w: wait.id, u: wait.user_id, d: entry.d, s: slot.time, e: slot.endTime, n: wait.service_name || '', sv: wait.service_id }, entry.d + 'T' + slot.time + ':00');
         if (!built) continue;     // módulo de notificações/tipo desligado ou anterior à ativação: o evento é consumido, nunca retroativo
-        picked++; report.candidates++;
+        picked++; report.candidates++; notifiedNow.add(wait.id);
         rows.push({ row: built, waitId: wait.id });
       }
     }
@@ -272,8 +300,12 @@ const Waitlist = (() => {
     const freshKeys = new Set(stored.rows.map(row => row.event_key));
     rows.forEach(item => {
       if (!freshKeys.has(item.row.event_key)) return;
-      const wait = waits.find(row => row.id === item.waitId);
+      const wait = waitById.get(item.waitId);
       DB.updateRowByKey(SHEET, 'id', item.waitId, { last_notified_at: now, notify_count: String((Number(wait && wait.notify_count) || 0) + 1), updated_at: now });
+    });
+    Array.from(new Set(healed)).forEach(id => {
+      const wait = waitById.get(id);
+      DB.updateRowByKey(SHEET, 'id', id, { last_notified_at: now, notify_count: String((Number(wait && wait.notify_count) || 0) + 1), updated_at: now });
     });
     // Só depois de a fila estar gravada o diário é esvaziado.
     const done = new Map();

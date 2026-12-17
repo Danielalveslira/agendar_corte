@@ -85,7 +85,7 @@ const DB = (function () {
     // Fila persistente de e-mails transacionais (v27). Sem corpo de e-mail, e-mail do destinatário, telefone ou credenciais.
     NOTIFICATION_QUEUE: ['notification_id','event_key','appointment_id','recipient_user_id','type','event_revision','event_at','event_payload_json','status','phase','priority','attempts','scheduled_at','next_attempt_at','expires_at','lease_id','processing_until','created_at','updated_at','sent_at','last_error'],
     // Lista de espera (v28): NÃO é agendamento; não bloqueia horário. user_id = profissional (escopo). Sem e-mail/telefone do cliente.
-    WAITLIST: ['id','client_user_id','user_id','service_id','service_name','date_start','date_end','period','status','created_at','updated_at','last_notified_at','notify_count','closed_reason','closed_at','fulfilled_appointment_id','fulfilled_after_notice','request_id'],
+    WAITLIST: ['id','client_user_id','status','user_id','service_id','service_name','date_start','date_end','period','created_at','updated_at','last_notified_at','notify_count','closed_reason','closed_at','fulfilled_appointment_id','fulfilled_after_notice','request_id'],
     // Fidelidade (v28): uma linha por revisão do programa; eventos são o livro-razão; recompensas guardam o snapshot das regras.
     LOYALTY_PROGRAMS: ['id','user_id','revision','status','target','discount_percent','validity_days','services_json','active_since','created_at','created_by','operation_id'],
     LOYALTY_EVENTS: ['id','user_id','client_user_id','type','cycle','program_revision','appointment_id','reward_id','delta','reason','operation_id','created_at'],
@@ -444,6 +444,32 @@ const DB = (function () {
     if(readMemo_) readMemo_[memoKey]=rows;
     return rows.map(row=>Object.assign({},row));
   }
+  /**
+   * Leitura seletiva: lê só as colunas de filtro (faixa contígua), escolhe as linhas e lê INTEIRAS apenas essas (linhas consecutivas em uma só leitura).
+   * Abaixo de 100 linhas, na memoização da requisição ou com mais de `limit` acertos (padrão 25) usa a leitura completa. O predicado recebe os campos de `fields`
+   * (e, na leitura completa, a linha inteira). Ordem da planilha preservada.
+   */
+  function readWhere(sheetName,fields,predicate,limit) {
+    const headers=SCHEMA[sheetName];
+    if(!headers) throw new Error('Leitura inválida: '+sheetName);
+    const complete=()=>readAll(sheetName).filter(predicate);
+    if(readMemo_&&Object.prototype.hasOwnProperty.call(readMemo_,sheetName)) return complete();
+    const sheet=getSheet_(sheetName),lastRow=sheet.getLastRow();
+    if(lastRow<=1) return [];
+    if(lastRow<=100) return complete();
+    const hits=[];
+    readColumns(sheetName,fields).forEach((cells,index)=>{ if(predicate(cells)) hits.push(index+2); });
+    if(!hits.length) return [];
+    if(hits.length>(limit||25)) return complete();
+    const groups=[];
+    hits.forEach(rowNumber=>{ const last=groups[groups.length-1]; if(last&&last.first+last.count===rowNumber) last.count++; else groups.push({first:rowNumber,count:1}); });
+    const tz=Utils.getTimezone(),result=[];
+    groups.forEach(group=>{
+      const values=sheet.getRange(group.first,1,group.count,headers.length).getValues();sheetReads_++;
+      values.forEach(cells=>{ const row={}; headers.forEach((header,column)=>{ row[header]=normalizeCellValue_(header,cells[column],tz); }); result.push(row); });
+    });
+    return result;
+  }
   function readTailPage(sheetName,page,size) {
     const sheet=getSheet_(sheetName),last=sheet.getLastRow();
     const total=Math.max(0,last-1),offset=(page-1)*size;
@@ -773,6 +799,7 @@ const DB = (function () {
     readAll: readAll,
     readByKey: readByKey,
     readColumns: readColumns,
+    readWhere: readWhere,
     readTailPage: readTailPage,
     withReadMemo: withReadMemo,
     appendRows: appendRows,
