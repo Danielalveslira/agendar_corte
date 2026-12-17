@@ -666,7 +666,7 @@
     function renderAuthModal(mode, options) {
       const m = mode || 'login';
       const opts = options || {};
-      const today = opts.today || new Date().toISOString().slice(0, 10);
+      const today = opts.today || AgendaDate.today();
       const role = opts.role === 'professional' ? 'professional' : 'client';
       const isPro = role === 'professional';
       const title = m === 'register' ? 'Criar minha conta' : m === 'recover' ? 'Recuperar senha' : m === 'verify' ? 'Confirmar e-mail' : 'Acesse sua conta';

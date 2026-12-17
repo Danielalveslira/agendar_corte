@@ -1,5 +1,26 @@
 <script>
   /**
+   * Datas CIVIS × instantes. Regra de negócio usa o DIA CIVIL no fuso do sistema (BOOT.timezone, padrão America/Sao_Paulo), nunca a data UTC:
+   * entre 21h e 0h em São Paulo a data UTC já é a de amanhã. `today()` só é o último recurso quando o servidor não informou o dia (BOOT.today /
+   * schedule.today); a soma de dias é de calendário (meio-dia UTC), independente do fuso do aparelho.
+   */
+  const AgendaDate = (function () {
+    const pad = n => String(n).padStart(2, '0');
+    function today(timeZone) {
+      const zone = timeZone || (window.__BOOT__ && window.__BOOT__.timezone) || 'America/Sao_Paulo';
+      try { return new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()); }
+      catch (_) { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+    }
+    function addDays(date, delta) {
+      const dt = new Date(String(date || '').slice(0, 10) + 'T12:00:00Z');
+      if (isNaN(dt.getTime())) return addDays(today(), delta);
+      dt.setUTCDate(dt.getUTCDate() + delta);
+      return dt.toISOString().slice(0, 10);
+    }
+    return { today, addDays };
+  })();
+
+  /**
    * ClientServices.html — Comunicação com backend, sessão local e cache de leitura.
    */
   const Api = (function () {
@@ -53,7 +74,7 @@
       const bp = clean.split('-').map(Number);
       const check = new Date(bp[0], bp[1] - 1, bp[2], 12, 0, 0);
       if (check.getFullYear() !== bp[0] || check.getMonth() + 1 !== bp[1] || check.getDate() !== bp[2]) return null;
-      const ref = String(refDateStr || new Date().toISOString().slice(0, 10)).slice(0, 10);
+      const ref = String(refDateStr || AgendaDate.today()).slice(0, 10);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(ref) || clean > ref) return null;
       const rp = ref.split('-').map(Number);
       let age = rp[0] - bp[0];

@@ -33,7 +33,7 @@ const ProUI = (function () {
   const isRoute = tab => ROUTES.includes(tab);
 
   /* ---------- Utilidades ---------- */
-  const todayOf = s => (s.dashboard && s.dashboard.date) || (window.__BOOT__ && window.__BOOT__.today) || new Date().toISOString().slice(0, 10);
+  const todayOf = s => (s.dashboard && s.dashboard.date) || (window.__BOOT__ && window.__BOOT__.today) || AgendaDate.today();
   const brl = cents => (Number(cents) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
   const priceText = p => (p === null || p === undefined || p === '' || !Number.isFinite(Number(p))) ? 'Valor não informado' : 'R$ ' + Number(p).toFixed(2).replace('.', ',');
   const priceInput = p => (p === null || p === undefined || p === '' || !Number.isFinite(Number(p))) ? '' : Number(p).toFixed(2).replace('.', ',');

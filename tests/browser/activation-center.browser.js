@@ -17,6 +17,7 @@ const {open, unavailableReason} = require('./harness');
 const {loadGatewayWorld} = require('../helpers/gateway-world');
 const {mailbox} = require('../helpers/auth');
 const pwa = require('./pwa-env');
+const {civilToday} = require('../helpers/civil-time');
 
 const skip = unavailableReason() || false;
 const evidence = name => path.join(__dirname, 'evidence', name);
@@ -25,7 +26,8 @@ const OFFER = {regular_amount_cents: 5990, promo_enabled: true, promo_price_cent
   pix_key: 'pix@agenda.test', pix_receiver_name: 'Agenda de Cortes LTDA'};
 let seq = 0;
 /** Período de 30 dias relativo a hoje (o backend limita a duração do período; nada de datas fixas que envelhecem). */
-const iso = offset => { const d = new Date(); d.setUTCDate(d.getUTCDate() + offset); return d.toISOString().slice(0, 10); };
+/* Data CIVIL no fuso do sistema (America/Sao_Paulo), a mesma que o backend usa — nunca a data UTC, que já é a de amanhã entre 21h e 0h. */
+const iso = offset => civilToday(offset);
 const period = (startOffset, days = 30) => ({start_date: iso(startOffset), end_date: iso(startOffset + days - 1)});
 
 /** O superadmin real exige TOTP e sessão própria (cobertos em auth/superadmin-*); aqui só a identidade do ator é simulada, como em backend-world. */

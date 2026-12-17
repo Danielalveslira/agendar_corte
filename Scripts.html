@@ -309,12 +309,7 @@
     return y + '-' + String(m).padStart(2, '0');
   }
 
-  function shiftDate(dateStr, delta) {
-    const d = new Date(String(dateStr).slice(0, 10) + 'T12:00:00');
-    if (isNaN(d.getTime())) d.setTime(Date.now());
-    d.setDate(d.getDate() + delta);
-    return d.toISOString().slice(0, 10);
-  }
+  function shiftDate(dateStr, delta) { return AgendaDate.addDays(dateStr, delta); }
 
   /* ================= Topbar ================= */
 
@@ -513,7 +508,7 @@
     modalBackdrop.classList.remove('hidden');
     modalBackdrop.classList.toggle('is-fullscreen-mobile',isDedicatedScreen);
     modalSheet.classList.toggle('modal-sheet-wide',isDedicatedScreen);
-    const todayStr=state.schedule?.today||BOOT.today||new Date().toISOString().slice(0,10);
+    const todayStr=state.schedule?.today||BOOT.today||AgendaDate.today();
     if (state.modal.type === 'auth') {
       modalSheet.innerHTML = UI.renderAuthModal(state.modal.mode, { today: todayStr, role: state.modal.role || 'client', email: state.modal.mode==='recover'?recoverFlow.email:pendingVerifyEmail, from: pendingVerifyFrom, offer: state.offer, recoverStep: recoverFlow.step, prefillEmail: state.modal.prefillEmail||'' });
       if(state.modal.mode==='register'){initModalLocation(modalSheet.querySelector('#form-auth'));if((state.modal.role||'client')==='professional')loadOffer(false);}
@@ -1572,7 +1567,7 @@
       let city = String(fd.get('city') || '').replace(/\s+/g, ' ').trim();
       let ibgeCode = String(fd.get('ibge_city_code') || '').trim();
       const password = String(fd.get('password') || '');
-      const todayStr = state.schedule?.today || BOOT.today || new Date().toISOString().slice(0, 10);
+      const todayStr = state.schedule?.today || BOOT.today || AgendaDate.today();
 
       if (name.length < 2) { failAuth('Informe seu nome completo.'); form.elements.name?.focus(); return; }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { failAuth('Informe um e-mail válido.'); form.elements.email?.focus(); return; }
@@ -1699,7 +1694,7 @@
     const email = String(form.elements.email.value || '').trim().toLowerCase();
     const phone = Api.normalizeBrazilPhone(String(form.elements.phone.value || '').trim());
     const birth = String(form.elements.birth_date.value || '').trim();
-    const todayStr = state.schedule?.today || BOOT.today || new Date().toISOString().slice(0, 10);
+    const todayStr = state.schedule?.today || BOOT.today || AgendaDate.today();
     if (name.length < 2) return fail('Informe seu nome completo.', form.elements.name);
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return fail('Informe um e-mail válido.', form.elements.email);
     if (!phone) return fail('Informe um telefone/WhatsApp válido com DDD, como (84) 99999-9999.', form.elements.phone);
@@ -1733,7 +1728,7 @@
     const uf = String(fd.get('state') || '').trim().toUpperCase();
     let city = String(fd.get('city') || '').replace(/\s+/g, ' ').trim();
     let ibgeCode = String(fd.get('ibge_city_code') || '').trim();
-    const todayStr = state.schedule?.today || BOOT.today || new Date().toISOString().slice(0, 10);
+    const todayStr = state.schedule?.today || BOOT.today || AgendaDate.today();
     const failProfile = msg => { setFormError(form, msg); toast(msg); };
 
     if (name.length < 2) { failProfile('Informe seu nome completo.'); return; }
@@ -2315,7 +2310,7 @@
         if(el.name==='birth_date'){
           const hint=el.closest('.field')?.querySelector('[data-birth-hint]');
           if(hint){
-            const todayStr=state.schedule?.today||BOOT.today||new Date().toISOString().slice(0,10);
+            const todayStr=state.schedule?.today||BOOT.today||AgendaDate.today();
             if(!el.value)hint.textContent='';
             else if(el.value>todayStr)hint.textContent='Data futura não permitida';
             else{

@@ -71,7 +71,7 @@
     }
     function renderClientProfileModal(user, todayStr) {
       const u = user || {};
-      const today = todayStr || new Date().toISOString().slice(0, 10);
+      const today = todayStr || AgendaDate.today();
       const rawPhone = String(u.phone || '');
       const formattedPhone = (typeof Api !== 'undefined' && typeof Api.formatBrazilPhone === 'function')
         ? Api.formatBrazilPhone(rawPhone)

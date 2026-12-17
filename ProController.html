@@ -163,7 +163,7 @@
   const tvCfg=()=>tvDraft||tvSettings||null;
   const tvKey=c=>JSON.stringify([TV_FLAG_NAMES.map(n=>!!c[n]),c.name_format,c.welcome_text||'',(c.messages||[]).map(m=>[m.id||'',m.title,m.content||'',m.kind,Number(m.priority),m.starts_on||'',m.ends_on||'',m.active!==false])]);
   function tvDirty(){return !!(tvDraft&&tvSettings&&tvKey(tvDraft)!==tvKey(tvSettings));}
-  function tvToday(){return (state.dashboard&&state.dashboard.date)||BOOT.today||new Date().toISOString().slice(0,10);}
+  function tvToday(){return (state.dashboard&&state.dashboard.date)||BOOT.today||AgendaDate.today();}
   function tvPaint(){
     const root=document.getElementById('tv-root');if(!root)return;
     const cfg=tvCfg();
@@ -319,7 +319,7 @@
     const nav=++adminNav, epoch=adminEpoch, token=Api.getToken();
     if(tab!==state.adminTab)rememberAdminView();
     state.adminTab=tab||state.adminTab;adminDirty=false;
-    if(state.adminTab==='agenda'&&!state.agenda.date) state.agenda.date=BOOT.today||new Date().toISOString().slice(0,10);
+    if(state.adminTab==='agenda'&&!state.agenda.date) state.agenda.date=BOOT.today||AgendaDate.today();
     const key=adminKey(state.adminTab), entry=adminCache.get(key), version=adminVersions.get(key)||0;
     state.adminError='';state.adminHasData=LOCAL_ROUTES.includes(key)||!!entry;
     if(entry) adminData(key,entry.data);
