@@ -18,7 +18,7 @@ const SuperadminUI = (() => {
       finance:{page:1,product_type:'',start:'',end:'',query:'',method:'',kind:''},
       reviews:{page:1,limit:20,sort:'newest',segment:'',mode:'table',analytics:false,query:'',stars:'',category:'',comment_status:'',review_status:'',start:'',end:'',has_comment:''},
       advertising:{page:1,status:'',query:'',subtab:'campaigns',planEditor:null,campaignDraft:{}},
-      insights:{start:'',end:'',chat:[],busy:false},settings:{},
+      insights:{start:'',end:'',chat:[],busy:false},settings:{},engagement:{sub:'',overview:null,diag:null,error:'',days:30},
       notifications:{sub:'',overview:null,history:null,issues:null,error:'',pages:{history:1,issues:1},filters:{history:{type:'',status:'',start:'',end:''},issues:{type:'',start:'',end:''}},
         preview:{type:'confirmed',data:null},test:{type:'confirmed',message:'',ok:false}},audit:{page:1,start:'',end:'',action:'',result:'',query:''},
       announcements:{page:1,filter:'all',editor:null,detail:null,confirm:null}},
@@ -125,7 +125,7 @@ const SuperadminUI = (() => {
   function invalidateSession(message){
     closeFloatingMenu();
     state.sessionEpoch++;state.token='';state.admin='';state.cache.clear();state.requests.clear();state.dirty.clear();
-    state.generations.clear();state.detail=null;if(modules().people)modules().people.reset();state.views.insights.chat=[];state.views.advertising.planEditor=null;
+    state.generations.clear();state.detail=null;if(modules().people)modules().people.reset();state.views.insights.chat=[];state.views.advertising.planEditor=null;Object.assign(state.views.engagement,{sub:'',overview:null,diag:null,error:''});
     Object.assign(state.views.announcements,{editor:null,detail:null,confirm:null});
     document.querySelectorAll('dialog.sa-dialog').forEach(dialog=>{dialog.close();dialog.remove();});
     writeSession(sessionKeys.token,'');writeSession(sessionKeys.admin,'');
@@ -163,7 +163,7 @@ const SuperadminUI = (() => {
     apiAdminActivateAdvertising:'Ativar o módulo de publicidade',apiAdminRunMaintenance:'Executar consolidação manual',
     apiAdminSaveAiConfig:'Salvar limites da inteligência artificial',apiAdminSaveAnnouncement:'Salvar rascunho de comunicado',
     apiAdminPublishAnnouncement:'Publicar comunicado',apiAdminCloseAnnouncement:'Encerrar comunicado',
-    apiAdminNotificationsSave:'Salvar configurações de notificações por e-mail',apiAdminNotificationsReprocess:'Reprocessar notificação por e-mail',apiAdminNotificationsTest:'Enviar e-mail de teste'};
+    apiAdminEngagementSave:'Salvar configurações de lista de espera e fidelidade',apiAdminLoyaltyCorrect:'Corrigir crédito de fidelidade',apiAdminNotificationsSave:'Salvar configurações de notificações por e-mail',apiAdminNotificationsReprocess:'Reprocessar notificação por e-mail',apiAdminNotificationsTest:'Enviar e-mail de teste'};
   function knownName(id){
     if(!id)return '';
     if(state.detail?.user?.user_id===id)return state.detail.user.name||'';
@@ -323,7 +323,7 @@ const SuperadminUI = (() => {
       else if(tab==='finance')data=await readAdmin('apiAdminFinancial',view);
       else if(tab==='reviews')data=await readAdmin('apiAdminReviews',view);
       else if(tab==='advertising')data=await readAdmin('apiAdminAdvertising',view);
-      else if(tab==='insights'){const [insights,aiUsage]=await Promise.all([readAdmin('apiAdminInsights',{start:view.start,end:view.end}),readAdmin('apiAdminAiUsage',{start:view.start,end:view.end})]);data={...insights,aiUsage};}
+      else if(tab==='insights'){const [insights,aiUsage,engagement]=await Promise.all([readAdmin('apiAdminInsights',{start:view.start,end:view.end}),readAdmin('apiAdminAiUsage',{start:view.start,end:view.end}),readAdmin('apiAdminEngagementOverview',{days:30}).catch(()=>null)]);data={...insights,aiUsage,engagement};}
       else if(tab==='settings')data=await readAdmin('apiAdminSettings');
       else if(tab==='announcements')data=await readAdmin('apiAdminAnnouncements',{filter:view.filter,page:view.page});
       else data=await readAdmin('apiAdminAudit',view);
@@ -660,6 +660,7 @@ const SuperadminUI = (() => {
       '</div>'+
       '<section class="sa-panel"><h3>Evolução mensal de receita da plataforma</h3>'+
       chart(data.monthly||[],'received_cents','Receita por mês',true)+'</section>'+
+      (data.engagement?'<section class="sa-panel"><h3>Lista de espera e fidelidade</h3><p class="sa-subtle">Últimos 30 dias, independentes do período acima. '+((data.engagement.config?.waitlist?.enabled||data.engagement.config?.loyalty?.enabled)?'':'Os módulos estão desligados; os números mostram o que foi registrado antes. ')+'Em Configurações há as definições de cada indicador.</p>'+engMetrics(data.engagement)+'</section>':'')+
       '<details class="sa-panel sa-details"><summary>Indicadores secundários (operações, reputação e demografia)</summary><div class="sa-stack" style="margin-top:14px;">'+
         '<div class="sa-grid">'+
           metric('Receita da plataforma no período',money(finance.net_cents??0),'Assinaturas + Publicidade')+
@@ -703,10 +704,11 @@ const SuperadminUI = (() => {
   const NOTIF_BLOCKERS={WORKER_NOT_VERIFIED:'No editor do Apps Script, execute a função prepararNotificacoesEmail (instala o gatilho e roda o processador uma vez). Depois volte aqui.',LINK_BASE_MISSING:'Configure a URL pública de implantação (NOTIFICATIONS_BASE_URL).',ENVIRONMENT_BLOCKED:'O ambiente está bloqueado (veja o diagnóstico).'};
   const NOTIF_STATUS={pending:['Aguardando','warn'],processing:['Processando','warn'],retry_wait:['Nova tentativa','warn'],sent:['Aceito pelo provedor','good'],failed:['Falhou','bad'],uncertain:['Incerto','bad'],suppressed:['Não enviado','']};
   const NOTIF_TYPES=[['confirmed','Confirmação de agendamento','Quando o profissional confirma o horário.'],['rescheduled','Remarcação','Quando o horário do agendamento é alterado.'],
-    ['cancelled','Cancelamento','Quando o agendamento é cancelado pelo cliente ou pelo profissional.'],['review','Solicitação de avaliação','Depois que o atendimento é concluído.'],['pro_welcome','Boas-vindas ao profissional','Depois da confirmação do e-mail de uma conta profissional.'],['pro_approved','Cadastro aprovado','Quando o cadastro do profissional é aprovado.'],['promo_granted','Condição promocional concedida','Quando uma vaga da oferta de lançamento é reservada para o profissional.'],['trial_started','Período gratuito iniciado','Quando o período gratuito é concedido.'],['payment_confirmed','Pagamento de assinatura confirmado','Quando a administração confirma o pagamento da mensalidade.']];
+    ['cancelled','Cancelamento','Quando o agendamento é cancelado pelo cliente ou pelo profissional.'],['review','Solicitação de avaliação','Depois que o atendimento é concluído.'],['pro_welcome','Boas-vindas ao profissional','Depois da confirmação do e-mail de uma conta profissional.'],['pro_approved','Cadastro aprovado','Quando o cadastro do profissional é aprovado.'],['promo_granted','Condição promocional concedida','Quando uma vaga da oferta de lançamento é reservada para o profissional.'],['trial_started','Período gratuito iniciado','Quando o período gratuito é concedido.'],['payment_confirmed','Pagamento de assinatura confirmado','Quando a administração confirma o pagamento da mensalidade.'],
+    ['waitlist_slot','Vaga disponível (lista de espera)','Quando surge um horário compatível com o pedido do cliente. Não reserva o horário.'],['loyalty_reward','Recompensa de fidelidade conquistada','Quando o cliente completa o cartão de fidelidade de um profissional.']];
   const NOTIF_PREVIEW_ONLY=[['verify_email','Confirmação de e-mail (código)'],['verify_resend','Reenvio do código'],['password_reset','Recuperação de senha'],['register_exists','Cadastro com e-mail existente'],['contract_expiring','Contratação a vencer'],['contract_expired','Contratação vencida']];
   const NOTIF_PREVIEW_TYPES=NOTIF_TYPES.map(item=>[item[0],item[1]]).concat(NOTIF_PREVIEW_ONLY);
-  const NOTIF_TYPE_LABEL={appointment_confirmed:'Confirmação',appointment_rescheduled:'Remarcação',appointment_cancelled:'Cancelamento',review_requested:'Avaliação',professional_welcome:'Boas-vindas',professional_approved:'Cadastro aprovado',promotion_granted:'Promoção concedida',trial_started:'Período gratuito',subscription_payment_confirmed:'Pagamento confirmado'};
+  const NOTIF_TYPE_LABEL={appointment_confirmed:'Confirmação',appointment_rescheduled:'Remarcação',appointment_cancelled:'Cancelamento',review_requested:'Avaliação',professional_welcome:'Boas-vindas',professional_approved:'Cadastro aprovado',promotion_granted:'Promoção concedida',trial_started:'Período gratuito',subscription_payment_confirmed:'Pagamento confirmado',waitlist_slot_available:'Vaga disponível',loyalty_reward_earned:'Recompensa de fidelidade'};
   const nv=()=>state.views.notifications;
   function notifCrumbs(current){
     return '<nav class="sa-crumbs" aria-label="Trilha de navegação"><span>Superadmin</span><span aria-hidden="true">›</span><span>Configurações</span><span aria-hidden="true">›</span><strong aria-current="page">'+esc(current)+'</strong></nav>';
@@ -755,6 +757,63 @@ const SuperadminUI = (() => {
         notifRow('Consultar falhas','issues',issues?String(issues):'')+notifRow('Diagnóstico do processador','diagnostics')+notifRow('Pré-visualizar e-mails','preview')+
       '</div></section>'+
       '<p class="sa-subtle">Indicadores consultados no servidor em '+esc(dateTime(data.generated_at))+'. “Aceito pelo provedor” significa que o envio foi entregue ao serviço de e-mail; não garante a chegada à caixa de entrada.</p></div>';
+  }
+  /* ===== Lista de espera e fidelidade (Configurações → módulos globais) ===== */
+  const ENG_LIMITS=[['max_active_per_client','Listas de espera ativas por cliente'],['horizon_days','Janela máxima (dias à frente)'],['batch_per_release','Avisos por vaga liberada'],['cooldown_minutes','Intervalo entre avisos (minutos)'],['max_notices_per_request','Avisos por solicitação']];
+  const ev=()=>state.views.engagement;
+  function engCrumbs(){return notifCrumbs('Lista de espera e fidelidade');}
+  function engHead(title,subtitle,extra=''){return engCrumbs()+heading(title,subtitle,button('‹ Voltar','eng-back','aria-label="Voltar"','secondary small')+extra);}
+  function engMetrics(data){
+    const w=data?.metrics?.waitlist||{},l=data?.metrics?.loyalty||{},n=w.notices||{};
+    return '<h4>Lista de espera</h4><div class="sa-grid">'+
+      metric('Solicitações criadas',w.requests_created??0,'No período')+metric('Ativas agora',w.active??0,'Abertas e dentro da janela')+
+      metric('Atendidas',w.fulfilled??0,'Viraram agendamento')+metric('Atendidas após aviso',w.fulfilled_after_notice??0,'Agendaram depois de receber o aviso')+
+      metric('Canceladas pelo cliente',w.cancelled??0,'No período')+metric('Avisos gerados',n.generated??0,'Enviados: '+(n.sent??0)+' · Falhas: '+(n.failed??0)+' · Não enviados: '+(n.suppressed??0))+
+      metric('Vagas aguardando processamento',w.pending_releases??0,'Fila interna; deve voltar a zero em minutos')+'</div>'+
+      '<h4>Fidelidade</h4><div class="sa-grid">'+
+      metric('Programas ativos',l.programs_active??0,'De '+(l.programs_total??0)+' configurados')+metric('Créditos concedidos',l.credits??0,'Um por atendimento concluído elegível')+
+      metric('Recompensas emitidas',l.rewards_issued??0,'No período')+metric('Recompensas usadas',l.rewards_redeemed??0,'No período')+
+      metric('Recompensas disponíveis',l.rewards_available??0,'Agora, ainda válidas')+metric('Recompensas vencidas',l.rewards_expired??0,'Acumulado')+
+      metric('Desconto registrado',money(l.discount_cents_registered??0),'Soma dos descontos aplicados no período; não altera pagamentos da plataforma')+'</div>';
+  }
+  function renderEngagement(){
+    const view=ev(),data=view.overview;
+    const head=engHead('Lista de espera e fidelidade','Módulos globais, limites e indicadores',button('Atualizar','eng-refresh','','secondary small'));
+    if(!data)return head+(view.error?'<div class="sa-state error" role="alert">'+esc(view.error)+'</div><div class="sa-actions">'+button('Tentar novamente','eng-refresh','','secondary small')+'</div>':empty('Carregando…'));
+    const cfg=data.config||{waitlist:{},loyalty:{},limits:{}},diag=view.diag;
+    return head+'<div class="sa-stack">'+
+      '<section class="sa-panel"><h3>Módulos</h3><form id="sa-eng-config" class="sa-form">'+
+        notifSwitch('waitlist_enabled','Lista de espera inteligente','Desligada por padrão. O cliente pede aviso quando surgir vaga; nada é reservado automaticamente.',cfg.waitlist?.enabled===true,false)+
+        notifSwitch('loyalty_enabled','Programa de fidelidade','Desligado por padrão. Cada profissional ativa e configura o próprio programa; o desconto é aplicado no recebimento.',cfg.loyalty?.enabled===true,false)+
+        '<p class="sa-subtle">Desligar apenas esconde os recursos: solicitações, créditos e recompensas são preservados e nada é apagado. Os avisos por e-mail seguem as notificações por e-mail (tipos “Vaga disponível” e “Recompensa de fidelidade”, desligados por padrão).</p>'+
+        '<h4>Limites da lista de espera</h4><div class="sa-form-grid three">'+ENG_LIMITS.map(item=>{const spec=cfg.limits?.[item[0]]||{};return field('limit_'+item[0],item[1],cfg.waitlist?.[item[0]]??spec.def??'','number','min="'+esc(spec.min??1)+'" max="'+esc(spec.max??1000)+'" step="1" required','Entre '+(spec.min??1)+' e '+(spec.max??1000)+'.');}).join('')+'</div>'+
+        '<div><button type="submit" class="sa-button">Salvar configurações</button></div></form></section>'+
+      '<section class="sa-panel"><div class="sa-list-item-head"><h3>Indicadores</h3><div class="sa-actions">'+[7,30,90].map(days=>button(days+' dias','eng-days','data-days="'+days+'" aria-pressed="'+(view.days===days)+'"',view.days===days?'':'secondary small')).join('')+'</div></div>'+
+        '<p class="sa-subtle">Período: últimos '+esc(data.period_days)+' dias. Indicadores calculados no servidor em '+esc(dateTime(data.generated_at))+'; não incluem dados pessoais.</p>'+engMetrics(data)+
+        '<details class="sa-details"><summary>Como cada número é calculado</summary><div class="sa-subtle"><p>Solicitações criadas: pedidos de lista de espera feitos no período. Atendidas: solicitações cujo cliente agendou um horário compatível; “após aviso” exige que ao menos um aviso tenha sido gerado antes do agendamento.</p><p>Avisos: e-mails gerados pela fila de notificações para o tipo “Vaga disponível”; “enviados” significa aceito pelo provedor, sem garantia de chegada.</p><p>Créditos: um por atendimento concluído, em programa ativo e serviço participante, sem retroatividade. Desconto registrado: soma dos descontos de recompensas usadas no período, em centavos inteiros.</p></div></details></section>'+
+      '<section class="sa-panel"><h3>Diagnóstico</h3><p class="sa-subtle">Somente leitura. Não corrige nem envia nada; mostra pendências para a reconciliação automática diária.</p>'+
+        '<div class="sa-actions">'+button('Executar diagnóstico','eng-diagnose','','secondary small')+'</div>'+
+        (diag?'<div class="sa-grid">'+metric('Vagas aguardando processamento',diag.waitlist?.pending_releases??0)+metric('Solicitações ativas',diag.waitlist?.active??0)+
+          metric('Créditos pendentes de registro',diag.loyalty?.missing_credits??0,'Atendimentos concluídos sem crédito')+metric('Recompensas pendentes de emissão',diag.loyalty?.missing_rewards??0)+
+          metric('Resgates sem evento',diag.loyalty?.missing_redeem_events??0)+metric('Avisos com falha',(diag.notification_failures?.waitlist_slot??0)+(diag.notification_failures?.loyalty_reward??0),'Veja Notificações › Consultar falhas')+'</div>':'')+'</section></div>';
+  }
+  async function loadEngSub(){
+    const view=ev(),epoch=state.sessionEpoch;view.error='';
+    try{view.overview=await readAdmin('apiAdminEngagementOverview',{days:view.days});}
+    catch(error){if(epoch!==state.sessionEpoch||isSessionError(error))return;view.error=error.message;}
+    if(epoch===state.sessionEpoch&&state.tab==='settings'&&view.sub)renderSection('settings',false);
+  }
+  async function handleEngagementAction(button,action){
+    const view=ev(),host=section('settings'),rerender=()=>renderSection('settings',false);
+    if(action==='eng-open'){view.sub='home';view.error='';view.diag=null;rerender();window.scrollTo?.({top:0});loadEngSub();return;}
+    if(action==='eng-back'){view.sub='';view.error='';rerender();load('settings');return;}
+    if(action==='eng-refresh'){view.error='';view.overview=null;rerender();loadEngSub();return;}
+    if(action==='eng-days'){const days=Number(button.dataset.days);view.days=[7,30,90].includes(days)?days:30;view.overview=null;rerender();loadEngSub();return;}
+    if(action==='eng-diagnose'){
+      button.disabled=true;
+      try{view.diag=await readAdmin('apiAdminEngagementDiagnostics');}catch(error){if(isSessionError(error))return;status(host,error.message);}
+      rerender();return;
+    }
   }
   function notifPager(data){
     if(!data||data.pages<=1)return '';
@@ -885,6 +944,24 @@ const SuperadminUI = (() => {
       view.filters[kind]={type:values.type||'',status:values.status||'',start:values.start||'',end:values.end||''};view.pages[kind]=1;
       await loadNotifSub(kind);return;
     }
+    if(form.id==='sa-eng-config'){
+      const view=ev(),limits={};
+      for(const item of ENG_LIMITS){const raw=form.elements['limit_'+item[0]]?.value;limits[item[0]]=raw===''||raw==null?NaN:Number(raw);}
+      const payload={waitlist_enabled:!!form.elements.waitlist_enabled?.checked,loyalty_enabled:!!form.elements.loyalty_enabled?.checked,limits,expected_revision:view.overview?.config?.revision??0};
+      if(Object.values(limits).some(value=>!Number.isInteger(value))){status(host,'Informe números inteiros nos limites.');return;}
+      const fingerprint=JSON.stringify(payload);
+      if(form.dataset.operationFingerprint!==fingerprint){form.dataset.operationFingerprint=fingerprint;form.dataset.operationId=operationId();}
+      form.dataset.busy='true';loadingButton(form,true,'Salvando…');
+      try{
+        const outcome=await privileged('apiAdminEngagementSave',form.dataset.operationId,payload);
+        if(outcome.status==='done'){invalidate(['settings','audit','insights']);view.overview=null;await loadEngSub();status(host,'Configurações salvas.','success');}
+        else status(host,'Confirmação cancelada.','info');
+      }catch(error){
+        if(isSessionError(error))return;
+        if(error.code==='STALE_ACTION'){view.overview=null;await loadEngSub();}
+        status(host,error.message);
+      }finally{form.dataset.busy='false';if(form.isConnected)loadingButton(form,false);}return;
+    }
     if(form.id==='sa-notif-config'){
       const types=Object.fromEntries(NOTIF_TYPES.map(item=>[item[0],!!form.elements['type_'+item[0]]?.checked]));
       const payload={enabled:!!form.elements.enabled?.checked,types,expected_revision:view.overview?.config?.revision??0};
@@ -1004,6 +1081,8 @@ const SuperadminUI = (() => {
       '<div id="sa-diagnostics">'+renderDiagnostics(state.views.settings.diagnostic)+'</div></section>'+
       '<section class="sa-panel"><h3>Notificações por e-mail</h3><p class="sa-subtle">Confirmação, remarcação, cancelamento e solicitação de avaliação enviados automaticamente aos clientes.</p>'+
       '<div class="sa-tool-list"><button type="button" class="sa-tool-row" data-action="notif-open" data-sub="home"><span>Notificações por e-mail</span><span aria-hidden="true">›</span></button></div></section>'+
+      '<section class="sa-panel"><h3>Lista de espera e fidelidade</h3><p class="sa-subtle">Ativação dos módulos, limites e indicadores. Desligados por padrão.</p>'+
+      '<div class="sa-tool-list"><button type="button" class="sa-tool-row" data-action="eng-open"><span>Lista de espera e fidelidade</span><span aria-hidden="true">›</span></button></div></section>'+
       '<section class="sa-panel"><h3>Segurança</h3><p class="sa-subtle">Sessão protegida por autenticação em dois fatores. Operações sensíveis exigem confirmação de senha.</p>'+
       button('Encerrar sessão administrativa','logout','','secondary')+'</section></div>';
   }
@@ -1402,7 +1481,7 @@ const SuperadminUI = (() => {
     if(tab==='reviews')return renderReviews(data);
     if(tab==='advertising')return renderAdvertising(data);
     if(tab==='insights')return renderInsights(data);
-    if(tab==='settings')return state.views.notifications.sub?renderNotifications():renderSettings(data);
+    if(tab==='settings')return state.views.engagement.sub?renderEngagement():state.views.notifications.sub?renderNotifications():renderSettings(data);
     if(tab==='announcements')return renderAnnouncements(data);
     return renderAudit(data);
   }
@@ -1698,6 +1777,7 @@ const SuperadminUI = (() => {
     if(button.dataset.tab){navigate(button.dataset.tab);return;}
     if(String(action||'').startsWith('ann-')){await handleAnnouncementAction(button,action);return;}
     if(String(action||'').startsWith('notif-')){await handleNotificationAction(button,action);return;}
+    if(String(action||'').startsWith('eng-')){await handleEngagementAction(button,action);return;}
     if(action==='approval-queue'){
       state.views.approvals.queue=button.dataset.queue||'pending';
       state.views.approvals.page=1;

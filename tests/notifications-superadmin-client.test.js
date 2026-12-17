@@ -60,7 +60,7 @@ test('NU01 a tela espelha o cartão do protótipo: 4 indicadores, 4 interruptore
     assert.ok(html.includes(text), text);
   assert.doesNotMatch(html, /Lembrete/i); assert.doesNotMatch(html, /Indicadores ilustrativos|Proposta visual/);
   for (const text of ['Boas-vindas ao profissional', 'Cadastro aprovado', 'Condição promocional concedida', 'Período gratuito iniciado', 'Pagamento de assinatura confirmado']) assert.ok(html.includes(text), text);
-  assert.equal((html.match(/class="sa-switch"/g) || []).length, 10);         // módulo + 4 tipos de agendamento + 5 e-mails comerciais do profissional
+  assert.equal((html.match(/class="sa-switch"/g) || []).length, 12);         // módulo + 4 tipos de agendamento + 5 e-mails comerciais do profissional + 2 (lista de espera e fidelidade, desligados por padrão)
   assert.match(html, /name="type_review"(?![^>]*checked)/);                    // tipo desligado aparece desligado
   assert.match(html, />42</); assert.match(html, />88</); assert.match(html, /2 envio\(s\) incerto\(s\)/);
   assert.match(html, /role="switch"/); assert.match(html, /Salvar configurações/);
@@ -126,7 +126,7 @@ test('NU07 salvar envia tipos, revisão esperada e operationId estável; erro de
   assert.ok(save, 'chamou o endpoint'); const [, , opId, payload] = save.args;
   assert.match(opId, /^[A-Za-z0-9_-]{16,80}$/);
   assert.deepEqual(JSON.parse(JSON.stringify(payload)), { enabled: true, types: { confirmed: true, rescheduled: false, cancelled: true, review: false,
-    pro_welcome: false, pro_approved: false, promo_granted: false, trial_started: false, payment_confirmed: false }, expected_revision: 3 });
+    pro_welcome: false, pro_approved: false, promo_granted: false, trial_started: false, payment_confirmed: false, waitlist_slot: false, loyalty_reward: false }, expected_revision: 3 });
   await ui.handleNotificationSubmit(form('sa-notif-config', elements, { dataset: f.dataset }));   // reenvio idêntico reutiliza a operação
   const second = calls.filter(c => c.name === 'apiAdminNotificationsSave')[1];
   assert.equal(second.args[2], opId);

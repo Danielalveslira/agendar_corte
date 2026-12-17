@@ -76,13 +76,13 @@ test('NB02 interruptores são acessíveis por teclado e salvar envia o payload e
   try {
     const {page} = app;
     const switches = await page.$$eval('#sa-notif-config input[role="switch"]', els => els.map(el => ({name: el.name, label: el.closest('label').innerText.split('\n')[0]})));
-    assert.equal(switches.length, 10); // módulo + 4 tipos de agendamento + 5 e-mails comerciais do profissional
+    assert.equal(switches.length, 12); // módulo + 4 tipos de agendamento + 5 e-mails comerciais do profissional + 2 (lista de espera e fidelidade)
     assert.ok(!(await page.innerText('#sa-main')).match(/Lembrete/i));
     await page.focus('input[name="type_review"]'); await page.keyboard.press('Space');
     await page.click('#sa-notif-config [type="submit"]');
     await page.waitForFunction(() => /Configurações salvas/.test(document.body.innerText));
     const save = state.calls.find(c => c.name === 'apiAdminNotificationsSave');
-    assert.deepEqual(save.args.slice(3)[0], {enabled: true, types: {confirmed: true, rescheduled: true, cancelled: true, review: false, pro_welcome: false, pro_approved: false, promo_granted: false, trial_started: false, payment_confirmed: false}, expected_revision: 3});
+    assert.deepEqual(save.args.slice(3)[0], {enabled: true, types: {confirmed: true, rescheduled: true, cancelled: true, review: false, pro_welcome: false, pro_approved: false, promo_granted: false, trial_started: false, payment_confirmed: false, waitlist_slot: false, loyalty_reward: false}, expected_revision: 3});
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }
 });

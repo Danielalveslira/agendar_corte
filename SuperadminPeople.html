@@ -34,7 +34,7 @@
   'use strict';
   if(!kit)return;
   const {esc,money,date,label,badge,button,field,select,metric,person,heading,empty,pager,menu,menuAction,state,accountActions,accountTone,publicationLabel,reviewActions,REVIEW_VISIBILITY}=kit;
-  const SECTION_LABELS={summary:'Resumo',registration:'Cadastro',appointments:'Agendamentos',reviews:'Avaliações',finance:'Financeiro e assinatura',advertising:'Publicidade',security:'Segurança',history:'Histórico'};
+  const SECTION_LABELS={summary:'Resumo',registration:'Cadastro',appointments:'Agendamentos',reviews:'Avaliações',engagement:'Espera e fidelidade',finance:'Financeiro e assinatura',advertising:'Publicidade',security:'Segurança',history:'Histórico'};
   const UF='AC AL AP AM BA CE DF ES GO MA MT MS MG PA PB PR PE PI RJ RN RS RO RR SC SP SE TO'.split(' ');
   const SORTS=[['newest','Mais recentes'],['oldest','Mais antigos'],['name','Nome (A–Z)'],['name_desc','Nome (Z–A)']];
   const dateTime=value=>{const m=String(value||'').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);return m?m[3]+'/'+m[2]+'/'+m[1]+' '+m[4]+':'+m[5]:date(value);};
@@ -159,6 +159,17 @@
         (d.reputation?'<p class="sa-subtle">Média '+(d.reputation.average==null?'—':'★ '+esc(d.reputation.average))+' em '+esc(d.reputation.count)+' avaliação(ões) válida(s).</p>':'')+
         (d.items.length?'<div class="sa-list">'+d.items.map(r=>'<div class="sa-list-item"><div class="sa-list-item-head"><strong>'+stars(r.average)+' · '+date(r.date)+(r.professional_name?' · '+esc(r.professional_name):'')+'</strong><span>'+badge(r.review_status,accountTone(r.review_status))+' '+badge(REVIEW_VISIBILITY[r.visibility]||r.visibility)+'</span></div><p class="sa-clamp">'+esc(r.excerpt||'Sem comentário')+'</p></div>').join('')+'</div>':empty('Nenhuma avaliação.'))+pg();
     }
+    if(name==='engagement'){
+      const wl=d.waitlist||{},ly=d.loyalty||{},mine=wl.as_client||[],pro=wl.as_professional,cl=ly.as_client||{rewards:[]},pp=ly.as_professional,feat=d.features||{};
+      const WST={active:'Ativa',fulfilled:'Atendida',cancelled:'Cancelada',expired:'Encerrada'},RST={available:'Disponível',redeemed:'Usada',expired:'Vencida',revoked:'Cancelada'};
+      return '<p class="sa-subtle">Módulos: lista de espera '+(feat.waitlist?'ligada':'desligada')+' · fidelidade '+(feat.loyalty?'ligada':'desligada')+'. Somente leitura; sem e-mail ou telefone de terceiros.</p>'+
+        '<h3 style="margin:12px 0 8px">Como cliente</h3>'+
+        (mine.length?'<div class="sa-list">'+mine.map(w=>'<div class="sa-list-item"><strong>'+esc((w.professional&&w.professional.name)||'Profissional')+' · '+esc(w.service_name)+'</strong><p>'+badge(WST[w.status]||w.status)+' · '+date(w.date_start)+(w.date_end!==w.date_start?' a '+date(w.date_end):'')+' · '+esc(w.period_label)+' · '+esc(w.notices)+' aviso(s)</p></div>').join('')+'</div>':empty('Nenhuma solicitação de lista de espera.'))+
+        '<p class="sa-subtle" style="margin:10px 0">Créditos de fidelidade como cliente: '+esc(cl.credits??0)+'.</p>'+
+        (cl.rewards&&cl.rewards.length?'<div class="sa-list">'+cl.rewards.map(r=>'<div class="sa-list-item"><strong>'+esc(r.discount_percent)+'% de desconto</strong><p>'+badge(RST[r.status]||r.status)+' · emitida em '+dateTime(r.issued_at)+' · vence em '+date(r.expires_at)+'</p></div>').join('')+'</div>':'')+
+        (c.summary.user.role==='professional'&&(pro||pp)?'<h3 style="margin:16px 0 8px">Como profissional</h3><dl class="sa-dl">'+(pro?'<dt>Lista de espera ativa</dt><dd>'+esc(pro.active??0)+'</dd><dt>Atendidas</dt><dd>'+esc(pro.fulfilled??0)+'</dd>':'')+
+          (pp?'<dt>Programa de fidelidade</dt><dd>'+esc(pp.program.status==='active'?'Ativo':'Pausado')+' · '+esc(pp.program.target)+' atendimentos · '+esc(pp.program.discount_percent)+'% · '+esc(pp.program.validity_days)+' dias</dd><dt>Participantes</dt><dd>'+esc(pp.stats.participants)+'</dd><dt>Recompensas disponíveis / usadas</dt><dd>'+esc(pp.stats.rewards.available||0)+' / '+esc(pp.stats.rewards.redeemed||0)+'</dd>':'<dt>Programa de fidelidade</dt><dd>Não configurado</dd>')+'</dl>':'');
+    }
     if(name==='finance'){
       if(d.not_applicable)return empty('Clientes não têm contratação nem pagamentos da plataforma.');
       return toggle('list',[['contracts','Contratações'],['payments','Pagamentos']],d.list)+
@@ -178,7 +189,7 @@
         (d.events.length?'<div class="sa-list">'+d.events.map(e=>'<div class="sa-list-item"><strong>'+dateTime(e.created_at)+' · '+esc(e.action_label||label(e.action))+'</strong>'+(e.reason?'<p>'+esc(e.reason)+'</p>':'')+'</div>').join('')+'</div>':empty('Nenhum evento administrativo.'));
     }
     if(name==='history'){
-      const cats=[['','Todos'],['account','Conta'],['commercial','Comercial'],['review','Avaliações'],['advertising','Publicidade'],['other','Outros']];
+      const cats=[['','Todos'],['account','Conta'],['commercial','Comercial'],['review','Avaliações'],['advertising','Publicidade'],['engagement','Espera e fidelidade'],['other','Outros']];
       return '<div class="sa-form-grid three" style="margin-bottom:10px">'+select('type','Tipo',cats,f.type||'','data-ufilter="type"')+field('start','De',f.start||'','date','data-ufilter="start"')+field('end','Até',f.end||'','date','data-ufilter="end"')+'</div>'+
         (d.items.length?'<div class="sa-list">'+d.items.map(e=>'<div class="sa-list-item"><div class="sa-list-item-head"><strong>'+dateTime(e.created_at)+' · '+esc(e.label||label(e.action))+'</strong>'+badge(e.category)+'</div><p>'+esc(e.actor)+(e.reason?' · '+esc(e.reason):'')+'</p></div>').join('')+'</div>':empty('Sem eventos para este filtro.'))+pg();
     }
