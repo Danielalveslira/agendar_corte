@@ -65,6 +65,13 @@ function createEngagementWorld(options = {}) {
     },
     programRevision() { return DB.readAll('LOYALTY_PROGRAMS').filter(row => row.user_id === 'pro_1').length; },
     rewards() { return DB.readAll('LOYALTY_REWARDS'); },
+    /** Prévia do estorno (superadmin) e correção confirmada com o token da própria prévia — o fluxo real da interface. */
+    preview(appointmentId) { return api.Loyalty.adminPreview('adm', 'reauth', appointmentId); },
+    correct(appointmentId, reason, extra) {
+      const options = extra || {};
+      const state = options.state || this.preview(appointmentId).state_token;
+      return api.Loyalty.adminCorrect('adm', options.admin === undefined ? 'reauth' : options.admin, options.op || this.req(), appointmentId, reason || 'Atendimento lançado por engano', state);
+    },
     events(type) { return DB.readAll('LOYALTY_EVENTS').filter(row => !type || row.type === type); }
   });
   return w;

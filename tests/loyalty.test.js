@@ -276,20 +276,20 @@ test('L22 aviso da recompensa: um único e-mail, sem duplicar, e suprimido se a 
 test('L23 correção administrativa: estorno compensatório, revoga recompensa disponível, sinaliza a já usada e é idempotente', () => {
   const w = world(); w.program({ target: 2 });
   const ids = earn(w, 'cli_1', 2, -20);
-  const correct = (op, id, reason, admin) => L(w).adminCorrect('adm', admin === undefined ? 'reauth' : admin, op || w.req(), id, reason || 'Atendimento lançado por engano');
+  const correct = (op, id, reason, admin) => w.correct(id, reason, { op, admin });
   assert.ok(code(() => correct(null, ids[1], null, 'sem-reauth')), 'exige reautenticação');
-  assert.equal(code(() => L(w).adminCorrect('cli_1', 'reauth', w.req(), ids[1], 'motivo válido')), 'FORBIDDEN');
+  assert.equal(code(() => L(w).adminCorrect('cli_1', 'reauth', w.req(), ids[1], 'motivo válido', 'x'.repeat(16))), 'FORBIDDEN');
   const op = w.req();
   const out = correct(op, ids[1]);
-  assert.equal(out.reward, 'revoked'); assert.equal(w.rewards()[0].status, 'revoked'); assert.equal(w.events('reversal').length, 1);
+  assert.equal(out.outcome, 'revoke'); assert.equal(w.rewards()[0].status, 'revoked'); assert.equal(w.events('reversal').length, 1);
   assert.equal(correct(op, ids[1]).replayed, true); assert.equal(w.events('reversal').length, 1);
   assert.equal(code(() => correct(null, ids[1])), 'INVALID_STATUS');
   assert.equal(w.events('credit').length, 2, 'o crédito original permanece no livro (estorno, não apagamento)');
-  assert.equal(L(w).myCards('cli_1').cards[0].progress.count, 0, 'decisão documentada: a revogação encerra o ciclo; o próximo atendimento abre o ciclo seguinte');
+  assert.equal(L(w).myCards('cli_1').cards[0].progress.count, 1, 'o crédito válido que sobrou volta ao saldo (a revogação não encerra o ciclo)');
   // recompensa já usada: só sinalizada
   const w2 = world(); w2.program({ target: 2 }); const ids2 = earn(w2, 'cli_1', 2, -20); w2.complete('ap_u', { appointment_date: w2.day(-1) });
   redeem(w2, w2.rewards()[0].id, 'ap_u');
-  assert.equal(L(w2).adminCorrect('adm', 'reauth', w2.req(), ids2[0], 'Atendimento duplicado').reward, 'needs_review');
+  assert.equal(w2.correct(ids2[0], 'Atendimento duplicado').outcome, 'needs_review');
   assert.equal(w2.rewards()[0].status, 'redeemed'); assert.equal(w2.rewards()[0].note, 'needs_review'); assert.equal(w2.DB.readAll('PAYMENTS').length, 0, 'nenhuma cobrança automática');
 });
 

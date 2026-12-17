@@ -531,7 +531,9 @@ function apiAdminSettings(token,adminToken){return executeApi_(()=>{AdminAuth.re
 function apiAdminEngagementOverview(token,adminToken,filters){return executeApi_(()=>Engagement.overview(token,adminToken,filters),true,'apiAdminEngagementOverview');}
 function apiAdminEngagementDiagnostics(token,adminToken){return executeApi_(()=>Engagement.diagnostics(token,adminToken),true,'apiAdminEngagementDiagnostics');}
 function apiAdminEngagementSave(token,adminToken,operationId,payload){return executeApi_(()=>Engagement.saveConfig(token,adminToken,operationId,payload),false,'apiAdminEngagementSave');}
-function apiAdminLoyaltyCorrect(token,adminToken,operationId,appointmentId,reason){return executeApi_(()=>Loyalty.adminCorrect(token,adminToken,operationId,appointmentId,reason),false,'apiAdminLoyaltyCorrect');}
+function apiAdminLoyaltyPreview(token,adminToken,appointmentId){return executeApi_(()=>Loyalty.adminPreview(token,adminToken,appointmentId),true,'apiAdminLoyaltyPreview');}
+function apiAdminLoyaltyDetail(token,adminToken,userId,filters){return executeApi_(()=>Loyalty.adminDetail(token,adminToken,userId,filters),true,'apiAdminLoyaltyDetail');}
+function apiAdminLoyaltyCorrect(token,adminToken,operationId,appointmentId,reason,expectedState){return executeApi_(()=>Loyalty.adminCorrect(token,adminToken,operationId,appointmentId,reason,expectedState),false,'apiAdminLoyaltyCorrect');}
 function apiAdminDiagnostics(token,adminToken){return executeApi_(()=>{
   AdminAuth.requireAdmin(token,adminToken);return PlatformDiagnostics.inspect();
 },true,'apiAdminDiagnostics');}

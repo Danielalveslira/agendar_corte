@@ -5,8 +5,13 @@
  *  - Um crédito por ATENDIMENTO CONCLUÍDO elegível. O identificador do evento é determinístico (escopo + atendimento), então retry, repetição
  *    de transição, manutenção ou reprocessamento nunca duplicam crédito. A fonte de verdade é o livro-razão LOYALTY_EVENTS + LOYALTY_REWARDS;
  *    o progresso é sempre DERIVADO deles (nunca de contador do navegador ou de cache).
- *  - Uma recompensa por ciclo (id determinístico: escopo + cliente + ciclo). A meta, o desconto, a validade e os serviços do ciclo ficam
- *    congelados (snapshot) na revisão em que o ciclo começou: alterar o programa só vale para o PRÓXIMO ciclo.
+ *  - Créditos formam um SALDO: cada recompensa CONSOME exatamente `meta` créditos válidos (os mais antigos ainda livres) e registra quais
+ *    (LOYALTY_REWARDS.credit_ids), então um crédito nunca vale para duas recompensas. O id da recompensa é determinístico a partir do conjunto
+ *    de créditos consumidos. A meta, o desconto, a validade e os serviços ficam congelados (snapshot) na revisão do crédito que abriu o ciclo:
+ *    alterar o programa só vale para o PRÓXIMO ciclo.
+ *  - Estorno (correção administrativa) é um evento COMPENSATÓRIO: invalida só o crédito do atendimento. Recompensa disponível que dependia dele
+ *    é revogada e os demais créditos dela VOLTAM ao saldo (e podem formar nova recompensa); recompensa já resgatada é preservada e sinalizada
+ *    para revisão, sem cobrança automática; recompensa vencida permanece no histórico.
  *  - Sem crédito retroativo: só conta atendimento concluído enquanto o programa esteve ATIVO (intervalos derivados das revisões).
  *  - O desconto NÃO altera preço contratado nem pagamento da plataforma: o resgate é um registro auditável separado (valor original,
  *    desconto e valor final em centavos inteiros) e o profissional cobra o valor final ao registrar o recebimento (Payments.record confere).
@@ -22,7 +27,8 @@ const Loyalty = (() => {
 
   const digest_ = text => Security.digest(text).slice(0, 24);
   const eventId_ = (...parts) => 'lye_' + digest_(parts.join('|'));
-  const rewardId_ = (userId, clientId, cycle) => 'lyr_' + digest_('reward|' + userId + '|' + clientId + '|' + cycle);
+  const rewardId_ = (userId, clientId, creditIds) => 'lyr_' + digest_('reward|' + userId + '|' + clientId + '|' + creditIds.join(','));
+  const idsOf_ = reward => String(reward.credit_ids || '').split(',').filter(Boolean);
   const now_ = () => Utils.nowIso();
   const cents_ = value => (/^\d+(\.\d{1,2})?$/.test(String(value)) ? Math.round(Number(value) * 100) : null);
   const byCreated_ = (a, b) => String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id));
@@ -54,37 +60,61 @@ const Loyalty = (() => {
   /* ---------------------------------------------------------------- livro-razão e estado do ciclo */
 
   const ledger_ = (userId, clientId) => DB.readColumns('LOYALTY_EVENTS', EVENT_COLUMNS).filter(event => event.user_id === userId && (!clientId || event.client_user_id === clientId));
-  /** Estado derivado: ciclo atual, créditos válidos nele (créditos − estornos), revisão que o congelou e se a recompensa do ciclo já foi emitida. */
-  function stateOf_(events) {
-    const credits = events.filter(event => event.type === 'credit');
-    if (!credits.length) return { cycle: 0, count: 0, revision: 0, issued: false, last: null };
-    const cycle = Math.max(...credits.map(event => Number(event.cycle) || 0));
-    const inCycle = credits.filter(event => Number(event.cycle) === cycle).sort(byCreated_);
-    const reversed = events.filter(event => event.type === 'reversal' && Number(event.cycle) === cycle).length;
-    return { cycle, count: Math.max(0, inCycle.length - reversed), revision: Number(inCycle[0].program_revision) || 0,
-      issued: events.some(event => event.type === 'reward_issued' && Number(event.cycle) === cycle), last: inCycle[inCycle.length - 1] };
+  const rewardsOf_ = (userId, clientId) => DB.readAll('LOYALTY_REWARDS').filter(reward => reward.user_id === userId && (!clientId || reward.client_user_id === clientId));
+  /**
+   * Estado DERIVADO do livro-razão (nunca de contador): créditos válidos (sem estorno), os já consumidos por recompensa não revogada, e o saldo
+   * livre (`pool`, do mais antigo ao mais novo). `events` e `rewards` devem ser do mesmo escopo+cliente. `cycle` é o número do cartão atual
+   * (recompensas vigentes + 1); `revision` é a revisão que congela o ciclo em andamento (a do crédito mais antigo do saldo).
+   */
+  function stateOf_(events, rewards) {
+    const reversed = new Set(events.filter(event => event.type === 'reversal').map(event => event.appointment_id));
+    const valid = events.filter(event => event.type === 'credit' && !reversed.has(event.appointment_id)).sort(byCreated_);
+    const live = (rewards || []).filter(reward => reward.status !== 'revoked');
+    const consumed = new Set();
+    live.forEach(reward => idsOf_(reward).forEach(id => consumed.add(id)));
+    const pool = valid.filter(event => !consumed.has(event.id));
+    return { pool, count: pool.length, valid: valid.length, cycle: live.length + 1, revision: pool.length ? Number(pool[0].program_revision) || 0 : 0, last: pool.length ? pool[pool.length - 1] : null };
+  }
+  /** Recompensas que devem existir agora (puro, sem gravar): enquanto o saldo atingir a meta do ciclo aberto, consome os créditos mais antigos. */
+  function planRewards_(events, rewards, list) {
+    const state = stateOf_(events, rewards), pool = state.pool.slice(), out = [];
+    while (pool.length) {
+      const program = revisionOf_(list, Number(pool[0].program_revision) || 0);
+      if (!program || !program.target || pool.length < program.target) break;
+      out.push({ program, credits: pool.splice(0, program.target), cycle: state.cycle + out.length });
+    }
+    return out;
   }
 
   /** Emite (idempotente) a recompensa do ciclo quando a meta foi atingida. Ordem: recompensa e depois evento; refazer completa o que faltar. */
   function settleLocked_(userId, clientId) {
-    const events = ledger_(userId, clientId), state = stateOf_(events);
-    if (!state.cycle || state.issued) return null;
-    const program = revisionOf_(programsOf_(userId), state.revision);
-    if (!program || state.count < program.target) return null;
-    const id = rewardId_(userId, clientId, state.cycle), now = now_();
-    if (!DB.readByKey('LOYALTY_REWARDS', 'id', id)) {
-      DB.appendRows('LOYALTY_REWARDS', [{ id, user_id: userId, client_user_id: clientId, cycle: String(state.cycle), program_revision: String(program.revision), discount_percent: String(program.discount_percent),
-        services_json: program.services ? JSON.stringify(program.services) : '', origin_appointment_id: state.last ? state.last.appointment_id : '', issued_at: now,
-        expires_at: NotificationQueue.shift(now, program.validity_days * 1440), status: 'available', redeemed_at: '', redeemed_appointment_id: '', original_cents: '', discount_cents: '', final_cents: '',
-        redeemed_by: '', operation_id: '', note: '', notified_at: '' }]);
-    }
-    const eventId = eventId_('reward_issued', userId, clientId, state.cycle);
-    if (!DB.readByKey('LOYALTY_EVENTS', 'id', eventId)) {
-      DB.appendRows('LOYALTY_EVENTS', [{ id: eventId, user_id: userId, client_user_id: clientId, type: 'reward_issued', cycle: String(state.cycle), program_revision: String(program.revision),
-        appointment_id: state.last ? state.last.appointment_id : '', reward_id: id, delta: '0', reason: '', operation_id: '', created_at: now }]);
+    const events = ledger_(userId, clientId), rewards = rewardsOf_(userId, clientId), now = now_();
+    let first = null;
+    // Cura de falha parcial: recompensa gravada cujo evento de emissão não chegou a ser escrito.
+    rewards.forEach(reward => {
+      const eventId = eventId_('reward_issued', reward.id);
+      if (!DB.readByKey('LOYALTY_EVENTS', 'id', eventId)) {
+        DB.appendRows('LOYALTY_EVENTS', [{ id: eventId, user_id: userId, client_user_id: clientId, type: 'reward_issued', cycle: reward.cycle, program_revision: reward.program_revision,
+          appointment_id: reward.origin_appointment_id, reward_id: reward.id, delta: '0', reason: 'healed', operation_id: '', created_at: reward.issued_at || now }]);
+      }
+    });
+    for (const planned of planRewards_(events, rewards, programsOf_(userId))) {
+      const creditIds = planned.credits.map(event => event.id), id = rewardId_(userId, clientId, creditIds), last = planned.credits[planned.credits.length - 1];
+      if (!DB.readByKey('LOYALTY_REWARDS', 'id', id)) {
+        DB.appendRows('LOYALTY_REWARDS', [{ id, user_id: userId, client_user_id: clientId, cycle: String(planned.cycle), program_revision: String(planned.program.revision), discount_percent: String(planned.program.discount_percent),
+          services_json: planned.program.services ? JSON.stringify(planned.program.services) : '', origin_appointment_id: last.appointment_id, issued_at: now,
+          expires_at: NotificationQueue.shift(now, planned.program.validity_days * 1440), status: 'available', redeemed_at: '', redeemed_appointment_id: '', original_cents: '', discount_cents: '', final_cents: '',
+          redeemed_by: '', operation_id: '', note: '', notified_at: '', credit_ids: creditIds.join(',') }]);
+      }
+      const eventId = eventId_('reward_issued', id);
+      if (!DB.readByKey('LOYALTY_EVENTS', 'id', eventId)) {
+        DB.appendRows('LOYALTY_EVENTS', [{ id: eventId, user_id: userId, client_user_id: clientId, type: 'reward_issued', cycle: String(planned.cycle), program_revision: String(planned.program.revision),
+          appointment_id: last.appointment_id, reward_id: id, delta: '0', reason: '', operation_id: '', created_at: now }]);
+      }
+      if (!first) first = { id, cycle: planned.cycle };
     }
     SpreadsheetApp.flush();
-    return { id, cycle: state.cycle };
+    return first;
   }
 
   /**
@@ -101,10 +131,10 @@ const Loyalty = (() => {
     const id = eventId_('credit', apt.user_id, apt.appointment_id);
     if (DB.readByKey('LOYALTY_EVENTS', 'id', id)) { settleLocked_(apt.user_id, apt.client_user_id); return { credited: false, reason: 'ALREADY_CREDITED' }; }
     settleLocked_(apt.user_id, apt.client_user_id);          // recompensa pendente de uma falha anterior é emitida ANTES de abrir o próximo ciclo
-    const state = stateOf_(ledger_(apt.user_id, apt.client_user_id));
-    const open = state.cycle && !state.issued;
-    DB.appendRows('LOYALTY_EVENTS', [{ id, user_id: apt.user_id, client_user_id: apt.client_user_id, type: 'credit', cycle: String(open ? state.cycle : state.cycle + 1),
-      program_revision: String(open ? state.revision : program.revision), appointment_id: apt.appointment_id, reward_id: '', delta: '1', reason: '', operation_id: '', created_at: now_() }]);
+    const state = stateOf_(ledger_(apt.user_id, apt.client_user_id), rewardsOf_(apt.user_id, apt.client_user_id));
+    // O crédito herda a revisão do ciclo em andamento (a do crédito mais antigo do saldo); sem saldo, abre um ciclo na revisão vigente.
+    DB.appendRows('LOYALTY_EVENTS', [{ id, user_id: apt.user_id, client_user_id: apt.client_user_id, type: 'credit', cycle: String(state.cycle),
+      program_revision: String(state.pool.length ? state.revision : program.revision), appointment_id: apt.appointment_id, reward_id: '', delta: '1', reason: '', operation_id: '', created_at: now_() }]);
     SpreadsheetApp.flush();
     const reward = settleLocked_(apt.user_id, apt.client_user_id);
     return { credited: true, reward: reward ? reward.id : '' };
@@ -124,7 +154,7 @@ const Loyalty = (() => {
    * (padrão 14; 0 = sem limite, uso administrativo). Nunca cria crédito fora dos intervalos de programa ativo nem para serviço não participante.
    */
   function reconcileLocked_(dryRun, sinceDays) {
-    const report = { dry_run: dryRun !== false, scanned: 0, missing_credits: 0, credited: 0, missing_rewards: 0, rewards_issued: 0, missing_redeem_events: 0, redeem_events_added: 0 };
+    const report = { dry_run: dryRun !== false, scanned: 0, missing_credits: 0, credited: 0, missing_rewards: 0, rewards_issued: 0, missing_issue_events: 0, missing_redeem_events: 0, redeem_events_added: 0 };
     if (!Engagement.loyaltyOn()) { report.skipped = 'MODULE_DISABLED'; return report; }
     const programs = new Map();
     DB.readAll('LOYALTY_PROGRAMS').map(normalize_).forEach(program => { const list = programs.get(program.user_id) || []; list.push(program); programs.set(program.user_id, list); });
@@ -142,25 +172,30 @@ const Loyalty = (() => {
       })
       .sort((a, b) => String(a.completed_at || a.status_changed_at).localeCompare(String(b.completed_at || b.status_changed_at)) || String(a.appointment_id).localeCompare(String(b.appointment_id)));
     report.missing_credits = missing.length;
-    // Ciclos que já atingiram a meta sem recompensa emitida.
-    const byClient = new Map();
+    // Saldos que já atingem a meta sem a recompensa correspondente (inclui créditos devolvidos ao saldo por uma correção).
+    const byClient = new Map(), rewardsByClient = new Map();
     DB.readColumns('LOYALTY_EVENTS', EVENT_COLUMNS).forEach(event => { const key = event.user_id + '|' + event.client_user_id; const list = byClient.get(key) || []; list.push(event); byClient.set(key, list); });
+    const rewards = DB.readAll('LOYALTY_REWARDS');
+    rewards.forEach(reward => { const key = reward.user_id + '|' + reward.client_user_id; const list = rewardsByClient.get(key) || []; list.push(reward); rewardsByClient.set(key, list); });
     const pendingRewards = [];
     byClient.forEach((events, key) => {
-      const state = stateOf_(events);
-      if (!state.cycle || state.issued) return;
-      const [userId] = key.split('|'), program = revisionOf_(programs.get(userId) || [], state.revision);
-      if (program && state.count >= program.target) pendingRewards.push(key);
+      const userId = key.split('|')[0];
+      if (planRewards_(events, rewardsByClient.get(key) || [], programs.get(userId) || []).length) pendingRewards.push(key);
     });
     report.missing_rewards = pendingRewards.length;
+    // Recompensas gravadas sem o evento de emissão (falha parcial): a cura acontece junto com a emissão.
+    const issuedEvents = new Set(DB.readColumns('LOYALTY_EVENTS', ['type', 'reward_id']).filter(event => event.type === 'reward_issued').map(event => event.reward_id));
+    const unannounced = rewards.filter(reward => !issuedEvents.has(reward.id));
+    report.missing_issue_events = unannounced.length;
     // Resgates gravados na recompensa cujo evento não foi escrito.
     const redeemEvents = new Set(DB.readColumns('LOYALTY_EVENTS', ['type', 'reward_id']).filter(event => event.type === 'redeem').map(event => event.reward_id));
-    const rewards = DB.readAll('LOYALTY_REWARDS');
     const orphanRedeems = rewards.filter(reward => reward.status === 'redeemed' && !redeemEvents.has(reward.id));
     report.missing_redeem_events = orphanRedeems.length;
     if (report.dry_run) return report;
     for (const apt of missing) { const out = creditLocked_(Object.assign({}, apt, { status: 'completed' })); if (out.credited) report.credited++; }
-    for (const key of pendingRewards) { const [userId, clientId] = key.split('|'); if (settleLocked_(userId, clientId)) report.rewards_issued++; }
+    const healKeys = new Set(pendingRewards);
+    unannounced.forEach(reward => healKeys.add(reward.user_id + '|' + reward.client_user_id));
+    for (const key of healKeys) { const [userId, clientId] = key.split('|'); const issued = settleLocked_(userId, clientId); if (issued && pendingRewards.indexOf(key) !== -1) report.rewards_issued++; }
     for (const reward of orphanRedeems) {
       DB.appendRows('LOYALTY_EVENTS', [{ id: eventId_('redeem', reward.id), user_id: reward.user_id, client_user_id: reward.client_user_id, type: 'redeem', cycle: reward.cycle, program_revision: reward.program_revision,
         appointment_id: reward.redeemed_appointment_id, reward_id: reward.id, delta: '0', reason: 'reconciled', operation_id: reward.operation_id, created_at: reward.redeemed_at || now_() }]);
@@ -253,10 +288,10 @@ const Loyalty = (() => {
       if (current && current.status !== 'active' && !mineEvents.length && !mineRewards.length) continue;
       const pro = Users.findById(proId);
       if (!pro) continue;
-      const names = serviceNames_(proId), state = stateOf_(mineEvents), snapshot = state.cycle && !state.issued ? revisionOf_(list, state.revision) : null;
+      const names = serviceNames_(proId), state = stateOf_(mineEvents, mineRewards), snapshot = state.count ? revisionOf_(list, state.revision) : null;
       const shown = snapshot || current;
       cards.push({ professional: { name: pro.name, slug: pro.slug }, program: programView_(current, names), active: !!current && current.status === 'active',
-        progress: { count: state.cycle && !state.issued ? state.count : 0, target: shown ? shown.target : 0, cycle: state.cycle && !state.issued ? state.cycle : state.cycle + 1 },
+        progress: { count: state.count, target: shown ? shown.target : 0, cycle: state.cycle },
         rewards: mineRewards.sort((a, b) => String(b.issued_at).localeCompare(String(a.issued_at))).slice(0, 10).map(reward => rewardView_(reward, now, names)),
         history: mineEvents.filter(event => ['credit', 'reward_issued', 'redeem', 'expire'].indexOf(event.type) !== -1).sort((a, b) => byCreated_(b, a)).slice(0, 10)
           .map(event => ({ type: event.type, at: event.created_at })) });
@@ -267,11 +302,11 @@ const Loyalty = (() => {
   /* ---------------------------------------------------------------- profissional */
 
   function stats_(userId, now) {
-    const events = ledger_(userId), byClient = new Map();
+    const events = ledger_(userId), byClient = new Map(), rewards = rewardsOf_(userId), rewardsBy = new Map();
     events.forEach(event => { const list = byClient.get(event.client_user_id) || []; list.push(event); byClient.set(event.client_user_id, list); });
+    rewards.forEach(reward => { const list = rewardsBy.get(reward.client_user_id) || []; list.push(reward); rewardsBy.set(reward.client_user_id, list); });
     let inProgress = 0;
-    byClient.forEach(list => { const state = stateOf_(list); if (state.cycle && !state.issued && state.count > 0) inProgress++; });
-    const rewards = DB.readAll('LOYALTY_REWARDS').filter(reward => reward.user_id === userId);
+    byClient.forEach((list, clientId) => { if (stateOf_(list, rewardsBy.get(clientId) || []).count > 0) inProgress++; });
     const counts = { available: 0, redeemed: 0, expired: 0, revoked: 0 };
     let expiring = 0;
     const soon = NotificationQueue.shift(now, 7 * 1440);
@@ -344,11 +379,11 @@ const Loyalty = (() => {
     const names = new Map(DB.readColumns('USERS', ['user_id', 'name']).map(row => [row.user_id, row.name]));
     const query = String(f.query || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().slice(0, 100);
     let rows = Array.from(byClient.entries()).map(([clientId, events]) => {
-      const state = stateOf_(events), snapshot = state.cycle && !state.issued ? revisionOf_(list, state.revision) : null, mine = rewards.get(clientId) || [];
+      const mine = rewards.get(clientId) || [], state = stateOf_(events, mine), snapshot = state.count ? revisionOf_(list, state.revision) : null;
       const available = mine.filter(reward => effectiveStatus_(reward, now) === 'available').length;
       const lastCredit = events.filter(event => event.type === 'credit').sort(byCreated_).pop();
-      return { client_id: clientId, name: names.get(clientId) || 'Cliente', progress: state.cycle && !state.issued ? state.count : 0, target: snapshot ? snapshot.target : (currentOf_(list) ? currentOf_(list).target : 0),
-        cycle: state.cycle && !state.issued ? state.cycle : state.cycle + 1, rewards_available: available, rewards_redeemed: mine.filter(reward => reward.status === 'redeemed').length,
+      return { client_id: clientId, name: names.get(clientId) || 'Cliente', progress: state.count, target: snapshot ? snapshot.target : (currentOf_(list) ? currentOf_(list).target : 0),
+        cycle: state.cycle, rewards_available: available, rewards_redeemed: mine.filter(reward => reward.status === 'redeemed').length,
         last_credit_at: lastCredit ? lastCredit.created_at : '' };
     });
     if (query) rows = rows.filter(row => row.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().indexOf(query) !== -1);
@@ -364,10 +399,10 @@ const Loyalty = (() => {
   /** Cartão de UM cliente do escopo do profissional (para o detalhe em Clientes). */
   function cardForClient(proId, clientId) {
     const now = now_(), list = programsOf_(proId), current = currentOf_(list), names = serviceNames_(proId);
-    const events = ledger_(proId, clientId), state = stateOf_(events);
-    const snapshot = state.cycle && !state.issued ? revisionOf_(list, state.revision) : null, shown = snapshot || current;
-    const rewards = DB.readAll('LOYALTY_REWARDS').filter(reward => reward.user_id === proId && reward.client_user_id === clientId).sort((a, b) => String(b.issued_at).localeCompare(String(a.issued_at))).slice(0, 10);
-    return { enabled: !!current && current.status === 'active', program: programView_(current, names), progress: { count: state.cycle && !state.issued ? state.count : 0, target: shown ? shown.target : 0 },
+    const events = ledger_(proId, clientId), all = rewardsOf_(proId, clientId), state = stateOf_(events, all);
+    const snapshot = state.count ? revisionOf_(list, state.revision) : null, shown = snapshot || current;
+    const rewards = all.sort((a, b) => String(b.issued_at).localeCompare(String(a.issued_at))).slice(0, 10);
+    return { enabled: !!current && current.status === 'active', program: programView_(current, names), progress: { count: state.count, target: shown ? shown.target : 0 },
       rewards: rewards.map(reward => rewardView_(reward, now, names)), history: events.filter(event => ['credit', 'reward_issued', 'redeem', 'expire', 'reversal'].indexOf(event.type) !== -1).sort((a, b) => byCreated_(b, a)).slice(0, 10).map(event => ({ type: event.type, at: event.created_at })) };
   }
 
@@ -478,53 +513,168 @@ const Loyalty = (() => {
       rewards_expired: rewards.filter(reward => effectiveStatus_(reward, now) === 'expired').length,
       discount_cents_registered: redeemed.reduce((sum, reward) => sum + (Number(reward.discount_cents) || 0), 0) };
   }
-  /** Central Individual: cliente => cartões (contagens); profissional => programa e estatística do escopo. Sem pagamentos de terceiros. */
+  /** Central Individual (resumo): cliente => cartões (contagens); profissional => programa e estatística do escopo. Sem pagamentos de terceiros. */
   function forUser(userId) {
     const now = now_();
     const asClient = DB.readAll('LOYALTY_REWARDS').filter(reward => reward.client_user_id === userId);
     const events = DB.readColumns('LOYALTY_EVENTS', EVENT_COLUMNS).filter(event => event.client_user_id === userId);
+    const reversed = new Set(events.filter(event => event.type === 'reversal').map(event => event.appointment_id));
     const list = programsOf_(userId), current = currentOf_(list);
-    return { as_client: { credits: events.filter(event => event.type === 'credit').length, rewards: asClient.slice(0, 20).map(reward => ({ id: reward.id, status: effectiveStatus_(reward, now), discount_percent: Number(reward.discount_percent), issued_at: reward.issued_at, expires_at: reward.expires_at })) },
+    return { as_client: { credits: events.filter(event => event.type === 'credit' && !reversed.has(event.appointment_id)).length, reversed: reversed.size,
+        rewards: asClient.slice(0, 20).map(reward => ({ id: reward.id, status: effectiveStatus_(reward, now), discount_percent: Number(reward.discount_percent), issued_at: reward.issued_at, expires_at: reward.expires_at })) },
       as_professional: current ? { program: programView_(current, serviceNames_(userId)), stats: stats_(userId, now) } : null };
   }
+
+  /* ---------------------------------------------------------------- superadmin: correção com prévia de impacto */
+
   /**
-   * Correção administrativa: estorna (por evento compensatório) o crédito de um atendimento. Nunca edita saldo, nunca cobra. Recompensa
-   * emitida e ainda disponível é revogada quando a meta deixa de ser atingida; já resgatada é só SINALIZADA para revisão (sem dívida automática).
+   * Contexto de UMA correção (somente leitura): o crédito do atendimento, a recompensa que dependia dele, o efeito calculado e um `state_token`
+   * que resume o estado relevante. A prévia e a confirmação usam esta MESMA função: se o estado mudou entre as duas, o token difere.
    */
-  function adminCorrect(token, adminToken, opId, appointmentId, reason) {
+  function correctionContext_(appointmentId) {
+    const credit = DB.readColumns('LOYALTY_EVENTS', EVENT_COLUMNS).filter(event => event.type === 'credit' && event.appointment_id === appointmentId)[0];
+    if (!credit) Utils.throwError('Este atendimento não gerou crédito de fidelidade.', 'NOT_FOUND');
+    const now = now_(), events = ledger_(credit.user_id, credit.client_user_id), rewards = rewardsOf_(credit.user_id, credit.client_user_id), list = programsOf_(credit.user_id);
+    const reversed = events.some(event => event.type === 'reversal' && event.appointment_id === appointmentId);
+    const before = stateOf_(events, rewards);
+    const bound = rewards.find(reward => reward.status !== 'revoked' && idsOf_(reward).indexOf(credit.id) !== -1) || null;
+    const boundStatus = bound ? effectiveStatus_(bound, now) : '';
+    const outcome = reversed ? 'already_reversed' : !bound ? 'in_balance' : boundStatus === 'available' ? 'revoke' : boundStatus === 'redeemed' ? 'needs_review' : 'expired_unchanged';
+    const nextEvents = reversed ? events : events.concat([{ type: 'reversal', appointment_id: appointmentId, user_id: credit.user_id, client_user_id: credit.client_user_id }]);
+    const nextRewards = outcome === 'revoke' ? rewards.map(reward => (reward.id === bound.id ? Object.assign({}, reward, { status: 'revoked' }) : reward)) : rewards;
+    const after = stateOf_(nextEvents, nextRewards), planned = planRewards_(nextEvents, nextRewards, list);
+    const consumedByPlan = planned.reduce((sum, item) => sum + item.credits.length, 0);
+    const snapshot = before.count ? revisionOf_(list, before.revision) : currentOf_(list);
+    const stateToken = digest_(JSON.stringify({ c: credit.id, v: reversed, b: bound ? [bound.id, bound.status, bound.note || ''] : null, p: before.pool.map(event => event.id), r: rewards.map(reward => [reward.id, reward.status]) })).slice(0, 16);
+    return { credit, bound, boundStatus, outcome, reversed, before, after, planned, list, snapshot, stateToken,
+      impact: { outcome, already_reversed: reversed, state_token: stateToken,
+        balance: { before: before.count, after: Math.max(0, after.count - consumedByPlan), target: snapshot ? snapshot.target : 0, valid_before: before.valid, valid_after: after.valid },
+        released_credits: outcome === 'revoke' ? idsOf_(bound).length - 1 : 0, new_rewards: planned.length,
+        reward: bound ? { id: bound.id, status: boundStatus, discount_percent: Number(bound.discount_percent), expires_at: bound.expires_at, redeemed_at: bound.redeemed_at || '', discount_cents: bound.discount_cents === '' ? null : Number(bound.discount_cents) } : null } };
+  }
+  function namesOf_() { return new Map(DB.readColumns('USERS', ['user_id', 'name']).map(row => [row.user_id, row.name])); }
+
+  /** Prévia (somente leitura) do impacto de estornar o crédito de um atendimento. Nada é gravado. */
+  function adminPreview(token, adminToken, appointmentId) {
+    AdminAuth.requireAdmin(token, adminToken, false);
+    const id = Validation.requireString(appointmentId, 'atendimento', 3, 80), ctx = correctionContext_(id), names = namesOf_();
+    const apt = DB.readByKey('APPOINTMENTS', 'appointment_id', id);
+    return Object.assign({ appointment: { id, date: apt ? apt.appointment_date : '', time: apt ? apt.start_time : '', service_name: apt ? apt.service_name : '' },
+      client: { id: ctx.credit.client_user_id, name: names.get(ctx.credit.client_user_id) || 'Cliente' }, professional: { id: ctx.credit.user_id, name: names.get(ctx.credit.user_id) || 'Profissional' },
+      credit: { at: ctx.credit.created_at, cycle: Number(ctx.credit.cycle) || 0, program_revision: Number(ctx.credit.program_revision) || 0 } }, ctx.impact);
+  }
+
+  /**
+   * Efeitos do estorno (idempotentes; também completam uma execução interrompida): recompensa vigente que consumia o crédito é revogada
+   * quando disponível (os demais créditos voltam ao saldo) ou apenas sinalizada quando já resgatada; depois a emissão é refeita pelo saldo.
+   */
+  function applyCorrectionEffects_(credit, operationId, now) {
+    const rewards = rewardsOf_(credit.user_id, credit.client_user_id);
+    const bound = rewards.find(reward => reward.status !== 'revoked' && idsOf_(reward).indexOf(credit.id) !== -1) || null;
+    let outcome = 'in_balance';
+    if (bound) {
+      const status = effectiveStatus_(bound, now);
+      if (status === 'available') {
+        DB.updateRowByKey('LOYALTY_REWARDS', 'id', bound.id, { status: 'revoked', note: 'revoked_by_correction' });
+        if (!DB.readByKey('LOYALTY_EVENTS', 'id', eventId_('reward_revoked', bound.id))) {
+          DB.appendRows('LOYALTY_EVENTS', [{ id: eventId_('reward_revoked', bound.id), user_id: credit.user_id, client_user_id: credit.client_user_id, type: 'reward_revoked', cycle: bound.cycle,
+            program_revision: bound.program_revision, appointment_id: credit.appointment_id, reward_id: bound.id, delta: '0', reason: 'correction', operation_id: operationId, created_at: now }]);
+        }
+        outcome = 'revoke';
+      } else if (status === 'redeemed') {
+        if (bound.note !== 'needs_review') DB.updateRowByKey('LOYALTY_REWARDS', 'id', bound.id, { note: 'needs_review' });
+        if (!DB.readByKey('LOYALTY_EVENTS', 'id', eventId_('reward_review', bound.id))) {
+          DB.appendRows('LOYALTY_EVENTS', [{ id: eventId_('reward_review', bound.id), user_id: credit.user_id, client_user_id: credit.client_user_id, type: 'reward_review', cycle: bound.cycle,
+            program_revision: bound.program_revision, appointment_id: credit.appointment_id, reward_id: bound.id, delta: '0', reason: 'redeemed_reward_depends_on_reversed_credit', operation_id: operationId, created_at: now }]);
+        }
+        outcome = 'needs_review';
+      } else outcome = 'expired_unchanged';
+    }
+    const issued = settleLocked_(credit.user_id, credit.client_user_id);
+    return { outcome, reissued: !!issued };
+  }
+
+  /**
+   * Correção administrativa: estorna (evento compensatório) o crédito de um atendimento. Nunca edita saldo e nunca cobra. Exige sessão
+   * privilegiada recente, motivo, operationId e o `state_token` da prévia: o servidor recalcula o impacto e recusa se o estado mudou.
+   */
+  function adminCorrect(token, adminToken, opId, appointmentId, reason, expectedState) {
     const actor = AdminAuth.requireAdmin(token, adminToken, true);
     Security.limit('admin_loyalty', actor.user_id, 20, 300, 200);
     const operationId = Engagement.requestId_(opId);
     const id = Validation.requireString(appointmentId, 'atendimento', 3, 80), why = Validation.requireString(reason, 'motivo', 5, 300);
+    const expected = Validation.requireString(expectedState, 'confirmação da prévia', 8, 64);
     return Engagement.withLock_(() => {
-      if (DB.readByKey('LOYALTY_EVENTS', 'operation_id', operationId)) return { replayed: true };
-      const credits = DB.readColumns('LOYALTY_EVENTS', EVENT_COLUMNS).filter(event => event.type === 'credit' && event.appointment_id === id);
-      if (!credits.length) Utils.throwError('Este atendimento não gerou crédito.', 'NOT_FOUND');
-      const credit = credits[0], now = now_();
-      const reversalId = eventId_('reversal', credit.user_id, id);
-      if (DB.readByKey('LOYALTY_EVENTS', 'id', reversalId)) Utils.throwError('O crédito deste atendimento já foi estornado.', 'INVALID_STATUS');
-      DB.appendRows('LOYALTY_EVENTS', [{ id: reversalId, user_id: credit.user_id, client_user_id: credit.client_user_id, type: 'reversal', cycle: credit.cycle, program_revision: credit.program_revision,
-        appointment_id: id, reward_id: '', delta: '-1', reason: why.slice(0, 300), operation_id: operationId, created_at: now }]);
-      const events = ledger_(credit.user_id, credit.client_user_id);
-      const inCycle = events.filter(event => event.type === 'credit' && Number(event.cycle) === Number(credit.cycle)).length - events.filter(event => event.type === 'reversal' && Number(event.cycle) === Number(credit.cycle)).length;
-      const program = revisionOf_(programsOf_(credit.user_id), Number(credit.program_revision));
-      const reward = DB.readByKey('LOYALTY_REWARDS', 'id', rewardId_(credit.user_id, credit.client_user_id, credit.cycle));
-      let rewardOutcome = 'none';
-      if (reward && program && inCycle < program.target) {
-        if (reward.status === 'available') {
-          DB.updateRowByKey('LOYALTY_REWARDS', 'id', reward.id, { status: 'revoked', note: 'revoked_by_correction' });
-          DB.appendRows('LOYALTY_EVENTS', [{ id: eventId_('reward_revoked', reward.id), user_id: credit.user_id, client_user_id: credit.client_user_id, type: 'reward_revoked', cycle: credit.cycle, program_revision: credit.program_revision,
-            appointment_id: id, reward_id: reward.id, delta: '0', reason: 'correction', operation_id: operationId, created_at: now }]);
-          rewardOutcome = 'revoked';
-        } else if (reward.status === 'redeemed') {
-          DB.updateRowByKey('LOYALTY_REWARDS', 'id', reward.id, { note: 'needs_review' });
-          rewardOutcome = 'needs_review';
-        }
+      const now = now_(), done = DB.readByKey('LOYALTY_EVENTS', 'operation_id', operationId);
+      if (done && done.type === 'reversal') {            // reenvio: completa o que uma execução interrompida deixou e devolve o resultado, sem novo estorno
+        if (done.appointment_id !== id) Utils.throwError('Operação já utilizada em outro atendimento.', 'REQUEST_USED');
+        const credit = DB.readColumns('LOYALTY_EVENTS', EVENT_COLUMNS).filter(event => event.type === 'credit' && event.appointment_id === id)[0];
+        applyCorrectionEffects_(credit, operationId, now);
+        const reward = done.reward_id ? DB.readByKey('LOYALTY_REWARDS', 'id', done.reward_id) : null;   // o estorno guarda a recompensa que dependia do crédito
+        const outcome = !reward ? 'in_balance' : reward.status === 'revoked' ? 'revoke' : reward.note === 'needs_review' ? 'needs_review' : 'expired_unchanged';
+        return { replayed: true, outcome };
       }
+      const ctx = correctionContext_(id);
+      if (ctx.reversed) Utils.throwError('O crédito deste atendimento já foi estornado.', 'INVALID_STATUS');
+      if (ctx.stateToken !== expected) Utils.throwError('O estado da fidelidade mudou desde a prévia. Atualize a prévia e confirme novamente.', 'STALE_ACTION');
+      const credit = ctx.credit, reversalId = eventId_('reversal', credit.user_id, id);
+      DB.appendRows('LOYALTY_EVENTS', [{ id: reversalId, user_id: credit.user_id, client_user_id: credit.client_user_id, type: 'reversal', cycle: credit.cycle, program_revision: credit.program_revision,
+        appointment_id: id, reward_id: ctx.bound ? ctx.bound.id : '', delta: '-1', reason: why.slice(0, 300), operation_id: operationId, created_at: now }]);
+      const effects = applyCorrectionEffects_(credit, operationId, now);
+      const afterState = stateOf_(ledger_(credit.user_id, credit.client_user_id), rewardsOf_(credit.user_id, credit.client_user_id));
       SpreadsheetApp.flush();
-      AdminAudit.record('loyalty_correction', actor.user_id, credit.user_id, { appointment_id: id, credits_in_cycle: inCycle + 1 }, { credits_in_cycle: inCycle, reward: rewardOutcome }, why, 'success', operationId);
-      return { replayed: false, reward: rewardOutcome, credits_in_cycle: inCycle };
+      AdminAudit.record('loyalty_correction', actor.user_id, credit.user_id, { appointment_id: id, valid_credits: ctx.before.valid, balance: ctx.before.count, reward: ctx.bound ? { id: ctx.bound.id, status: ctx.boundStatus } : null },
+        { valid_credits: afterState.valid, balance: afterState.count, outcome: effects.outcome, new_rewards: ctx.planned.length }, why, 'success', operationId);
+      return { replayed: false, outcome: effects.outcome, valid_credits: afterState.valid, balance: afterState.count, new_rewards: ctx.planned.length };
     });
+  }
+
+  /* ---------------------------------------------------------------- superadmin: Central Individual (detalhe paginado) */
+
+  const DETAIL_KINDS = ['credits', 'rewards', 'adjustments'], DETAIL_PAGE = 10;
+  /**
+   * Fidelidade de um usuário para a Central Individual. Cliente: um resumo por profissional (o escolhido alimenta as tabelas). Profissional: o
+   * resumo do próprio programa e as tabelas de todo o escopo. Tabelas paginadas no servidor (10 por página); sem e-mail/telefone.
+   */
+  function adminDetail(token, adminToken, userId, filters) {
+    AdminAuth.requireAdmin(token, adminToken, false);
+    const uid = Validation.requireString(userId, 'usuário', 3, 80), user = Users.findById(uid, true);
+    if (!user) Utils.throwError('Usuário não encontrado.', 'NOT_FOUND');
+    const f = filters && typeof filters === 'object' && !Array.isArray(filters) ? filters : {};
+    const asPro = user.role === 'professional', now = now_(), names = namesOf_();
+    const kind = DETAIL_KINDS.indexOf(f.kind) !== -1 ? f.kind : 'credits';
+    const allEvents = DB.readColumns('LOYALTY_EVENTS', EVENT_COLUMNS), allRewards = DB.readAll('LOYALTY_REWARDS');
+    const mine = asPro ? { events: allEvents.filter(e => e.user_id === uid), rewards: allRewards.filter(r => r.user_id === uid) } : { events: allEvents.filter(e => e.client_user_id === uid), rewards: allRewards.filter(r => r.client_user_id === uid) };
+    const scopeIds = asPro ? [uid] : Array.from(new Set(mine.events.map(e => e.user_id).concat(mine.rewards.map(r => r.user_id)))).slice(0, 20);
+    const selected = scopeIds.indexOf(String(f.professional_id || '')) !== -1 ? String(f.professional_id) : scopeIds[0] || '';
+    const scopes = scopeIds.map(proId => {
+      const list = programsOf_(proId), current = currentOf_(list);
+      const ev = mine.events.filter(e => e.user_id === proId), rw = mine.rewards.filter(r => r.user_id === proId);
+      const counts = { available: 0, redeemed: 0, expired: 0, revoked: 0 };
+      rw.forEach(reward => { const status = effectiveStatus_(reward, now); counts[status] = (counts[status] || 0) + 1; });
+      const base = { professional: { id: proId, name: names.get(proId) || 'Profissional' }, program: current ? { revision: current.revision, status: current.status, target: current.target, discount_percent: current.discount_percent, validity_days: current.validity_days, services: current.services ? current.services.length : 'all' } : null,
+        rewards: counts, needs_review: rw.filter(reward => reward.note === 'needs_review').length, adjustments: ev.filter(e => ['reversal', 'reward_revoked', 'reward_review'].indexOf(e.type) !== -1).length };
+      if (asPro) { const st = stats_(proId, now); return Object.assign(base, { participants: st.participants, in_progress: st.in_progress, valid_credits: ev.filter(e => e.type === 'credit').length - ev.filter(e => e.type === 'reversal').length }); }
+      const state = stateOf_(ev, rw), snap = state.count ? revisionOf_(list, state.revision) : current;
+      return Object.assign(base, { valid_credits: state.valid, balance: state.count, target: snap ? snap.target : 0, cycle: state.cycle, cycle_revision: state.count ? state.revision : 0 });
+    });
+    const scopeEvents = mine.events.filter(e => !selected || e.user_id === selected), scopeRewards = mine.rewards.filter(r => !selected || r.user_id === selected);
+    const reversed = new Set(scopeEvents.filter(e => e.type === 'reversal').map(e => e.appointment_id));
+    const boundBy = new Map();
+    scopeRewards.filter(r => r.status !== 'revoked').forEach(r => idsOf_(r).forEach(creditId => boundBy.set(creditId, r.id)));
+    let rows = [];
+    if (kind === 'credits') {
+      rows = scopeEvents.filter(e => e.type === 'credit').sort((a, b) => byCreated_(b, a)).map(e => ({ appointment_id: e.appointment_id, at: e.created_at, client: asPro ? names.get(e.client_user_id) || 'Cliente' : '',
+        cycle: Number(e.cycle) || 0, program_revision: Number(e.program_revision) || 0, status: reversed.has(e.appointment_id) ? 'reversed' : boundBy.has(e.id) ? 'consumed' : 'valid', reward_id: boundBy.get(e.id) || '', can_correct: !reversed.has(e.appointment_id) }));
+    } else if (kind === 'rewards') {
+      rows = scopeRewards.sort((a, b) => String(b.issued_at).localeCompare(String(a.issued_at))).map(r => ({ id: r.id, client: asPro ? names.get(r.client_user_id) || 'Cliente' : '', cycle: Number(r.cycle) || 0, program_revision: Number(r.program_revision) || 0,
+        discount_percent: Number(r.discount_percent), issued_at: r.issued_at, expires_at: r.expires_at, status: effectiveStatus_(r, now), redeemed_at: r.redeemed_at || '', discount_cents: r.discount_cents === '' ? null : Number(r.discount_cents), needs_review: r.note === 'needs_review' }));
+    } else {
+      rows = scopeEvents.filter(e => ['reversal', 'reward_revoked', 'reward_review'].indexOf(e.type) !== -1).sort((a, b) => byCreated_(b, a)).map(e => ({ type: e.type, at: e.created_at, appointment_id: e.appointment_id, reward_id: e.reward_id,
+        reason: e.reason, operation: String(e.operation_id || '').slice(0, 10), client: asPro ? names.get(e.client_user_id) || 'Cliente' : '' }));
+    }
+    const pages = Math.max(1, Math.ceil(rows.length / DETAIL_PAGE)), page = Math.min(pages, Math.max(1, Math.floor(Number(f.page)) || 1));
+    return { role: asPro ? 'professional' : 'client', scopes, selected, kind, table: { items: rows.slice((page - 1) * DETAIL_PAGE, page * DETAIL_PAGE), page, pages, total: rows.length }, generated_at: now };
   }
   /** Diagnóstico somente leitura: simulação da reconciliação e contagens de consistência. */
   function diagnostics() {
@@ -532,5 +682,5 @@ const Loyalty = (() => {
   }
 
   return { creditLocked_, onCompleted, reconcile, reconcileLocked_, expireDue, drain, dailyMaintenance, checkRewardNotice, myCards, program, saveProgram, clients, cardForClient, rewardsForAppointment, redeem,
-    benefitFor, adminSummary, forUser, adminCorrect, diagnostics, TARGET, DISCOUNT, VALIDITY };
+    benefitFor, adminSummary, forUser, adminPreview, adminDetail, adminCorrect, diagnostics, TARGET, DISCOUNT, VALIDITY };
 })();

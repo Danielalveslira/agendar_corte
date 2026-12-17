@@ -115,7 +115,7 @@ test('G09 Central Individual: seção "engagement" traz contagens do próprio us
 test('G10 auditoria: ações dos módulos entram na categoria própria e a correção de fidelidade é registrada', () => {
   const w = createEngagementWorld(); w.engage({ loyalty: true }); w.program({ target: 2 });
   w.complete('ap_g10a', { appointment_date: w.day(-3) }); w.complete('ap_g10b', { appointment_date: w.day(-2) });
-  w.api.Loyalty.adminCorrect('adm', 'reauth', w.req(), 'ap_g10b', 'Lançamento duplicado');
+  w.correct('ap_g10b', 'Lançamento duplicado');
   const actions = w.DB.readAll('ADMIN_AUDIT').map(row => row.action);
   assert.ok(actions.includes('loyalty_program_saved')); assert.ok(actions.includes('loyalty_correction'));
   const audit = w.DB.readAll('ADMIN_AUDIT').find(row => row.action === 'loyalty_correction');

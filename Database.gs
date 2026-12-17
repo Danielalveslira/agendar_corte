@@ -89,7 +89,7 @@ const DB = (function () {
     // Fidelidade (v28): uma linha por revisão do programa; eventos são o livro-razão; recompensas guardam o snapshot das regras.
     LOYALTY_PROGRAMS: ['id','user_id','revision','status','target','discount_percent','validity_days','services_json','active_since','created_at','created_by','operation_id'],
     LOYALTY_EVENTS: ['id','user_id','client_user_id','type','cycle','program_revision','appointment_id','reward_id','delta','reason','operation_id','created_at'],
-    LOYALTY_REWARDS: ['id','user_id','client_user_id','cycle','program_revision','discount_percent','services_json','origin_appointment_id','issued_at','expires_at','status','redeemed_at','redeemed_appointment_id','original_cents','discount_cents','final_cents','redeemed_by','operation_id','note','notified_at'],
+    LOYALTY_REWARDS: ['id','user_id','client_user_id','cycle','program_revision','discount_percent','services_json','origin_appointment_id','issued_at','expires_at','status','redeemed_at','redeemed_appointment_id','original_cents','discount_cents','final_cents','redeemed_by','operation_id','note','notified_at','credit_ids'],
     SETTINGS: [
       'key',
       'value'
