@@ -203,7 +203,7 @@
   let catalogLoadedAt=0, catalogPending=false;
   let domainRevisions=BOOT.domainVersions||{},revisionPending=false;
   const dayCache=new Map();
-  const LOCAL_ROUTES=['profile','tv','announcements','announcement'];
+  const LOCAL_ROUTES=['profile','tv','announcements','announcement','clients','loyalty','waitlist'];
   function adminSessionExpired() {
     clearAdSessionState();invalidateAdmin();chatGeneration++;calendarGeneration++;state.pendingProfessional='';state.user=null;state.activeBooking=null;state.bookings=[];state.chat={id:'',revision:0,proposal:null,messages:[],loading:false,resume:false};state.chatDraft='';rememberConversation();state.ag=newAg();state.homeNext=null;state.clientTab='home';state.dashboard=null;state.review={items:[],page:1,totalPages:1};state.reviewPage=1;state.scheduleConfig={};state.agenda={date:'',appointments:[]};state.team=null;state.inviteCode='';state.view='client';initChat();render();openModal('auth','login');
   }
@@ -522,7 +522,7 @@
       initModalLocation(modalSheet.querySelector('#form-client-profile'));
     } else if (state.modal.type === 'cancel') {
       modalSheet.innerHTML = UI.renderCancelSheet(state.modal.booking,state.modal.info);
-    } else if (['review','picker','pro-details','pro-reviews'].includes(state.modal.type)) {
+    } else if (['review','picker','pro-details','pro-reviews','waitlist'].includes(state.modal.type)) {
       modalSheet.innerHTML = UI.renderSheet(state.modal.type,state);
       if(state.modal.type==='picker')reportVisibleAds();
     } else if(state.modal.type==='pro') {modalSheet.innerHTML=ProUI.renderSheet(state);if(state.modal.kind==='tvpreview')tvMountPreview();else tvPreviewReset();}
@@ -836,7 +836,7 @@
     }
   }
   async function agEnter(opts) {
-    opts=opts||{};
+    opts=opts||{};loadEngageFeatures();
     const resched=state.ag.mode==='reschedule';
     if(!resched&&(!state.schedule||state.activeBooking))return;
     const ag=agSync();
@@ -1019,12 +1019,14 @@
     const input=document.getElementById('chat-input');if(input)state.chatDraft=input.value;
     const ask=document.getElementById('home-ask');if(ask)state.homeAsk=ask.value;
     if(state.clientTab===tab){window.scrollTo(0,0);return;}
+    if(state.clientTab==='profile'&&state.eng&&state.eng.page){state.eng.page='';state.eng.confirmLeave='';}
     if(state.clientTab==='profile'&&state.showReviews&&!state.reviewBusy){reviewRequestSeq++;reviewDetailSeq++;state.showReviews=false;state.reviewOpen='';state.reviewDetail=null;}
     const started=performance.now();
     state.clientTab=tab;recordNavigation();render();window.scrollTo(0,0);
     uiMetrics.tabRenderMs.push(Math.round(performance.now()-started));if(uiMetrics.tabRenderMs.length>30)uiMetrics.tabRenderMs.shift();   // JS síncrono da troca (o outro número inclui a apresentação do quadro)
     measureVisualSwitch(started);
     if(mainEl){mainEl.setAttribute('tabindex','-1');mainEl.focus({preventScroll:true});}
+    if(tab==='profile')loadEngageFeatures();
     if(tab==='agenda')await agEnter();
   }
 
@@ -1295,6 +1297,62 @@
       render();
     }finally{deepLinkBusy=false;}
   }
+  /* ================= Lista de espera e fidelidade (cliente) =================
+   * Módulos globais desligados por padrão: os recursos só aparecem quando o servidor informa (apiGetEngagementFeatures: uma leitura pequena, com
+   * cache, feita ao abrir Agenda ou Perfil — nunca na tela inicial). Formulário e telas vivem no pacote "engage", baixado só ao usar.
+   * Entrar na lista NUNCA reserva horário; a decisão e a validação continuam no servidor. */
+  const ENG_TTL=300000;let engResume=null;
+  function engBox(){return {data:null,loading:false,error:''};}
+  function eng(){
+    const owner=state.user?state.user.user_id:'';
+    if(!state.eng)state.eng={features:null,at:0,loading:false,owner,page:'',form:null,confirmLeave:'',wait:engBox(),loy:engBox()};
+    else if(state.eng.owner!==owner)state.eng={features:state.eng.features,at:state.eng.at,loading:false,owner,page:'',form:null,confirmLeave:'',wait:engBox(),loy:engBox()};
+    return state.eng;
+  }
+  async function loadEngageFeatures(){
+    const e=eng();if(e.loading||(e.at&&Date.now()-e.at<ENG_TTL))return;
+    e.loading=true;const before=JSON.stringify(e.features||{waitlist:false,loyalty:false});/* sem recursos ligados não há o que repintar (evita trocar o DOM sob o toque) */
+    try{const f=await Api.getEngagementFeatures();e.features={waitlist:!!(f&&f.waitlist),loyalty:!!(f&&f.loyalty)};}catch(_){/* recurso opcional: sem resposta, simplesmente não aparece */}
+    e.at=Date.now();e.loading=false;
+    if(state.view==='client'&&JSON.stringify(e.features)!==before&&(state.clientTab==='agenda'||state.clientTab==='profile'))render();
+  }
+  async function loadEngage(page,force){
+    const e=eng(),box=page==='loyalty'?e.loy:e.wait;if(box.loading||(box.data&&!force))return;
+    box.loading=true;box.error='';if(state.view==='client'&&e.page===page)render();
+    try{box.data=page==='loyalty'?await Api.getMyLoyalty():await Api.getMyWaitlist();}
+    catch(err){if(err&&err.code==='UNAUTHORIZED'){box.loading=false;sessionLost();return;}box.error=(err&&err.message)||'Não foi possível carregar. Tente novamente.';}
+    finally{box.loading=false;if(state.view==='client'&&e.page===page)render();}
+  }
+  function openWaitlist(date){
+    const e=eng();e.form={date,period:'any',span:'day',busy:false,error:'',result:null,reqKey:'',reqId:''};openModal('waitlist');
+  }
+  async function submitWaitlist(){
+    const e=eng(),f=e.form;if(!f||f.busy||!state.user)return;
+    const ctx=UI.agCtx(state),key=[state.slug,ctx.serviceId,f.date,f.period,f.span].join('|');
+    if(f.reqKey!==key){f.reqKey=key;f.reqId=requestId();}   // mesma escolha reenviada = mesma operação (resposta perdida não duplica)
+    f.busy=true;f.error='';renderModal();
+    try{
+      const res=await Api.createWaitlist({request_id:f.reqId,slug:state.slug,origin_slug:originSlug,service_id:ctx.serviceId,date_start:f.date,date_end:f.span==='week'?UI.addDays(f.date,3):f.date,period:f.period});
+      if(!res||(!res.created&&!res.available))throw Object.assign(new Error('Resposta inesperada do servidor.'),{code:'ERROR'});
+      f.result=res;e.wait.data=null;
+    }catch(err){
+      if(err&&err.code==='UNAUTHORIZED'){f.busy=false;engResume={date:f.date,slug:state.slug,at:Date.now()};sessionLost();return;}
+      f.error=(err&&err.message)||'Não foi possível entrar na lista de espera. Tente novamente.';
+    }finally{f.busy=false;if(state.modal&&state.modal.type==='waitlist')renderModal();}
+  }
+  async function leaveWaitlist(id){
+    const e=eng();e.confirmLeave='';
+    try{await Api.cancelWaitlist(id);toast('Você saiu da lista de espera.');}
+    catch(err){if(err&&err.code==='UNAUTHORIZED'){sessionLost();return;}toast((err&&err.message)||'Não foi possível sair da lista. Tente novamente.');}
+    await loadEngage('waitlist',true);
+  }
+  async function resumeWaitlist(){
+    const r=engResume;engResume=null;
+    if(!r||Date.now()-r.at>600000||!state.user||state.user.role!=='client'||state.slug!==r.slug||state.clientTab!=='agenda')return;
+    await loadEngageFeatures();
+    if(eng().features&&eng().features.waitlist)openWaitlist(r.date);
+  }
+
   async function afterLoginFlow() {
     clearAdSessionState();
     if(state.chat.resume) {
@@ -1308,7 +1366,7 @@
       if(state.activeBooking){state.ag=newAg();state.clientTab='home';render();toast('Você já possui um agendamento ativo. Remarque ou cancele para escolher outro horário.');return;}
       render();
       await resumeAfterLogin();
-    } else {await refreshClientSession();render();}
+    } else {await refreshClientSession();render();await resumeWaitlist();}
   }
   function reviewCenter(){if(state.clientReviews?.owner!==state.user?.user_id)state.clientReviews=null;
     return state.clientReviews||(state.clientReviews={owner:state.user?.user_id,summary:{pending:0,history:0},
@@ -1754,7 +1812,7 @@
   async function ensurePro() {
     if(window.AgendaLazy)await Promise.all([window.AgendaLazy.ensure('pro'),window.AgendaLazy.ensure('md').catch(()=>{})]);
     if(!ProCtl)ProCtl=window.AgendaProController({BOOT, LOCAL_ROUTES, ProfileGuard, adminSessionExpired, bottomNavEl, closeModal, focusAfterRender, invalidatePublic, measureVisualSwitch, modalIs, modalSheet, recordNavigation, render, renderModal, shiftDate, state, toast, topbarEl,ensurePro,
-      rememberModalFocus:()=>{modalReturnFocus=document.activeElement;},resetCatalogAge:()=>{catalogLoadedAt=0;},markPublicDirty:()=>{publicDirty=true;}});
+      rememberModalFocus:()=>{modalReturnFocus=document.activeElement;},resetCatalogAge:()=>{catalogLoadedAt=0;},markPublicDirty:()=>{publicDirty=true;},requestId});
   }
   const proFn=name=>(...args)=>ProCtl?ProCtl[name](...args):undefined;
   const applyAnalyticsFilters=proFn('applyAnalyticsFilters'),
@@ -1815,7 +1873,7 @@
   /* ================= Action router ================= */
 
   async function handleAction(action, btn) {
-    if (PRO_ACTIONS.has(action)) return handleProAction(action, btn);
+    if (PRO_ACTIONS.has(action) || action.startsWith('pe-')) return handleProAction(action, btn);
     switch (action) {
       case 'chat-latest':{
         const log=document.getElementById('chat-messages');if(log){log.scrollTop=log.scrollHeight;updateLatestButton();}return;
@@ -1857,6 +1915,27 @@
       }
       case 'cancel-reschedule':leaveReschedule();return;
       case 'go-tab':await setClientTab(btn.dataset.tab);return;
+      case 'waitlist-open':{
+        const date=btn.dataset.date||state.ag.date;if(!date||manualBusy)return;
+        if(!state.user){engResume={date,slug:state.slug,at:Date.now()};openModal('auth','login');toast('Entre na sua conta para entrar na lista de espera.');return;}
+        if(state.user.role!=='client'){toast('A lista de espera é exclusiva para clientes.');return;}
+        openWaitlist(date);return;}
+      case 'waitlist-period':case 'waitlist-span':{
+        const f=eng().form;if(!f||f.busy)return;
+        if(action==='waitlist-period')f.period=btn.dataset.period;else f.span=btn.dataset.span;
+        f.error='';renderModal();modalSheet?.querySelector('[data-action="'+action+'"][aria-pressed="true"]')?.focus({preventScroll:true});return;}
+      case 'waitlist-submit':await submitWaitlist();return;
+      case 'waitlist-see-slots':{const d=btn.dataset.date;closeModal();if(d)await agSelectDate(d);return;}
+      case 'engage-open':{
+        const e=eng();e.page=btn.dataset.page==='loyalty'?'loyalty':'waitlist';e.confirmLeave='';
+        if(state.modal)closeModal();
+        if(state.clientTab!=='profile'){state.clientTab='profile';}
+        state.showReviews=false;render();window.scrollTo(0,0);await loadEngage(e.page,true);return;}
+      case 'engage-back':{const e=eng();e.page='';e.confirmLeave='';render();window.scrollTo(0,0);return;}
+      case 'engage-retry':await loadEngage(eng().page,true);return;
+      case 'waitlist-leave':eng().confirmLeave=btn.dataset.id;render();focusAfterRender('[data-action="waitlist-leave-confirm"]');return;
+      case 'waitlist-leave-keep':eng().confirmLeave='';render();return;
+      case 'waitlist-leave-confirm':await leaveWaitlist(btn.dataset.id);return;
       case 'open-picker':if(manualBusy)return;state.pickerQuery='';openModal('picker');return;
       case 'open-pro-details':openModal('pro-details');return;
       case 'open-pro-reviews':openProReviews();return;
@@ -2011,6 +2090,7 @@
 
       case 'close-modal':
         if(authBusy||payBusy())return;
+        if(state.modal&&state.modal.type==='auth')engResume=null;
         state.pendingConfirm = false;
         closeModal();
         return;

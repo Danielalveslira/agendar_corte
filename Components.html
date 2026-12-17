@@ -403,7 +403,7 @@
       const serviceId = resched ? b.service_id : sch.serviceId;
       const service = services.find(x => x.id === serviceId) || services[0] || {};
       return { ag: ag, sch: sch, resched: resched, booking: b, pro: pro, services: services, service: service, serviceId: serviceId,
-        today: ag.today || sch.today || bootInfo().today || '', maxDate: ag.maxDate || sch.maxDate || '' };
+        today: ag.today || sch.today || bootInfo().today || '', maxDate: ag.maxDate || sch.maxDate || '', engage: (s.eng && s.eng.features) || null };
     }
     function dayInfo(date, ctx) {
       const month = ctx.ag.months && ctx.ag.months[String(date).slice(0, 7)];
@@ -462,6 +462,11 @@
       });
       return html + '</div></div></div>';
     }
+    /** Convite à lista de espera (só com o módulo ligado no servidor e fora da remarcação). O formulário e as telas vêm do pacote "engage", baixado ao clicar. */
+    function waitCta(ctx, date) {
+      if (ctx.resched || !ctx.engage || !ctx.engage.waitlist) return '';
+      return '<div class="cx-wl-cta"><button type="button" class="btn btn-outline" data-action="waitlist-open" data-date="' + esc(date) + '">Avise-me quando surgir uma vaga</button><p class="cx-note">Não reserva o horário: você recebe um aviso por e-mail se alguém cancelar.</p></div>';
+    }
     function renderSlotsBlock(ctx) {
       const ag = ctx.ag, date = ag.date;
       if (!date) return '<div class="cx-empty">Escolha um dia para ver os horários.</div>';
@@ -491,7 +496,7 @@
         }
         if (breakAfter === period) html += breakRow;
       });
-      if (!free) html += '<div class="cx-empty"><p>Sem vagas neste dia.</p>' + nextBtn + '</div>';
+      if (!free) html += '<div class="cx-empty"><p>Sem vagas neste dia.</p>' + nextBtn + waitCta(ctx, date) + '</div>';
       const hidden = slots.filter(x => x.status !== 'available' && x.status !== 'lunch').length;
       if (hidden) html += '<div class="cx-center"><button type="button" class="cx-link" data-action="toggle-unavailable" aria-expanded="' + showOff + '">' + (showOff ? 'Ocultar horários indisponíveis' : 'Ver horários indisponíveis') + '</button></div>';
       return html;
@@ -617,12 +622,14 @@
       if (type === 'picker') return renderPickerSheet(s);
       if (type === 'pro-details') return lazyCall('public', 'renderProDetailsSheet', 'block', [s]);
       if (type === 'pro-reviews') return lazyCall('public', 'renderProReviewsPage', 'block', [s]);
+      if (type === 'waitlist') return lazyCall('engage', 'renderWaitlistSheet', 'block', [s]);
       return '';
     }
 
     /* ---------- Perfil ---------- */
     function renderProfile(s) {
       if (s.showReviews && s.user && s.user.role === 'client') return lazyCall('account', 'renderClientReviews', 'block', [s]);
+      if (s.eng && s.eng.page && s.user && s.user.role === 'client' && s.eng.owner === s.user.user_id) return lazyCall('engage', 'renderEngagePage', 'block', [s]);
       const user = s.user, dark = s.theme === 'dark';
       let html = '<h1 class="cx-title">Meu perfil</h1>';
       if (user) {
@@ -636,6 +643,9 @@
       html += '<div class="cx-list">';
       if (user) html += '<button type="button" data-action="go-tab" data-tab="agenda"><span>Meus agendamentos</span>' + icon('right', 18) + '</button>';
       if (user && user.role === 'client') html += '<button type="button" data-action="show-reviews" data-tab="' + (pending ? 'pending' : 'history') + '"><span>Minhas avaliações</span><span class="cx-val">' + (pending ? '<span class="cx-count" aria-label="' + pending + ' para avaliar">' + pending + '</span>' : '') + icon('right', 18) + '</span></button>';
+      const feat = user && user.role === 'client' && s.eng && s.eng.features;
+      if (feat && feat.waitlist) html += '<button type="button" data-action="engage-open" data-page="waitlist"><span>Minhas listas de espera</span>' + icon('right', 18) + '</button>';
+      if (feat && feat.loyalty) html += '<button type="button" data-action="engage-open" data-page="loyalty"><span>Minha fidelidade</span>' + icon('right', 18) + '</button>';
       html += '<button type="button" data-action="toggle-theme" aria-label="Aparência: ' + (dark ? 'escuro' : 'claro') + '. Alternar tema"><span>Aparência</span><span class="cx-val">' + icon(dark ? 'moon' : 'sun', 18) + (dark ? 'Escuro' : 'Claro') + '</span></button>';
       if (window.AgendaPwa && window.AgendaPwa.showMenuEntry()) html += '<button type="button" data-action="pwa-install"><span>Instalar aplicativo</span>' + icon('download', 18) + '</button>';
       if (user && user.role === 'professional') html += '<button type="button" data-action="go-admin"><span>Painel profissional</span>' + icon('right', 18) + '</button>';

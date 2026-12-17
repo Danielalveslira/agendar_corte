@@ -334,6 +334,22 @@
       createAppointment: function (payload) {
         return call('apiCreateAppointment', getToken(), payload);
       },
+      // Lista de espera e fidelidade (módulos globais, desligados por padrão): leitura dos recursos é pública e mínima; o resto exige sessão.
+      getEngagementFeatures:function(){return call('apiGetEngagementFeatures');},
+      createWaitlist:function(payload){return call('apiCreateWaitlist',getToken(),payload);},
+      getMyWaitlist:function(){return call('apiGetMyWaitlist',getToken());},
+      cancelWaitlist:function(id){return call('apiCancelWaitlist',getToken(),id);},
+      getMyLoyalty:function(){return call('apiGetMyLoyalty',getToken());},
+      // Painel profissional: clientes (somente leitura), lista de espera da agenda e fidelidade.
+      getProClients:function(filters){return call('apiGetProClients',getToken(),filters||{});},
+      getProClientDetail:function(id){return call('apiGetProClientDetail',getToken(),id);},
+      getProClientHistory:function(id,page,limit){return call('apiGetProClientHistory',getToken(),id,page||1,limit||20);},
+      getProWaitlist:function(filters){return call('apiGetProWaitlist',getToken(),filters||{});},
+      getLoyaltyProgram:function(){return call('apiGetLoyaltyProgram',getToken());},
+      saveLoyaltyProgram:function(payload){return call('apiSaveLoyaltyProgram',getToken(),payload);},
+      getLoyaltyClients:function(filters){return call('apiGetLoyaltyClients',getToken(),filters||{});},
+      getLoyaltyRewardsForAppointment:function(appointmentId){return call('apiGetLoyaltyRewardsForAppointment',getToken(),appointmentId);},
+      redeemLoyaltyReward:function(payload){return call('apiRedeemLoyaltyReward',getToken(),payload);},
       getMyReviewOverview:function(){return call('apiGetMyReviewOverview',getToken());},
       getMyReviews: function(kind,page){return call('apiGetMyReviews',getToken(),kind,page||1);},
       getMyReviewDetail:function(appointmentId){return call('apiGetMyReviewDetail',getToken(),appointmentId);},

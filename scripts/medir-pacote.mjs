@@ -24,6 +24,8 @@ const groups = {
   'cliente (adiado: conta e cadastro)': meta.assets.filter(a => a.page === 'client-account'),
   'cliente (adiado: perfil público)': meta.assets.filter(a => a.page === 'client-public'),
   'cliente (adiado: assistente)': meta.assets.filter(a => a.page === 'client-assistant'),
+  'cliente (adiado: lista de espera e fidelidade)': meta.assets.filter(a => a.page === 'client-engage'),
+  'cliente (adiado: Clientes e Fidelidade do painel)': meta.assets.filter(a => a.page === 'client-proeng'),
   'superadmin (antes do login)': meta.assets.filter(a => a.page === 'superadmin' || a.page === 'all'),
   'superadmin (adiado: painel após o login)': meta.assets.filter(a => a.page === 'superadmin-sa'),
   'superadmin (adiado: Usuários e Avaliações)': meta.assets.filter(a => a.page === 'superadmin-sa-people'),
