@@ -2042,7 +2042,7 @@ const SuperadminUI = (() => {
     // Browsers that overlay the keyboard (iOS) keep the layout viewport tall: top-align dialogs so the field stays visible.
     document.documentElement.dataset.keyboard=window.innerHeight-(viewport.height||window.innerHeight)>120?'open':'closed';});},{passive:true});
   try{document.documentElement.dataset.theme=localStorage.getItem('agenda_corte_theme')||'light';}catch(_){}
-  window.SuperadminKit={esc,money,date,label,badge,button,field,select,metric,person,heading,empty,pager,menu,menuAction,state,accountActions,accountTone,publicationLabel,reviewActions,REVIEW_VISIBILITY,readAdmin,isSessionError,renderSection,load,navigate};
+  window.SuperadminKit={esc,money,date,label,badge,button,field,select,metric,person,heading,empty,pager,menu,menuAction,state,accountActions,accountTone,publicationLabel,reviewActions,REVIEW_VISIBILITY,readAdmin,isSessionError,renderSection,load,navigate,privileged,operationId,status,section,invalidate};
   /** Entrega vinda do login: assume a sessão recém-criada e abre o painel (idempotente quando já montado). */
   function enter(session){
     if(session&&session.token&&session.admin){state.token=session.token;state.admin=session.admin;}
