@@ -262,3 +262,12 @@ test('LC12 recuperação: a reconciliação cura recompensa sem evento de emiss�
   assert.equal(L(w).reconcile(true, 0).missing_issue_events, 0);
   assertInvariants(w, 'LC12');
 });
+
+test('LC13 manifesto do Worker: prévia e detalhe do Superadmin são leituras (repetíveis); a correção é escrita não repetível e exige reautenticação', () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const text = fs.readFileSync(path.join(__dirname, '..', 'worker', 'operations.generated.mjs'), 'utf8');
+  const op = name => JSON.parse(text.match(new RegExp('"' + name + '": (\\{[^}]*\\})'))[1].replace(/"(\w+)":/g, '"$1":'));
+  for (const name of ['apiAdminLoyaltyPreview', 'apiAdminLoyaltyDetail']) { const o = op(name); assert.equal(o.read, true, name); assert.equal(o.bucket, 'read', name); assert.equal(o.a, 1, name + ' exige sessão administrativa'); assert.equal(o.retry, true, name); }
+  const correct = op('apiAdminLoyaltyCorrect');
+  assert.equal(correct.read, false); assert.equal(correct.retry, false, 'escrita nunca é repetida automaticamente'); assert.equal(correct.a, 1); assert.equal(correct.bucket, 'write');
+});
