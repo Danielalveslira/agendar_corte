@@ -11,6 +11,7 @@ import {
 } from './session.mjs';
 import { UpstreamError, callGateway } from './upstream.mjs';
 import { createLimiter } from './ratelimit.mjs';
+import { callD1 } from './d1/operations.mjs';
 
 const MAX_BODY_BYTES = 100000;
 const MAX_ARGS = 12;
@@ -26,7 +27,7 @@ const STATUS_BY_CODE = Object.freeze({
   UNAUTHORIZED: 401, ADMIN_SESSION_EXPIRED: 401, INVALID_CREDENTIALS: 401, FORBIDDEN: 403, NOT_FOUND: 404,
   RATE_LIMIT: 429, LIMIT: 429, BUSY: 503, AI_UNAVAILABLE: 503, AI_CIRCUIT_OPEN: 503, INTERNAL_ERROR: 500,
   CONFLICT: 409, STALE_ACTION: 409, REQUEST_USED: 409, PRICE_CHANGED: 409, PROFILE_CONFLICT: 409, SUPERSEDED: 409,
-  INVALID_STATE: 409, EXPIRED: 410, CONVERSATION_EXPIRED: 410
+  INVALID_STATE: 409, EXPIRED: 410, CONVERSATION_EXPIRED: 410, NOT_IMPLEMENTED: 501
 });
 export function statusForCode(code) { return STATUS_BY_CODE[code] || 400; }
 
@@ -81,6 +82,7 @@ export function createRouter(deps = {}) {
   }
 
   async function bootstrap(env, request, url, secure, rid, ip) {
+    if (env.DATA_BACKEND === 'd1') return failure(503, 'NOT_IMPLEMENTED', 'Abertura indisponível neste backend.', rid);
     const taken = limiter.take('read', 'boot|' + ip);
     if (!taken.allowed) return failure(429, 'RATE_LIMIT', 'Muitas requisições. Aguarde um instante.', rid, [], { 'Retry-After': String(taken.retryAfter) });
     const query = {};
@@ -142,7 +144,9 @@ export function createRouter(deps = {}) {
     const started = Date.now();
     let result;
     try {
-      result = await callGateway(env, op, buildArgs(spec, body.args, session), rid, upstreamOptions(env, spec.retry === true));
+      result = env.DATA_BACKEND === 'd1'
+        ? await callD1(env, op)
+        : await callGateway(env, op, buildArgs(spec, body.args, session), rid, upstreamOptions(env, spec.retry === true));
     } catch (err) {
       const f = upstreamFailure(err, rid, []);
       log(env, { rid, op, status: f.response.status, code: f.code, detail: f.detail, ms: Date.now() - started });

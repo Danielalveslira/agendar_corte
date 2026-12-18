@@ -6,7 +6,7 @@ Branch auditada: limpeza-cloudflare; base: 229127b. 133 operações RPC e 29 aba
 
 ## Arquitetura
 
-Atual: PWA → Worker BFF → Apps Script → Sheets. Alvo: PWA → Worker → D1. O Worker publicado continua no fluxo atual.
+Atual: PWA → Worker BFF → Apps Script → Sheets. Alvo: PWA → Worker → D1. O Worker publicado continua no fluxo atual. O modo `DATA_BACKEND=d1` é local e recusa operações ainda não portadas; não faz fallback para Sheets.
 
 ## Abas persistentes
 
@@ -18,139 +18,139 @@ Colunas completas e sua ordem estão em `Database.gs:SCHEMA`; esta lista é extr
 
 | Operação | Área | Tipo | Responsável atual | D1 |
 |---|---|---|---|---|
-| apiGetBootstrap | public | leitura | Apps Script → Sheets | Pendente |
-| apiGetSessionBoot | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetAppBoot | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetMonthAvailability | public | leitura | Apps Script → Sheets | Pendente |
-| apiGetPublicDaySlots | public | leitura | Apps Script → Sheets | Pendente |
-| apiGetNextAvailable | public | leitura | Apps Script → Sheets | Pendente |
-| apiCreateAppointment | session | escrita | Apps Script → Sheets | Pendente |
-| apiGetMyActiveAppointment | session | leitura | Apps Script → Sheets | Pendente |
-| apiCancelMyAppointment | session | escrita | Apps Script → Sheets | Pendente |
-| apiRescheduleMyAppointment | session | escrita | Apps Script → Sheets | Pendente |
-| apiGetRescheduleMonth | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetRescheduleDaySlots | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetPublicCatalog | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetPlatformRevisions | public | leitura | Apps Script → Sheets | Pendente |
-| apiSelectProfessional | session | escrita | Apps Script → Sheets | Pendente |
-| apiAskAiAssistant | session | escrita | Apps Script → Sheets | Pendente |
-| apiEndConversation | session | escrita | Apps Script → Sheets | Pendente |
-| apiGetTvDashboardData | public | leitura | Apps Script → Sheets | Pendente |
-| apiGetTvSettings | session | leitura | Apps Script → Sheets | Pendente |
-| apiSaveTvSettings | session | escrita | Apps Script → Sheets | Pendente |
-| apiRotateTvKey | session | escrita | Apps Script → Sheets | Pendente |
-| apiRegister | public | escrita | Apps Script → Sheets | Pendente |
-| apiVerifyEmail | public | escrita | Apps Script → Sheets | Pendente |
-| apiResendVerification | public | escrita | Apps Script → Sheets | Pendente |
-| apiLogin | public | escrita | Apps Script → Sheets | Pendente |
-| apiLogout | session | escrita | Apps Script → Sheets | Pendente |
-| apiRequestPasswordReset | public | escrita | Apps Script → Sheets | Pendente |
-| apiConfirmPasswordReset | public | escrita | Apps Script → Sheets | Pendente |
-| apiGetAdminBoot | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetAdminDayAgenda | session | leitura | Apps Script → Sheets | Pendente |
-| apiUpdateAppointmentStatus | session | escrita | Apps Script → Sheets | Pendente |
-| apiGetAppointmentHistory | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetPaymentsToRecord | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetExpiredAppointments | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetScheduleConfig | session | leitura | Apps Script → Sheets | Pendente |
-| apiSaveBusinessHours | session | escrita | Apps Script → Sheets | Pendente |
-| apiSaveBusinessDays | session | escrita | Apps Script → Sheets | Pendente |
-| apiAddScheduleException | session | escrita | Apps Script → Sheets | Pendente |
-| apiDeleteScheduleException | session | escrita | Apps Script → Sheets | Pendente |
-| apiUpdateProfile | session | escrita | Apps Script → Sheets | Pendente |
-| apiUpdateClientProfile | session | escrita | Apps Script → Sheets | Pendente |
-| apiSaveRules | session | escrita | Apps Script → Sheets | Pendente |
-| apiSaveServices | session | escrita | Apps Script → Sheets | Pendente |
-| apiSaveService | session | escrita | Apps Script → Sheets | Pendente |
-| apiArchiveService | session | escrita | Apps Script → Sheets | Pendente |
-| apiMoveService | session | escrita | Apps Script → Sheets | Pendente |
-| apiGetEstablishment | session | leitura | Apps Script → Sheets | Pendente |
-| apiInviteProfessional | session | escrita | Apps Script → Sheets | Pendente |
-| apiJoinEstablishment | session | escrita | Apps Script → Sheets | Pendente |
-| apiSetBookingVisibility | session | escrita | Apps Script → Sheets | Pendente |
-| apiGetAnalytics | session | leitura | Apps Script → Sheets | Pendente |
-| apiAskAnalytics | session | escrita | Apps Script → Sheets | Pendente |
-| apiRecordPayment | session | escrita | Apps Script → Sheets | Pendente |
-| apiGetEngagementFeatures | public | leitura | Apps Script → Sheets | Pendente |
-| apiCreateWaitlist | session | escrita | Apps Script → Sheets | Pendente |
-| apiUpdateWaitlist | session | escrita | Apps Script → Sheets | Pendente |
-| apiCancelWaitlist | session | escrita | Apps Script → Sheets | Pendente |
-| apiGetMyWaitlist | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetMyLoyalty | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetProWaitlist | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetProClients | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetProClientDetail | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetProClientHistory | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetLoyaltyProgram | session | leitura | Apps Script → Sheets | Pendente |
-| apiSaveLoyaltyProgram | session | escrita | Apps Script → Sheets | Pendente |
-| apiGetLoyaltyClients | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetLoyaltyRewardsForAppointment | session | leitura | Apps Script → Sheets | Pendente |
-| apiRedeemLoyaltyReward | session | escrita | Apps Script → Sheets | Pendente |
-| apiLookupCep | session | leitura | Apps Script → Sheets | Pendente |
-| apiImproveProfileBio | session | escrita | Apps Script → Sheets | Pendente |
-| apiAdminLogin | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminReauth | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminLogout | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminOverview | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminAccounts | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminUserSummary | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminUserSection | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminDetail | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminFinancial | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminAudit | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminInsights | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminAskAI | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminSettings | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminEngagementOverview | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminEngagementDiagnostics | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminEngagementSave | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminLoyaltyPreview | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminLoyaltyDetail | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminLoyaltyCorrect | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminDiagnostics | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminNotificationsOverview | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminNotificationsSave | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminNotificationsHistory | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminNotificationsIssues | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminNotificationsReprocess | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminNotificationsPreview | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminNotificationsTest | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminRunMaintenance | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminAiUsage | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminSaveAiConfig | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminMutate | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminGetOperation | admin | leitura | Apps Script → Sheets | Pendente |
-| apiGetCommercialStatus | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetSubscriptionHistory | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetCommercialOffer | public | leitura | Apps Script → Sheets | Pendente |
-| apiResubmitProfessionalRegistration | session | escrita | Apps Script → Sheets | Pendente |
-| apiGetProfessionalReviews | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetPublicReviews | public | leitura | Apps Script → Sheets | Pendente |
-| apiWithdrawReviewConsent | session | escrita | Apps Script → Sheets | Pendente |
-| apiGetMyReviewOverview | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetMyReviews | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetMyReviewDetail | session | leitura | Apps Script → Sheets | Pendente |
-| apiSaveReview | session | escrita | Apps Script → Sheets | Pendente |
-| apiGetPublicReputation | public | leitura | Apps Script → Sheets | Pendente |
-| apiAdminModerateReview | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminReviews | admin | leitura | Apps Script → Sheets | Pendente |
-| apiReportReview | session | escrita | Apps Script → Sheets | Pendente |
-| apiAdminReviewHistory | admin | leitura | Apps Script → Sheets | Pendente |
-| apiGetAdvertising | session | leitura | Apps Script → Sheets | Pendente |
-| apiAdminAdvertising | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminActivateAdvertising | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminSaveAdPlan | admin | escrita | Apps Script → Sheets | Pendente |
-| apiConfirmAdImpression | session | escrita | Apps Script → Sheets | Pendente |
-| apiConfirmAdView | session | escrita | Apps Script → Sheets | Pendente |
-| apiGetProfessionalAnnouncements | session | leitura | Apps Script → Sheets | Pendente |
-| apiGetProfessionalAnnouncement | session | leitura | Apps Script → Sheets | Pendente |
-| apiMarkAnnouncementRead | session | escrita | Apps Script → Sheets | Pendente |
-| apiAdminAnnouncements | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminAnnouncement | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminAnnouncementRecipients | admin | leitura | Apps Script → Sheets | Pendente |
-| apiAdminSaveAnnouncement | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminPublishAnnouncement | admin | escrita | Apps Script → Sheets | Pendente |
-| apiAdminCloseAnnouncement | admin | escrita | Apps Script → Sheets | Pendente |
+| apiGetBootstrap | public | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetSessionBoot | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetAppBoot | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetMonthAvailability | public | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetPublicDaySlots | public | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetNextAvailable | public | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiCreateAppointment | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetMyActiveAppointment | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiCancelMyAppointment | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiRescheduleMyAppointment | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetRescheduleMonth | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetRescheduleDaySlots | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetPublicCatalog | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetPlatformRevisions | public | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiSelectProfessional | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAskAiAssistant | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiEndConversation | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetTvDashboardData | public | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetTvSettings | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiSaveTvSettings | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiRotateTvKey | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiRegister | public | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiVerifyEmail | public | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiResendVerification | public | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiLogin | public | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiLogout | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiRequestPasswordReset | public | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiConfirmPasswordReset | public | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetAdminBoot | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetAdminDayAgenda | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiUpdateAppointmentStatus | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetAppointmentHistory | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetPaymentsToRecord | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetExpiredAppointments | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetScheduleConfig | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiSaveBusinessHours | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiSaveBusinessDays | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAddScheduleException | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiDeleteScheduleException | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiUpdateProfile | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiUpdateClientProfile | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiSaveRules | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiSaveServices | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiSaveService | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiArchiveService | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiMoveService | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetEstablishment | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiInviteProfessional | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiJoinEstablishment | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiSetBookingVisibility | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetAnalytics | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAskAnalytics | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiRecordPayment | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetEngagementFeatures | public | leitura | Apps Script → Sheets | PARTIAL (D1 local) |
+| apiCreateWaitlist | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiUpdateWaitlist | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiCancelWaitlist | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetMyWaitlist | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetMyLoyalty | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetProWaitlist | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetProClients | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetProClientDetail | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetProClientHistory | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetLoyaltyProgram | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiSaveLoyaltyProgram | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetLoyaltyClients | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetLoyaltyRewardsForAppointment | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiRedeemLoyaltyReward | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiLookupCep | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiImproveProfileBio | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminLogin | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminReauth | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminLogout | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminOverview | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminAccounts | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminUserSummary | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminUserSection | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminDetail | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminFinancial | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminAudit | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminInsights | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminAskAI | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminSettings | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminEngagementOverview | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminEngagementDiagnostics | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminEngagementSave | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminLoyaltyPreview | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminLoyaltyDetail | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminLoyaltyCorrect | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminDiagnostics | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminNotificationsOverview | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminNotificationsSave | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminNotificationsHistory | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminNotificationsIssues | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminNotificationsReprocess | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminNotificationsPreview | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminNotificationsTest | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminRunMaintenance | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminAiUsage | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminSaveAiConfig | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminMutate | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminGetOperation | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetCommercialStatus | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetSubscriptionHistory | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetCommercialOffer | public | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiResubmitProfessionalRegistration | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetProfessionalReviews | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetPublicReviews | public | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiWithdrawReviewConsent | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetMyReviewOverview | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetMyReviews | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetMyReviewDetail | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiSaveReview | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetPublicReputation | public | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminModerateReview | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminReviews | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiReportReview | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminReviewHistory | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetAdvertising | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminAdvertising | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminActivateAdvertising | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminSaveAdPlan | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiConfirmAdImpression | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiConfirmAdView | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiGetProfessionalAnnouncements | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiGetProfessionalAnnouncement | session | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiMarkAnnouncementRead | session | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminAnnouncements | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminAnnouncement | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminAnnouncementRecipients | admin | leitura | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminSaveAnnouncement | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminPublishAnnouncement | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
+| apiAdminCloseAnnouncement | admin | escrita | Apps Script → Sheets | LEGACY_GAS |
 
 Além das RPCs, `/api/v1/bootstrap` chama `apiGetBootstrap`; `/api/v1/session` e `/api/v1/health` são locais ao Worker.
 
@@ -159,6 +159,7 @@ Além das RPCs, `/api/v1/bootstrap` chama `apiGetBootstrap`; `/api/v1/session` e
 - `migrations/0001_core.sql` e `0002_appointment_states.sql`: base inicial para identidade, sessões, profissionais, serviços, horário, exceções, agendamentos, idempotência, outbox e configurações. Não cobre todas as 29 abas.
 - `wrangler.d1.local.jsonc`: D1 isolado para desenvolvimento local, com ID fictício. Não vincula a produção.
 - Defaults: fuso America/Sao_Paulo, 45 dias de antecedência, nome Agenda de Cortes; lista de espera e fidelidade desligadas.
+- `apiGetEngagementFeatures` possui handler D1 local ligado ao roteador. O smoke HTTP com Wrangler local passou, mas a cobertura de regressão e a integração com os demais módulos ainda faltam; classificação PARTIAL.
 - Nenhuma conta ou histórico da planilha foi importado.
 
 ## Bloqueios para a migração completa
@@ -171,8 +172,9 @@ Além das RPCs, `/api/v1/bootstrap` chama `apiGetBootstrap`; `/api/v1/session` e
 ## Verificação e comandos
 
 - Local: `npx wrangler d1 migrations apply agenda-d1-local --local --config wrangler.d1.local.jsonc`.
+- Local: iniciar `wrangler dev` com `wrangler.d1.local.jsonc` e um segredo CSRF sintético; executar `node scripts/d1-smoke.mjs`. Esse teste exige o Worker local na porta 8791.
 - Local: `npx wrangler d1 execute agenda-d1-local --local --config wrangler.d1.local.jsonc --command "SELECT name FROM sqlite_master ORDER BY name"`.
-- Wrangler/D1 recusou `PRAGMA integrity_check` com `SQLITE_AUTH`; essa checagem não foi validada.
+- `PRAGMA quick_check` retornou `ok` no Wrangler local. `PRAGMA integrity_check` foi recusado com `SQLITE_AUTH`; usar `quick_check` e `foreign_key_check`.
 - Não executar `--remote`, criar D1 remoto ou publicar antes da conclusão e autorização expressa.
 
 ## Publicação e reversão

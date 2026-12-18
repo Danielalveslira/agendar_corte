@@ -6,7 +6,7 @@ const schema = source.match(/const SCHEMA = (\{[\s\S]*?\n  \});/);
 if (!schema) throw new Error('SCHEMA ausente em Database.gs');
 const sheetNames = [...schema[1].matchAll(/^    ([A-Z_]+): \[/gm)].map(match => match[1]);
 const operationRows = Object.entries(OPERATIONS).map(([name, spec]) =>
-  `| ${name} | ${spec.area} | ${spec.read ? 'leitura' : 'escrita'} | Apps Script → Sheets | Pendente |`);
+  `| ${name} | ${spec.area} | ${spec.read ? 'leitura' : 'escrita'} | Apps Script → Sheets | ${name === 'apiGetEngagementFeatures' ? 'PARTIAL (D1 local)' : 'LEGACY_GAS'} |`);
 const lines = [
   '# Migração Cloudflare D1 — inventário e estado',
   '',
@@ -16,7 +16,7 @@ const lines = [
   '',
   '## Arquitetura',
   '',
-  'Atual: PWA → Worker BFF → Apps Script → Sheets. Alvo: PWA → Worker → D1. O Worker publicado continua no fluxo atual.',
+  'Atual: PWA → Worker BFF → Apps Script → Sheets. Alvo: PWA → Worker → D1. O Worker publicado continua no fluxo atual. O modo `DATA_BACKEND=d1` é local e recusa operações ainda não portadas; não faz fallback para Sheets.',
   '',
   '## Abas persistentes',
   '',
@@ -37,6 +37,7 @@ const lines = [
   '- `migrations/0001_core.sql` e `0002_appointment_states.sql`: base inicial para identidade, sessões, profissionais, serviços, horário, exceções, agendamentos, idempotência, outbox e configurações. Não cobre todas as 29 abas.',
   '- `wrangler.d1.local.jsonc`: D1 isolado para desenvolvimento local, com ID fictício. Não vincula a produção.',
   '- Defaults: fuso America/Sao_Paulo, 45 dias de antecedência, nome Agenda de Cortes; lista de espera e fidelidade desligadas.',
+  '- `apiGetEngagementFeatures` possui handler D1 local ligado ao roteador. O smoke HTTP com Wrangler local passou, mas a cobertura de regressão e a integração com os demais módulos ainda faltam; classificação PARTIAL.',
   '- Nenhuma conta ou histórico da planilha foi importado.',
   '',
   '## Bloqueios para a migração completa',
@@ -49,8 +50,9 @@ const lines = [
   '## Verificação e comandos',
   '',
   '- Local: `npx wrangler d1 migrations apply agenda-d1-local --local --config wrangler.d1.local.jsonc`.',
+  '- Local: iniciar `wrangler dev` com `wrangler.d1.local.jsonc` e um segredo CSRF sintético; executar `node scripts/d1-smoke.mjs`. Esse teste exige o Worker local na porta 8791.',
   '- Local: `npx wrangler d1 execute agenda-d1-local --local --config wrangler.d1.local.jsonc --command "SELECT name FROM sqlite_master ORDER BY name"`.',
-  '- Wrangler/D1 recusou `PRAGMA integrity_check` com `SQLITE_AUTH`; essa checagem não foi validada.',
+  '- `PRAGMA quick_check` retornou `ok` no Wrangler local. `PRAGMA integrity_check` foi recusado com `SQLITE_AUTH`; usar `quick_check` e `foreign_key_check`.',
   '- Não executar `--remote`, criar D1 remoto ou publicar antes da conclusão e autorização expressa.',
   '',
   '## Publicação e reversão',
