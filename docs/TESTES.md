@@ -311,4 +311,6 @@ Nenhuma destas foi executada. Se um projeto de teste existir, é lá que se ensa
 Os testes de navegador gravam capturas de tela em `tests/browser/evidence/` (incluindo `engagement-*.png`: lista de espera, fidelidade, clientes e correção de crédito, com dados fictícios, cartão de instalação, aviso de atualização, página offline, temas claro e escuro em larguras de celular e desktop). A pasta é **gerada a cada execução** e fica fora do Git e do ZIP de entrega (`.gitignore`). São capturas de ambiente **simulado**; não servem como evidência da validação em aparelho real.
 # Experimento D1 local (migração incompleta)
 
+`node --test tests/d1-crypto.test.js` verifica salt individual, formato PBKDF2, senha incorreta e digest de token. Não é teste de integração de autenticação nem medição de CPU do Workers.
+
 `migrations/0001_core.sql` e `0002_appointment_states.sql` foram aplicados com Wrangler local, sem acesso remoto. `PRAGMA quick_check` retornou `ok`. O smoke HTTP `node scripts/d1-smoke.mjs` confirmou `apiGetEngagementFeatures` no D1 local e ausência de fallback em operações não portadas. Consulte `docs/MIGRACAO_D1.md`: a migração continua incompleta; a suíte existente ainda exercita o backend Apps Script simulado.
