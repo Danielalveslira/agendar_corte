@@ -309,3 +309,6 @@ Nenhuma destas foi executada. Se um projeto de teste existir, é lá que se ensa
 ## 8. Evidências geradas
 
 Os testes de navegador gravam capturas de tela em `tests/browser/evidence/` (incluindo `engagement-*.png`: lista de espera, fidelidade, clientes e correção de crédito, com dados fictícios, cartão de instalação, aviso de atualização, página offline, temas claro e escuro em larguras de celular e desktop). A pasta é **gerada a cada execução** e fica fora do Git e do ZIP de entrega (`.gitignore`). São capturas de ambiente **simulado**; não servem como evidência da validação em aparelho real.
+# Experimento D1 local (migração incompleta)
+
+`migrations/0001_core.sql` foi aplicado com Wrangler local, sem acesso remoto. O resultado valida apenas a criação das tabelas. Consulte `docs/MIGRACAO_D1.md`: nenhuma operação da API foi transferida ao D1; os testes atuais continuam exercitando o backend Apps Script simulado.
