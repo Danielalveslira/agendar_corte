@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agendar-corte-d1-local",
+  "main": "worker/index.mjs",
+  "compatibility_date": "2026-12-01",
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "agenda-d1-local",
+    "database_id": "00000000-0000-0000-0000-000000000001",
+    "migrations_dir": "migrations"
+  }]
+}
