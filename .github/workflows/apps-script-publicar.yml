@@ -1,0 +1,86 @@
+name: Apps Script — publicação manual e controlada
+
+# NUNCA automática. Só roda por execução manual, com a palavra PUBLICAR digitada e aprovação do ambiente protegido "production"
+# (Settings → Environments → production → Required reviewers). Não envia os arquivos brutos da raiz: gera o PACOTE
+# (npm run pacote:apps-script), que inclui o Diagnostico.gs gerado, e publica só ele. O manifesto appsscript.json é o OFICIAL do projeto
+# (obtido com `clasp pull` e versionado por você); aqui ele nunca é inventado nem alterado.
+on:
+  workflow_dispatch:
+    inputs:
+      publicar:
+        description: 'Digite PUBLICAR para enviar o pacote ao Apps Script e atualizar a implantação existente'
+        required: true
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.event.inputs.publicar == 'PUBLICAR'
+    env:
+      EXIGIR_NAVEGADOR: '1'
+      BROWSER_PATH: /usr/bin/google-chrome
+      BROWSER_NO_SANDBOX: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run test:browser
+
+  publicar:
+    needs: verificar
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    concurrency:
+      group: apps-script-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+
+      - name: Exigir o manifesto oficial
+        run: |
+          test -f appsscript.json || { echo "::error::appsscript.json ausente. Recupere o manifesto oficial com 'clasp pull' (na máquina pessoal) e versione-o antes de publicar."; exit 1; }
+          node -e "JSON.parse(require('fs').readFileSync('appsscript.json','utf8'))"
+
+      - name: Gerar o pacote do Apps Script
+        run: |
+          npm run pacote:apps-script
+          cp appsscript.json pacotes/apps-script/appsscript.json
+
+      - name: Configurar credenciais
+        # Os segredos ficam só no ambiente "production"; nunca são impressos nem versionados.
+        env:
+          CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
+          CLASP_JSON: ${{ secrets.CLASP_JSON }}
+        run: |
+          umask 077
+          test -n "$CLASPRC_JSON" && test -n "$CLASP_JSON" || { echo "::error::Segredos CLASPRC_JSON/CLASP_JSON não configurados no ambiente production."; exit 1; }
+          printf '%s' "$CLASPRC_JSON" > ~/.clasprc.json
+          node -e "const c=JSON.parse(process.env.CLASP_JSON);c.rootDir='pacotes/apps-script';require('fs').writeFileSync('.clasp.json',JSON.stringify(c))"
+
+      - name: Enviar o pacote (sem --force)
+        run: npx clasp push
+
+      - name: Atualizar a implantação existente (mantém a URL publicada)
+        env:
+          DEPLOYMENT_ID: ${{ secrets.DEPLOYMENT_ID }}
+        run: |
+          test -n "$DEPLOYMENT_ID" || { echo "::error::DEPLOYMENT_ID ausente."; exit 1; }
+          npx clasp update-deployment "$DEPLOYMENT_ID" --description "Release ${GITHUB_SHA::7}"
+
+      - name: Remover credenciais
+        if: always()
+        run: rm -f ~/.clasprc.json .clasp.json

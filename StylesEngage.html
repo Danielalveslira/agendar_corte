@@ -1,0 +1,27 @@
+<style>
+  /* Estilos exclusivos de: lista de espera e fidelidade do cliente (janela "Avise-me", Minhas listas de espera, Minha fidelidade).
+     Pacote sob demanda "engage": só é baixado quando o cliente abre uma dessas telas (a PWA baixa o CSS junto com o módulo). */
+  .cx-wl-list, .cx-ly-list { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 10px; }
+  .cx-wl-item, .cx-ly-card { border: 1px solid var(--border-strong); border-radius: 14px; background: var(--surface); padding: 14px; display: grid; gap: 6px; min-width: 0; }
+  .cx-wl-item strong, .cx-ly-card strong { overflow-wrap: anywhere; }
+  .cx-wl-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--text-muted); font-size: .88rem; }
+  .cx-wl-badge { display: inline-flex; align-items: center; min-height: 24px; padding: 0 10px; border-radius: 99px; font-size: .8rem; font-weight: 700; border: 1px solid var(--border-strong); background: var(--surface-subtle); color: var(--text); justify-self: start; }
+  .cx-wl-badge.is-active { border-color: var(--accent); }
+  .cx-wl-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+  .cx-wl-actions .btn { min-height: 44px; }
+  .cx-wl-cta { display: grid; gap: 6px; justify-items: start; margin-top: 10px; }
+  .cx-wl-opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; border: 0; padding: 0; margin: 0 0 12px; min-width: 0; }
+  .cx-wl-opts legend { font-weight: 700; font-size: .92rem; padding: 0; margin: 0 0 8px; }
+  .cx-wl-opt { min-height: 44px; padding: 0 10px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface-subtle); color: var(--text); font: inherit; cursor: pointer; }
+  .cx-wl-opt[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 700; }
+  .cx-wl-opt:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+  .cx-wl-sum { display: grid; gap: 2px; margin: 0 0 12px; }
+  .cx-wl-ok { display: grid; gap: 8px; }
+  .cx-ly-progress { display: grid; gap: 6px; }
+  .cx-ly-bar { display: block; height: 10px; border-radius: 99px; background: var(--surface-subtle); border: 1px solid var(--border-strong); overflow: hidden; }
+  .cx-ly-bar i { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+  .cx-ly-num { font-weight: 800; font-size: 1.3rem; }
+  .cx-ly-rewards { list-style: none; margin: 4px 0 0; padding: 0; display: grid; gap: 6px; }
+  .cx-ly-rewards li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; font-size: .9rem; border-top: 1px solid var(--border-strong); padding-top: 6px; }
+  .cx-ly-how { margin: 0 0 12px; padding-left: 18px; display: grid; gap: 4px; font-size: .9rem; color: var(--text-muted); }
+</style>

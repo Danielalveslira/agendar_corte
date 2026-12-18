@@ -39,7 +39,7 @@ test('AI path: verifiedSlots carries the same enriched contract and only tool-ve
   const w = createWorld();
   w.script.push(w.toolCalls(['consultar_disponibilidade', {date_start: '2026-12-12', date_end: '2026-12-12'}]),
     w.reply('Amanhã tenho horários às 9h, 10h, 14h e 19h.'));
-  const r = w.say('tem vaga amanhã?');
+  const r = w.say('tem vaga amanhã para o meu filho?');   // pedido composto: segue para a IA (consultas simples não usam IA)
   assert.equal(r.aiAvailable, true);
   assert.deepEqual(plain(r.verifiedSlots), SLOTS.map(time => ({date: '2026-12-12', time, slug: 'ana', service_id: 'svc_1', service_name: 'Corte'})));
   assert.equal(r.verifiedKind, 'book');
@@ -49,7 +49,7 @@ test('AI path: invented times in the model text never become slots', () => {
   const w = createWorld();
   w.script.push(w.toolCalls(['consultar_disponibilidade', {date_start: '2026-12-12', date_end: '2026-12-12'}]),
     w.reply('Temos 09:00, 10:00, 14:00 e 19:00. Também 16:30 livre.'));
-  const r = w.say('tem vaga amanhã?');
+  const r = w.say('tem vaga amanhã para o meu filho?');
   assert.equal(r.verifiedSlots.some(s => s.time === '16:30'), false);
   assert.ok(r.verifiedSlots.every(s => SLOTS.includes(s.time)));
 });
@@ -101,4 +101,38 @@ test("notice 'ai_unavailable' marks only the exclusive AI-outage reply", () => {
   const up = createWorld();
   up.script.push(up.reply('Posso ajudar com a agenda.'));
   assert.equal(up.say('blablabla qualquer coisa').notice, undefined);
+});
+
+/* ---------- consultas simples: zero chamada de IA ---------- */
+for (const [text, check] of [
+  ['tem vaga hoje?', r => r.availability && r.availability.slots.length > 0],
+  ['amanhã à tarde', r => r.verifiedSlots && r.verifiedSlots.length >= 0 && /amanh|tarde|hor/i.test(r.reply)],
+  ['depois das 15h', r => r.availability && r.availability.slots.every(s => s.time >= '15:00')],
+  ['tem horário amanhã de manhã?', r => r.availability && r.availability.slots.every(s => s.time < '12:00')],
+  ['tem vaga?', r => !!r.availability]
+]) {
+  test('consulta simples "' + text + '" é resolvida localmente, sem chamar a IA e com slots verificados', () => {
+    const w = createWorld();                                     // IA disponível, mas sem nenhuma resposta programada: qualquer chamada falharia
+    const r = w.say(text);
+    assert.equal(w.fetches.length, 0, 'nenhuma chamada ao provedor de IA');
+    assert.ok(check(r), JSON.stringify(plain(r)).slice(0, 300));
+    if (r.availability) assert.deepEqual(plain(r.verifiedSlots.map(s => [s.date, s.time])), plain(r.availability.slots.map(s => [s.date, s.time])), 'só horários vindos da disponibilidade');
+  });
+}
+
+test('pedidos compostos ou com palavras desconhecidas continuam indo para a IA', () => {
+  for (const text of ['tem vaga amanhã com a Ana Souza?', 'amanhã à tarde mas só se o corte for degradê', 'preciso de um horário que não atrapalhe o meu almoço de amanhã']) {
+    const w = createWorld();
+    w.script.push(w.reply('Posso ajudar.'));
+    w.say(text);
+    assert.ok(w.fetches.length >= 1, 'deveria consultar a IA: ' + text);
+  }
+});
+
+test('consulta simples com proposta pendente descarta a proposta (nunca confirma sem um sim explícito)', () => {
+  const w = createWorld({ai: false});
+  w.say('quero agendar amanhã às 10h');
+  const r = w.say('tem vaga hoje?');
+  assert.equal(w.calls.create.length, 0);
+  assert.ok(r.availability || /hor/i.test(r.reply));
 });

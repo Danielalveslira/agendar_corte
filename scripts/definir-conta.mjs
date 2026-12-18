@@ -17,8 +17,8 @@ if (existing) {
   if (!replace) { console.error('Já existe um account_id diferente em wrangler.jsonc. Se tem certeza, repita com --substituir.'); process.exit(1); }
   text = text.replace(existing[0], existing[1] + '"account_id": "' + id + '",');
 } else {
-  const anchor = /^(\s*)"name"\s*:\s*"agenda-de-cortes",\s*$/m.exec(text);
-  if (!anchor) { console.error('Linha "name": "agenda-de-cortes" não encontrada em wrangler.jsonc.'); process.exit(1); }
+  const anchor = /^(\s*)"name"\s*:\s*"agendar-corte",\s*$/m.exec(text);
+  if (!anchor) { console.error('Linha "name": "agendar-corte" não encontrada em wrangler.jsonc.'); process.exit(1); }
   text = text.replace(anchor[0], anchor[0] + eol + anchor[1] + '"account_id": "' + id + '",');
 }
 fs.writeFileSync(file, text);

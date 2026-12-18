@@ -77,27 +77,52 @@ const PAGES = [
 if (!read('Code.gs').includes(CLIENT_VIEWPORT)) console.warn('AVISO: viewport do cliente em Code.gs difere do build.');
 void viewportOf;
 
-// Pacote profissional (só na página do cliente): baixado sob demanda por AgendaLazy.ensure('pro') quando um profissional abre o painel.
-// Clientes e visitantes nunca o baixam; o Service Worker também não o pré-cacheia (só entra no cache quando é usado).
-const PRO_LABELS = ['Analytic', 'ProfileUI', 'TvQr', 'TvView', 'ProPanel'];
+// Os pacotes só existem na página do cliente. Quem precisa de um pede por AgendaLazy.ensure(nome); o Service Worker não os pré-cacheia
+// (só entram no cache quando usados) e os arquivos têm hash no nome, então cada versão do app só mistura arquivos da mesma versão.
+// Pacotes sob demanda do cliente (nome do pacote → includes do template que o formam). O CSS de cada pacote chega junto com o JS (AgendaLazy).
+//   pro        painel profissional (JS + CSS exclusivo + TV)
+//   md         analisador Markdown
+//   account    cadastro, recuperação de senha, confirmação de e-mail, edição de dados, minhas avaliações
+//   public     detalhes do profissional e página pública de avaliações
+//   assistant  conversa com o assistente
+//   proeng     painel profissional: Clientes, Lista de espera da agenda, Fidelidade e resgate no recebimento
+//   engage     lista de espera e fidelidade do cliente (janela "Avise-me", Minhas listas de espera, Minha fidelidade)
+const LAZY_CHUNKS = {
+  pro: ['StylesPro', 'TvStyles', 'Analytic', 'ProfileUI', 'TvQr', 'TvView', 'ProPanel', 'ProController'],
+  md: ['MarkdownVendor'],
+  account: ['StylesAccount', 'ComponentsAccount'],
+  public: ['StylesPublic', 'ComponentsPublic'],
+  assistant: ['StylesAssistant', 'ComponentsAssistant'],
+  engage: ['StylesEngage', 'ComponentsEngage'],
+  proeng: ['StylesProEngage', 'ProEngage']
+};
+// Gestão: antes do login só SuperadminLogin + Transport + base de tokens; o painel inteiro (CSS + JS + analisador de texto) vem depois do acesso.
+const SUPERADMIN_CHUNKS = { sa: ['SuperadminStyles', 'MarkdownRenderer', 'SuperadminClient'], 'sa-people': ['SuperadminPeople'] };
+const chunksOfPage = id => (id === 'client' ? LAZY_CHUNKS : id === 'superadmin' ? SUPERADMIN_CHUNKS : {});
+const chunkOf = (pageId, label) => Object.keys(chunksOfPage(pageId)).find(name => chunksOfPage(pageId)[name].includes(label)) || '';
 const built = [];
 for (const page of PAGES) {
   const { html: shell, blocks } = await expand(page.template, page.id);
-  const styles = [], staticScripts = [], appScripts = [], proScripts = [];
+  const styles = [], staticScripts = [], appScripts = [], lazy = {};   // lazy[pacote] = { styles: [], scripts: [] }
   const counters = {};
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i];
+    // O analisador Markdown da gestão é o mesmo pacote 'md' do cliente (config.chunks.md): fora do HTML inicial, baixado só quando um texto formatado aparece.
+    if (page.id === 'superadmin' && b.label === 'MarkdownVendor') continue;
     counters[b.label + b.kind] = (counters[b.label + b.kind] || 0) + 1;
     const label = b.label + (counters[b.label + b.kind] > 1 ? '-' + counters[b.label + b.kind] : '');
+    const chunk = chunkOf(page.id, b.label);
+    const bucket = chunk ? (lazy[chunk] = lazy[chunk] || { styles: [], scripts: [] }) : null;
+    const where = chunk ? (page.id === 'client' ? 'client-' : page.id + '-') + chunk : page.id;
     if (b.kind === 'style') {
-      styles.push(emit(label, 'css', await minifyCss(b.code), page.id));
+      const url = emit(label, 'css', await minifyCss(b.code), where);
+      (bucket ? bucket.styles : styles).push(url);
     } else {
-      const lazyPro = page.id === 'client' && PRO_LABELS.includes(b.label);
-      const url = emit(label, 'js', await minifyJs(b.code, page.target), lazyPro ? 'client-pro' : page.id);
-      (b.label === 'Transport' ? staticScripts : lazyPro ? proScripts : appScripts).push(url);
+      const url = emit(label, 'js', await minifyJs(b.code, page.target), where);
+      (b.label === 'Transport' ? staticScripts : bucket ? bucket.scripts : appScripts).push(url);
     }
   }
-  built.push({ page, shell, styles, staticScripts, appScripts, proScripts });
+  built.push({ page, shell, styles, staticScripts, appScripts, lazy });
 }
 
 /* ---------- arquivos da PWA (config, loader, pwa.js/css) ---------- */
@@ -105,8 +130,11 @@ const pwaJs = emit('pwa', 'js', await minifyJs(read('frontend/pwa.js'), 'es2020'
 const pwaCss = emit('pwa', 'css', await minifyCss(read('frontend/pwa.css')), 'client');
 const contentHash = sha(assets.map(a => a.url).sort().join('|'), 12);
 const BUILD_ID = contentHash;
-const proChunk = built.find(b => b.page.id === 'client').proScripts;
-const configUrl = emit('config', 'js', 'window.__AGENDA_CONFIG__=' + JSON.stringify({ transport: 'http', apiBase: '/api/v1', build: BUILD_ID, chunks: { pro: proChunk } }) + ';', 'all');
+const clientLazy = built.find(b => b.page.id === 'client').lazy, adminLazy = built.find(b => b.page.id === 'superadmin').lazy;
+const allLazy = Object.assign({}, clientLazy, adminLazy);
+const chunks = Object.fromEntries(Object.keys(Object.assign({}, LAZY_CHUNKS, SUPERADMIN_CHUNKS)).map(name => [name, (allLazy[name] ? allLazy[name].styles.concat(allLazy[name].scripts) : [])]));   // CSS primeiro: AgendaLazy o carrega como <link>
+for (const [name, list] of Object.entries(chunks)) if (!list.length) throw new Error('pacote sob demanda vazio: ' + name);
+const configUrl = emit('config', 'js', 'window.__AGENDA_CONFIG__=' + JSON.stringify({ transport: 'http', apiBase: '/api/v1', build: BUILD_ID, chunks }) + ';', 'all');
 
 for (const item of built) {
   const loaderSrc = read('frontend/loader.js').replace('__PAGE__', item.page.id).replace('__SCRIPTS__', JSON.stringify(item.appScripts.concat(item.page.pwa ? [pwaJs] : [])));
@@ -199,4 +227,7 @@ fs.writeFileSync(path.join(META_DIR, 'build-manifest.json'), JSON.stringify(repo
 const total = page => assets.filter(a => a.page === page || a.page === 'all').reduce((n, a) => n + a.bytes, 0);
 console.log('Build ' + BUILD_ID + (KILL_SW ? ' (KILL-SW)' : '') + ' → ' + path.relative(ROOT, OUT) + (esbuild ? ' (minificado)' : ' (sem minificar)'));
 ['client', 'superadmin', 'tv'].forEach(id => console.log('  ' + id.padEnd(11) + (total(id) / 1024).toFixed(1) + ' KB de JS+CSS' + (id === 'client' ? ' (inicial)' : '')));
-console.log('  ' + 'pro (lazy)'.padEnd(11) + (assets.filter(a => a.page === 'client-pro').reduce((n, a) => n + a.bytes, 0) / 1024).toFixed(1) + ' KB (só quando um profissional abre o painel)');
+const LAZY_NOTES = { pro: 'só quando um profissional abre o painel', md: 'só quando um texto formatado aparece', account: 'só ao cadastrar, recuperar senha, editar dados ou ver avaliações', public: 'só ao abrir um perfil público', assistant: 'só ao abrir o assistente', engage: 'só ao entrar na lista de espera ou abrir fidelidade/listas no perfil', proeng: 'só ao abrir Clientes, Lista de espera, Fidelidade ou o recebimento com benefício' };
+console.log('  ' + 'sa-people (lazy)'.padEnd(16) + (assets.filter(a => a.page === 'superadmin-sa-people').reduce((n, a) => n + a.bytes, 0) / 1024).toFixed(1) + ' KB (Usuários e Avaliações: só ao abrir essas seções)');
+console.log('  ' + 'sa (lazy)'.padEnd(16) + (assets.filter(a => a.page === 'superadmin-sa').reduce((n, a) => n + a.bytes, 0) / 1024).toFixed(1) + ' KB (painel de gestão: só depois do login)');
+for (const name of Object.keys(LAZY_CHUNKS)) console.log('  ' + (name + ' (lazy)').padEnd(16) + (assets.filter(a => a.page === 'client-' + name).reduce((n, a) => n + a.bytes, 0) / 1024).toFixed(1) + ' KB (' + LAZY_NOTES[name] + ')');

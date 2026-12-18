@@ -8,7 +8,7 @@ const AppCache = (function () {
   }
 
   const keys = {
-    dbInit: function () { return 'db_init_v27'; },
+    dbInit: function () { return 'db_init_v28'; },
     settings: function () { return 'sys_settings_v1'; },
     userById: function (userId) { return 'u_id_' + userId; },
     businessHours: function (userId) { return 'bh_' + userId; },

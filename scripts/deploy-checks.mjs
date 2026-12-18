@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const WORKER_NAME = 'agenda-de-cortes';
+export const WORKER_NAME = 'agendar-corte';
 export const SECRET_NAMES = Object.freeze(['GAS_API_URL', 'GAS_API_SIGNING_SECRET', 'GAS_API_KEY_ID']);
 
 /** Lê wrangler.jsonc (JSON com comentários de linha inteira) sem depender de bibliotecas. */
@@ -20,6 +20,8 @@ export function checkWranglerConfig(config) {
   if (config.preview_urls !== false) problems.push('wrangler.jsonc: preview_urls deve ser false (sem URLs de pré-visualização públicas).');
   if (!config.assets || config.assets.binding !== 'ASSETS' || !Array.isArray(config.assets.run_worker_first) || !config.assets.run_worker_first.includes('/api/*')) problems.push('wrangler.jsonc: bloco "assets" fora do padrão (binding ASSETS e run_worker_first com /api/*).');
   for (const key of ['routes', 'route', 'triggers']) if (config[key]) problems.push('wrangler.jsonc: "' + key + '" não faz parte desta publicação (domínio próprio/cron não são usados).');
+  const required = config.secrets && Array.isArray(config.secrets.required) ? config.secrets.required.slice().sort().join(',') : '';
+  if (required !== SECRET_NAMES.slice().sort().join(',')) problems.push('wrangler.jsonc: "secrets.required" deve listar exatamente ' + SECRET_NAMES.join(', ') + ' (impede publicação sem os segredos).');
   for (const name of SECRET_NAMES) if (config.vars && name in config.vars) problems.push('wrangler.jsonc: "' + name + '" é segredo e não pode estar em vars.');
   return problems;
 }

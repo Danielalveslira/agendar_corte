@@ -222,7 +222,7 @@ test('backend real: filtros segmentados, ordenação sobre TODAS as avaliações
     assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.dataset.filter), 'private', 'o foco permanece no filtro escolhido');
     const vis = await page.locator('.rv-vis').allInnerTexts(); assert.ok(vis.every(v => /Feedback privado/.test(v)), vis.join('|'));
     await page.click('[data-filter="public"]'); await page.waitForFunction(() => document.querySelectorAll('.rv-card').length === 5);
-    assert.ok((await page.locator('.rv-vis').allInnerTexts()).every(v => /Comentário público|aguardando moderação|em análise/.test(v)));
+    assert.ok((await page.locator('.rv-vis').allInnerTexts()).every(v => /Comentário público|em conferência|em análise/.test(v)));
     assert.equal(await page.locator('.rv-vis.is-pending').count() > 0, true, 'pendente de moderação aparece em Públicas, não em Privadas');
     // navegação por teclado: os filtros são botões focáveis e acionáveis por Enter/Espaço
     await page.focus('[data-filter="all"]'); await page.keyboard.press('Enter');

@@ -1,5 +1,5 @@
 // Verificação rápida (somente leitura/segura) de uma implantação. Não cria dados, não usa credenciais.
-//   node scripts/smoke.mjs https://agenda-de-cortes.<sua-conta>.workers.dev      (ou http://127.0.0.1:8787 no desenvolvimento local)
+//   node scripts/smoke.mjs https://agendar-corte.<sua-conta>.workers.dev      (ou http://127.0.0.1:8787 no desenvolvimento local)
 // Sai com código 1 se qualquer verificação falhar. TLS é SEMPRE verificado (nada de desligar a validação de certificado).
 const base = String(process.argv[2] || '').replace(/\/+$/, '');
 if (!/^https?:\/\/[^/]+$/.test(base)) { console.error('Uso: node scripts/smoke.mjs <URL-base>'); process.exit(2); }

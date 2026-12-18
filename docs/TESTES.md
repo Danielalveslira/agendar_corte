@@ -22,6 +22,8 @@ Requisito: Node 20 ou superior e `npm ci` já executado. Nenhum comando abaixo p
 
 Observações:
 
+- **Automação (GitHub Actions, `.github/workflows/ci.yml`):** em todo PR e push na `main` roda `npm ci` → `npm audit --omit=dev` → manifesto da API → `npm test` → `npm run test:browser` → `npm run build` → `npm run deploy:dry-run` → `npm run pacote:apps-script`. Lá `EXIGIR_NAVEGADOR=1`: sem Chrome os testes de navegador **falham** em vez de serem pulados. Localmente, sem Chrome/Edge, eles são pulados com aviso (use `EXIGIR_NAVEGADOR=1` para forçar falha).
+- **Cloudflare Workers Builds** roda só `npm test && npm run build` (sem navegador); o CI do GitHub é a verificação completa.
 - Um arquivo isolado roda com `node --test tests/<arquivo>.test.js` (ou `tests/browser/<arquivo>.browser.js`).
 - O desenvolvimento local (`npm run dev`) sobe um backend simulado; serve para olhar telas, não para validar regras.
 - O repositório não tem `appsscript.json` versionado: nenhum teste verifica escopos OAuth do projeto real.
@@ -45,6 +47,7 @@ Os arquivos `.gs` **reais** são carregados em uma área isolada (`vm`) com plan
 | Comunicados | `announcements-audit`, `announcements-backend`, `announcements-schema`, `announcements-superadmin-client` | Rascunho/publicação, direcionamento, leitura, expiração, proteção contra fórmulas de planilha |
 | Comercial e publicidade | `commercial-onboarding`, `commercial-notifications`, `backend-commerce`, `superadmin-commerce`, `superadmin-plan`, `advertising-*`, `backend-ad-events` | Estado de contratação calculado pela data, assinatura, avisos de vencimento, campanhas, frequência, eventos de anúncio |
 | Notificações por e-mail | `notifications-events`, `notifications-queue`, `notifications-coverage`, `notifications-security-ops`, `notifications-superadmin-client`, `email-redesign` | Geração por evento, fila, tentativas, expiração, cota, dry-run, diagnóstico, modelos de e-mail |
+| Lista de espera, clientes e fidelidade | `waitlist`, `waitlist-scale`, `pro-clients`, `loyalty`, `loyalty-compensation`, `engagement-admin`, `engage-client`, `pro-engage-ui`, `engagement-superadmin-client`, `superadmin-loyalty-ui`, `civil-time` | Pedido de aviso e limites, detecção de vaga e revalidação antes do envio, cooldown/lote, clientes do profissional (filtros, busca, paginação), crédito único por atendimento, **saldo de créditos e estorno compensatório** (LC01–LC12: o estorno de um crédito revoga só a recompensa ligada a ele e devolve os demais créditos ao saldo; invariantes com sequências pseudoaleatórias de semente fixa; vários ciclos; recompensa resgatada sinalizada sem cobrança; idempotência e retomada de escrita interrompida; prévia somente leitura e `STALE_ACTION`), resgate e valor no recebimento, configuração global, telas do cliente, do profissional e do superadmin (LU01–LU08: Fidelidade da Central Individual com prévia, motivo e confirmação obrigatórios), **dia civil no fuso do sistema** (T01–T09 com relógio controlado: 20h59/21h00/23h59/00h00 de São Paulo, virada de mês e de ano, ano bissexto, horário de verão histórico, guarda contra `toISOString().slice(0,10)` no cliente). **Escala da lista de espera** (1.000/10.000/50.000 solicitações: elegibilidade, prioridade por ordem de adesão, lote, cooldown também dentro do mesmo ciclo, retentativa após falha parcial sem segundo lote, cancelamento e remarcação simultâneos, disputa da mesma vaga, tamanho da resposta e leitura seletiva): `MEASURE=1 node --test tests/waitlist-scale.test.js`. Fidelidade e clientes: `MEASURE=1 node --test tests/loyalty.test.js tests/pro-clients.test.js`. Detalhes em `docs/LISTA_ESPERA_CLIENTES_FIDELIDADE.md` |
 | Modo TV | `tv-board`, `tv-capacity`, `tv-hardening`, `tv-qr`, `tv-rollback`, `tv-sync` | Credencial da TV, sincronização, cache e limites de consulta, QR, reversão |
 | IA | `ai-*` | Política de endpoint, guarda de entrada, escolha de ferramentas, telemetria, descarga de uso, conversa. A IA externa é sempre simulada |
 | Superadmin | `superadmin-client`, `superadmin-dom-flows`, `superadmin-e2e-flows`, `superadmin-overview` | Fluxos das telas administrativas, visão geral, diagnóstico |
@@ -57,10 +60,11 @@ Chrome/Edge headless via Playwright, com backend simulado (o Apps Script entra c
 
 | Tema | Arquivos (padrão de nome) |
 |---|---|
-| PWA e infraestrutura do navegador | `pwa` (manifest, ícones, headers, CSP sem violações, Service Worker, offline, instalação, aviso de atualização, kill switch, CSRF, sessão adulterada, multi-aba, o pacote do painel só baixa ao abrir o painel), `intro` |
-| Autenticação e cliente | `auth`, `client-mobile`, `chat`, `reviews-redesign` |
-| Painel profissional | `professional-panel`, `panel-refresh`, `pro-reviews-dashboard`, `analytics`, `home-and-tv-settings`, `activation-center`, `commercial-onboarding` |
-| Superadmin | `superadmin-layout`, `superadmin-modals`, `superadmin-offer`, `notifications-superadmin` |
+| PWA e infraestrutura do navegador | `pwa` (manifest, ícones, headers, CSP sem violações, Service Worker, offline, instalação, aviso de atualização, kill switch, CSRF, sessão adulterada, multi-aba, o pacote do painel só baixa ao abrir o painel), `intro` (abertura sem apresentação: nada cobre a tela, interação imediata), `lazy-modules` (LM1–LM5: a Início não baixa módulos secundários nem o painel; módulo baixado uma vez; falha e nova tentativa; cadastro só baixa a conta ao abrir) |
+| Autenticação e cliente | `auth`, `auth-redesign` (login, cadastro em 2 etapas, recuperação em 3 etapas, 320–430 px, claro/escuro), `client-mobile`, `home-quick-booking` (reserva rápida na Início, 2 toques, rascunho após login, login com uma só consulta privada, RS1 troca rápida de dia descarta resposta antiga, RS2 troca de conta sem dados anteriores, RS3 backend antigo sem `apiGetSessionBoot`), `markdown-lazy`, `chat`, `reviews-redesign` |
+| Desempenho móvel | `mobile-performance` (visitante abre só com `bootstrap`; LCP da carga ≤ 2,5 s sem estrangular; CLS; troca de aba: mediana, JS síncrono e pior caso; INP só registrado; ver `docs/MELHORIAS_MOBILE.md`) |
+| Painel profissional | `professional-panel`, `panel-refresh`, `pro-reviews-dashboard`, `analytics`, `home-and-tv-settings`, `activation-center`, `commercial-onboarding`, `engagement-visual` (cliente e profissional: Perfil, Minhas listas, Minha fidelidade, Clientes, Fidelidade e Lista de espera; claro/escuro, 320–430 px; sem rolagem horizontal, sem conteúdo cortado, alvos ≥ 44 px, sem dados sensíveis na tela; dados fictícios e backend real em memória) |
+| Superadmin | `superadmin-layout`, `superadmin-modals`, `superadmin-offer`, `notifications-superadmin`, `engagement-superadmin` (Fidelidade da Central Individual: tabelas, prévia, confirmação, estorno; claro/escuro, 320–1280 px) |
 | Modo TV | `tv`, `tv-link`, `tv-rollback` |
 | Notificações | `notifications-deeplink`, `notifications-email-layout` (renderização do HTML do e-mail no Chromium) |
 | Acessibilidade e layout | `app-a11y`, `panel-a11y`, `public-layout` (foco, rótulos, contraste, larguras de 320 a 1920 px) |
@@ -92,7 +96,8 @@ Scripts **sintéticos**, para comparar antes e depois de uma mudança. Não são
 | `node tests/measure-tv.js` | Leituras de planilha por sincronização da TV (cache frio e aquecido), tamanho do payload e peso da página |
 | `node tests/measure-tv-capacity.js` | Recusas por limite, maior intervalo entre dados recebidos e leituras para 1 a 12 TVs, com relógio simulado |
 | `RUNS=7 CPU=4 node tests/browser/measure-panel.js` | Tempo do painel profissional em Chrome com CPU limitada (`RUNS` = repetições, `CPU` = fator de lentidão) |
-| `RUNS=7 CPU=4 node tests/browser/measure-intro.js` | Custo da introdução animada: tempo até renderizar, tarefas longas e quadros perdidos |
+| `RUNS=9 CPU=4 node tests/browser/measure-superadmin.js` | Tempo da gestão (Superadmin) em Chrome com CPU limitada: painel pronto, FCP/LCP/CLS, troca de seção com e sem cache e RPCs por troca (backend simulado; ver `docs/REESTRUTURACAO_SUPERADMIN.md`) |
+| `MEASURE=1 node --test tests/superadmin-users-central.test.js` | Escala sintética de Usuários (1 mil a 100 mil) e Avaliações (1 mil a 50 mil): leituras, payload e tempo |
 
 Para números reais, use o aparelho (seção 6, parte E) e a aba Execuções do Apps Script.
 
@@ -210,9 +215,9 @@ Android recente (Chrome), de preferência também um Android de entrada (até 3 
 
 | # | Verificação | Esperado |
 |---|---|---|
-| I1 | Abrir o app | Introdução da tesoura; tocar em qualquer ponto pula; sem toque termina em cerca de 1,5 s |
-| I2 | Recarregar, abrir nova sessão, entrar e sair | A introdução toca a cada carga (não depende de localStorage nem cookies). Exceção deliberada: link de consulta (`?code=`) abre direto |
-| I3 | "Reduzir movimento" no sistema | Introdução estática e curta (cerca de 1 s) |
+| I1 | Abrir o app | Sem apresentação animada: a Início (ou o esqueleto de carregamento) aparece direto e responde ao toque de imediato |
+| I2 | Recarregar, abrir nova sessão, entrar e sair | Sempre direto ao conteúdo; link de consulta (`?code=`) também |
+| I3 | "Reduzir movimento" no sistema | Nenhuma animação decorativa atrasa nem esconde o conteúdo |
 | I4 | Cliente: Início, Agenda, dia e horário, confirmar | Fluxo completo; barra inferior visível; nada atrás do notch ou da barra de gestos |
 | I5 | Cliente: campo do Assistente com teclado aberto | Campo visível acima do teclado; a barra inferior some com o teclado e volta ao fechar |
 | I6 | Cliente: Perfil, editar dados | Campo focado nunca coberto; Salvar alcançável |
@@ -230,7 +235,7 @@ Leitor de tela (TalkBack, VoiceOver; NVDA ou VoiceOver no desktop):
 
 | # | Verificação | Esperado |
 |---|---|---|
-| I16 | Abrir o app | A introdução (decorativa) **não é narrada**; vai direto ao conteúdo |
+| I16 | Abrir o app | O leitor de tela vai direto ao conteúdo (não há camada decorativa) |
 | I17 | Barra inferior | Cada aba com nome e "selecionado" na atual |
 | I18 | Agenda do profissional | Cada atendimento como botão, com cliente, horário e situação |
 | I19 | Abrir e fechar modal | Foco entra no modal, o título é anunciado, fechar devolve o foco ao item de origem |
@@ -239,7 +244,7 @@ Leitor de tela (TalkBack, VoiceOver; NVDA ou VoiceOver no desktop):
 | I22 | Avisos (toast) e erros | Anunciados sem mover o foco |
 | I23 | Gráficos de Resultados | Há alternativa textual (totais, média) |
 
-Teclado (desktop): `Tab` em todas as telas com ordem lógica e foco sempre visível; `Esc` fecha modal e devolve o foco; `Enter`/`Espaço` pulam a introdução; zoom de 200% e 400% sem rolagem horizontal nem perda de função.
+Teclado (desktop): `Tab` em todas as telas com ordem lógica e foco sempre visível; `Esc` fecha modal e devolve o foco; zoom de 200% e 400% sem rolagem horizontal nem perda de função.
 
 ### Parte J. Modo TV em ambiente real
 
@@ -303,4 +308,9 @@ Nenhuma destas foi executada. Se um projeto de teste existir, é lá que se ensa
 
 ## 8. Evidências geradas
 
-Os testes de navegador gravam capturas de tela em `tests/browser/evidence/` (cartão de instalação, aviso de atualização, página offline, temas claro e escuro em larguras de celular e desktop). A pasta é **gerada a cada execução** e fica fora do Git e do ZIP de entrega (`.gitignore`). São capturas de ambiente **simulado**; não servem como evidência da validação em aparelho real.
+Os testes de navegador gravam capturas de tela em `tests/browser/evidence/` (incluindo `engagement-*.png`: lista de espera, fidelidade, clientes e correção de crédito, com dados fictícios, cartão de instalação, aviso de atualização, página offline, temas claro e escuro em larguras de celular e desktop). A pasta é **gerada a cada execução** e fica fora do Git e do ZIP de entrega (`.gitignore`). São capturas de ambiente **simulado**; não servem como evidência da validação em aparelho real.
+# Experimento D1 local (migração incompleta)
+
+`node --test tests/d1-crypto.test.js` verifica salt individual, formato PBKDF2, senha incorreta e digest de token. Não é teste de integração de autenticação nem medição de CPU do Workers.
+
+`migrations/0001_core.sql` e `0002_appointment_states.sql` foram aplicados com Wrangler local, sem acesso remoto. `PRAGMA quick_check` retornou `ok`. O smoke HTTP `node scripts/d1-smoke.mjs` confirmou `apiGetEngagementFeatures` no D1 local e ausência de fallback em operações não portadas. Consulte `docs/MIGRACAO_D1.md`: a migração continua incompleta; a suíte existente ainda exercita o backend Apps Script simulado.

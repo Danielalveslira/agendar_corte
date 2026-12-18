@@ -231,7 +231,7 @@ test('S21 migração aditiva e idempotente: aba da fila criada, coluna notify_jo
   const w = createNotificationsWorld(); const b = w.book();
   w.api.DB.ensureInitialized(true); w.api.DB.ensureInitialized(true);
   assert.equal(w.apt(b.appointment_id).appointment_id, b.appointment_id);
-  const headers = w.api.DB.SCHEMA.APPOINTMENTS; assert.equal(headers[headers.length - 1], 'notify_journal');
+  const headers = w.api.DB.SCHEMA.APPOINTMENTS; assert.equal(headers[headers.length - 2], 'notify_journal', 'notify_journal mantém a posição; a coluna da lista de espera foi acrescentada depois'); assert.equal(headers[headers.length - 1], 'waitlist_journal');
   assert.deepEqual([...w.api.DB.SCHEMA.NOTIFICATION_QUEUE.slice(0, 5)], ['notification_id', 'event_key', 'appointment_id', 'recipient_user_id', 'type']);
   assert.ok(!w.api.DB.SCHEMA.NOTIFICATION_QUEUE.some(c => /html|body|token|code|phone|email|name/i.test(c)));
 });

@@ -261,8 +261,8 @@ test('hourly pools are cleaned by the properties retention routine', () => {
 
 test('client wiring: verification screen, resend action and trusted-device storage exist', () => {
   const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-  assert.match(read('Components.html'), /data-mode="verify"/);
-  assert.match(read('Components.html'), /data-action="resend-verify"/);
+  assert.match(read('ComponentsAccount.html'), /data-mode="verify"/);   // telas de cadastro/recuperação/confirmação ficam no módulo "account"
+  assert.match(read('ComponentsAccount.html'), /data-action="resend-verify"/);
   assert.match(read('Scripts.html'), /mode === 'verify'/);
   assert.match(read('ClientServices.html'), /agenda_corte_devices/);
   assert.match(read('Code.gs'), /function apiVerifyEmail/);

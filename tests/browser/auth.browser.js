@@ -96,7 +96,7 @@ test('wrong credentials and throttling show one generic message; recovery never 
     await page.click('[data-action="switch-auth"][data-mode="recover"]');
     await page.waitForSelector('#form-auth[data-mode="recover"]');
     await page.fill('#rec-email', 'ninguem@example.com');
-    await page.click('[data-action="request-reset"]');
+    await page.click('#form-auth button[type="submit"]');
     await page.waitForFunction(() => /Se o e-mail estiver cadastrado/i.test(document.body.innerText));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'no horizontal overflow at 320px');
     await page.screenshot({path: evidence('auth-recover-320.png')});

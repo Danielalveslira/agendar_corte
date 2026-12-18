@@ -1,0 +1,954 @@
+<script>
+/**
+ * ProController.html — controlador do painel profissional (agenda, serviços, horários, avaliações recebidas, análises, TV,
+ * assinatura, comunicados). Parte do pacote profissional: na PWA só é baixado quando um profissional abre o painel
+ * (AgendaLazy "pro"); no Apps Script (legado) já vem na página. O núcleo (Scripts.html) o liga em ensurePro() chamando
+ * AgendaProController(core) uma única vez; "core" é o que o painel pode pedir ao núcleo (estado, render, toast, ...).
+ * O núcleo só enxerga as funções devolvidas no final; nada daqui roda para clientes e visitantes.
+ */
+(function () {
+  'use strict';
+  window.AgendaProController = function (core) {
+    const {BOOT, LOCAL_ROUTES, ProfileGuard, adminSessionExpired, bottomNavEl, closeModal, ensurePro, focusAfterRender, invalidatePublic, measureVisualSwitch, modalIs, modalSheet, recordNavigation, render, renderModal, shiftDate, state, toast, topbarEl} = core;
+
+  let serviceBusy=false;
+  const adminCache=new Map(), adminPending=new Map(), adminVersions=new Map();
+  let analyticsGeneration=0,paymentBusy=false;
+  const savedViews=new Map();let mountedTab=null,mountedKey=null,mountedData=null;
+  function rememberAdminView(){
+    const el=document.getElementById('admin-content');if(!el||!mountedTab||!state.adminHasData)return;
+    if(mountedTab==='tv')tvPreviewView=null;
+    if((mountedTab==='analytics'||adminDirty||(mountedTab==='profile'&&ProfileGuard.dirty()))&&(mountedKey==='profile'||adminCache.get(mountedKey)?.data===mountedData)){ const fragment=document.createDocumentFragment();while(el.firstChild)fragment.append(el.firstChild);savedViews.set(mountedTab,{fragment,key:mountedKey,data:mountedData,dirty:adminDirty});}
+    mountedTab=null;
+  }
+  function forgetAdminViews(keys){for(const [tab,v] of savedViews){if(!keys||keys.some(k=>v.key===k||v.key.startsWith(k+':')))savedViews.delete(tab);}}
+  function mountAdminView(){
+    mountedTab=state.adminTab;mountedKey=adminKey(mountedTab);mountedData=adminCache.get(mountedKey)?.data||null;
+    if(state.adminTab==='profile'&&!savedViews.has('profile'))ProfileGuard.mount(document.getElementById('form-profile'),state.user);
+  }
+  function resetAnalytics(){analyticsGeneration++;state.analytics=null;state.analyticsAiSummary='';state.analyticsBusy=false;state.analyticsFilters={period:'month'};}
+  let reviewsMoreSeq=0;
+  let adminEpoch=0, adminNav=0, adminDirty=false;
+  function invalidateAdmin(keys) {
+    forgetAdminViews(keys);
+    if(!keys) {tvForgetStoredLinks();tvSettings=null;tvDraft=null;tvSettingsSeq++;tvSaveSeq++;tvLink='';tvLinkField=false;tvSaveUi={state:'idle',text:''};tvLoadUi={status:'loading',error:''};tvPreviewView=null;ProfileGuard.reset();mountedTab=null;resetAnalytics();adminEpoch++;adminCache.clear();adminPending.clear();adminVersions.clear();
+      state.ann={filter:'all',items:[],page:0,totalPages:1,unreadCount:0,total:0,loading:false,error:'',seq:state.ann.seq+1};state.annDetail=null;state.announcements=null;state.support=null;state.sectionErrors={};state.todayAgenda=null;state.history={items:[],page:1,totalPages:1};state.proReviews=null;state.proReviewsOpen=new Set();state.subHistory=null;subHistSeq++;reviewsMoreSeq++;state.historyFilter='all';state.historyPage=1;state.pendingAppt='';state.agendaUi={filter:'all',month:false,monthKey:'',moreFilters:false,svcFilter:'all'};return;}
+    if(keys.includes('analytics')){analyticsGeneration++;state.analyticsBusy=false;state.analyticsAiSummary='';}
+    const affected=new Set([...adminCache.keys(),...adminPending.keys(),adminKey(state.adminTab)]);
+    for(const key of affected) if(keys.some(k=>key===k||((k==='agenda'||k==='review'||k==='history'||k==='analytics')&&key.startsWith(k+':')))) {
+      adminVersions.set(key,(adminVersions.get(key)||0)+1);adminCache.delete(key);adminPending.delete(key);
+    }
+  }
+  function invalidateBookings(){invalidateAdmin(['agenda','overview','review','history','analytics']);if(state.view==='admin'&&['agenda','overview','review','history','more'].includes(state.adminTab)&&!adminDirty)loadAdminTab(state.adminTab,false);}
+  function adminKey(tab) {if(tab==='analytics')return 'analytics:'+JSON.stringify(state.analyticsFilters);return ['hours','blocks','rules','services'].includes(tab)?'config':['more','subscription'].includes(tab)?'overview':tab==='agenda'?'agenda:'+state.agenda.date:tab==='review'?'review:'+state.reviewPage:tab==='history'?'history:'+state.historyFilter+':'+state.historyPage:tab;}
+  function adminTtl(key) {if(key.startsWith('analytics:'))return 60000;return key==='config'?300000:key==='team'?30000:key==='overview'?30000:15000;}
+  function hydrateConsolidatedAdminBoot(data,nowTs) {
+    if(!data||typeof data!=='object')return;
+    const at=nowTs||Date.now();
+    if(data.scheduleConfig){
+      adminCache.set('config',{data:data.scheduleConfig,at});
+      if(!adminDirty)state.scheduleConfig=data.scheduleConfig;
+    }
+    if(data.advertising){
+      adminCache.set('advertising',{data:data.advertising,at});
+      state.advertising=data.advertising;
+    }
+    if(data.todayAgenda&&data.todayAgenda.date){
+      const agKey='agenda:'+data.todayAgenda.date;
+      adminCache.set(agKey,{data:data.todayAgenda,at});
+      if(!state.agenda.date||state.agenda.date===data.todayAgenda.date){
+        state.agenda={date:data.todayAgenda.date,appointments:data.todayAgenda.appointments||[],plan:data.todayAgenda.plan||null};
+      }
+    }
+  }
+  function adminData(key,data) {
+    if(key==='config') state.scheduleConfig=data;
+    else if(key==='overview') {
+      state.dashboard=data.dashboard;state.user=data.user;state.commercial=data.commercial;
+      state.announcements=data.announcements||null;state.support=data.support||null;state.sectionErrors=data.sectionErrors||{};state.todayAgenda=data.todayAgenda||null;
+      hydrateConsolidatedAdminBoot(data);
+    }
+    else if(key==='team') state.team=data;
+    else if(key==='advertising')state.advertising=data;
+    else if(key.startsWith('analytics:')) {state.analytics=data;}
+    else if(key.startsWith('review:')) state.review=data;
+    else if(key.startsWith('history:')) state.history=data;
+    else if(key==='reviews') state.proReviews=data;
+    else if(key.startsWith('agenda:')) state.agenda={date:key.slice(7),appointments:data.appointments||[],plan:data.plan||null};
+  }
+  function renderAdminStatusSlot() {
+    const slot=document.getElementById('admin-status-slot');
+    if(slot)slot.innerHTML=ProUI.renderStatusSlot(state);
+  }
+  let commercialInflight=false;
+  /** Consulta o resumo comercial (mesma operação nos dois transportes). "manual" = clique em Tentar novamente: sempre repinta e avisa se falhar. */
+  async function refreshCommercialStatus(manual) {
+    if(!Api.getToken()||!state.user||state.user.role!=='professional'||typeof Api.getCommercialStatus!=='function')return;
+    if(commercialInflight)return;
+    commercialInflight=true;
+    const token=Api.getToken();
+    try{
+      const notice=await Api.getCommercialStatus();
+      if(token!==Api.getToken()||!state.user||state.user.role!=='professional')return;
+      const hadError=!!(state.sectionErrors&&state.sectionErrors.commercial);
+      if(hadError){state.sectionErrors=Object.assign({},state.sectionErrors);delete state.sectionErrors.commercial;}
+      const changed=hadError||manual===true||JSON.stringify(state.commercial)!==JSON.stringify(notice);
+      state.commercial=notice;
+      if(adminCache.has('overview')){
+        const entry=adminCache.get('overview');
+        if(entry?.data)entry.data.commercial=notice;
+      }
+      if(!changed)return;
+      if(state.view==='admin'){
+        renderAdminStatusSlot();
+        if(state.adminTab==='overview')renderAdminBody();
+        else if(state.adminTab==='subscription'){const was=!!state.subHistory;state.subHistory=null;subHistSeq++;renderAdminBody();if(was)loadSubHistory(false);}
+      }
+    }catch(_){
+      // Sem resumo comercial o Início não pode ficar "carregando" para sempre nem cair no painel operacional: mostra falha com nova tentativa.
+      if(token===Api.getToken()&&state.user&&state.user.role==='professional'){
+        if(!state.commercial){
+          state.sectionErrors=Object.assign({},state.sectionErrors,{commercial:'Não foi possível consultar sua assinatura.'});
+          if(state.view==='admin'&&(state.adminTab==='overview'||state.adminTab==='subscription'))renderAdminBody();
+        }
+        if(manual===true)toast('Não foi possível consultar sua assinatura agora. Tente novamente em instantes.');
+      }
+    }finally{commercialInflight=false;}
+  }
+  /** "Acompanhar ativação" e afins: vai à central (se estiver em outra aba) e leva foco/rolagem até ela ou até a etapa pedida. Já na central, só rola e foca. */
+  async function focusActivation(step){
+    if(state.adminTab!=='overview')await navigateAdmin('overview',{});
+    const target=document.getElementById(step?'act-step-'+step:'act-h')||document.getElementById('act-h');
+    if(!target)return;
+    if(!target.hasAttribute('tabindex'))target.setAttribute('tabindex','-1');
+    target.focus({preventScroll:true});
+    const calm=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({block:'center',behavior:calm?'auto':'smooth'});
+    target.classList.add('is-focus');setTimeout(()=>target.classList.remove('is-focus'),1800);
+  }
+  function renderAdminBody() {
+    if(state.view!=='admin')return;
+    const el=document.getElementById('admin-content');
+    if(!el) {render();return;}
+    renderAdminStatusSlot();
+    const key=adminKey(state.adminTab), data=adminCache.get(key)?.data||null, saved=savedViews.get(state.adminTab);
+    if(saved&&saved.key===key&&saved.data===data&&state.adminHasData){el.replaceChildren(saved.fragment);savedViews.delete(state.adminTab);adminDirty=saved.dirty;if(state.adminTab==='analytics')AnalyticsUI.refreshChat(state);}
+    else {savedViews.delete(state.adminTab);el.dataset.route=state.adminTab;el.innerHTML=ProUI.renderContent(state);}
+    if(state.adminTab==='profile')ProfileGuard.mount(document.getElementById('form-profile'),state.user);
+    if(state.adminTab==='tv')mountTvSettings();
+    mountAdminView();
+    openPendingAppt();
+    if((state.adminTab==='overview'||state.adminTab==='subscription')&&!state.adminLoading&&!state.commercial&&!(state.sectionErrors&&state.sectionErrors.commercial))refreshCommercialStatus();
+  }
+  /* ---- Modo TV: configurações (carregamento sob demanda; rascunho em memória preservado entre renderizações) ----
+     Rascunho (tvDraft) = configuração completa em edição; só vai ao servidor em "Salvar configurações". O link da TV só existe em memória
+     (nunca em storage) e apenas logo após ser gerado: o servidor guarda só o hash, então não há como recuperá-lo depois. */
+  let tvSettings=null,tvDraft=null,tvSettingsSeq=0,tvLink='',tvLinkField=false,tvSaveUi={state:'idle',text:''},tvLoadUi={status:'loading',error:''},tvPreviewView=null,tvPreviewIdx=0,tvSaveSeq=0;
+  let TV_FLAG_NAMES=typeof ProUI!=='undefined'?ProUI.TV_FLAGS.map(f=>f[0]):[];   // PWA: ProUI chega com o pacote profissional (ensurePro)
+  /* Link da TV guardado SÓ neste aparelho (localStorage) para "Abrir/Copiar" depois de recarregar. O servidor guarda apenas o hash e não consegue devolver o link.
+     Só vale se o identificador público da chave (tv_key_id = início do hash, não secreto) ainda for o vigente; some ao revogar, ao gerar outro e ao sair da conta. */
+  const TV_LINK_PREFIX='agenda_tv_link_';
+  const tvLinkStoreKey=()=>TV_LINK_PREFIX+((state.user&&state.user.user_id)||'');
+  function tvStoreLink(url,keyId){try{if(url&&keyId)localStorage.setItem(tvLinkStoreKey(),JSON.stringify({url:url,key_id:keyId}));}catch(_){}}
+  function tvRestoreLink(){
+    try{
+      const raw=localStorage.getItem(tvLinkStoreKey());if(!raw)return '';
+      const v=JSON.parse(raw);
+      if(v&&typeof v.url==='string'&&state.user&&state.user.tv_enabled&&v.key_id&&v.key_id===state.user.tv_key_id&&/^https:\/\/[^\s#]+#tv=[a-f0-9]{128}$/.test(v.url))return AgendaLinks.tv(v.url,state.user.slug);
+      localStorage.removeItem(tvLinkStoreKey());
+    }catch(_){}
+    return '';
+  }
+  function tvForgetStoredLinks(){try{Object.keys(localStorage).filter(k=>k.indexOf(TV_LINK_PREFIX)===0).forEach(k=>localStorage.removeItem(k));}catch(_){}}
+  const tvCfg=()=>tvDraft||tvSettings||null;
+  const tvKey=c=>JSON.stringify([TV_FLAG_NAMES.map(n=>!!c[n]),c.name_format,c.welcome_text||'',(c.messages||[]).map(m=>[m.id||'',m.title,m.content||'',m.kind,Number(m.priority),m.starts_on||'',m.ends_on||'',m.active!==false])]);
+  function tvDirty(){return !!(tvDraft&&tvSettings&&tvKey(tvDraft)!==tvKey(tvSettings));}
+  function tvToday(){return (state.dashboard&&state.dashboard.date)||BOOT.today||AgendaDate.today();}
+  function tvPaint(){
+    const root=document.getElementById('tv-root');if(!root)return;
+    const cfg=tvCfg();
+    root.innerHTML=ProUI.renderTvBody({status:tvLoadUi.status,error:tvLoadUi.error,cfg:cfg||{messages:[]},enabled:!!(state.user&&state.user.tv_enabled),hasLink:!!tvLink,showLinkField:tvLinkField,link:tvLink,today:tvToday(),save:tvSaveUi,dirty:tvDirty()});
+  }
+  function tvPaintStatus(){ // só a linha de estado: não recria o formulário (preserva foco e digitação)
+    const el=document.getElementById('tv-save-status');if(!el||tvSaveUi.state!=='idle')return;
+    const dirty=tvDirty();el.textContent=dirty?'Alterações não salvas.':'';el.setAttribute('data-k',dirty?'dirty':'idle');
+  }
+  /** Lê os campos do formulário de personalização para o rascunho (as mensagens ficam no rascunho, editadas pelo sheet). */
+  function tvReadForm(form){
+    const base=tvCfg();if(!base)return;
+    const next=Object.assign({},base,{name_format:form.elements.name_format.value,welcome_text:form.elements.welcome_text.value,messages:base.messages});
+    TV_FLAG_NAMES.forEach(n=>{next[n]=!!form.elements[n].checked;});
+    tvDraft=next;if(tvSaveUi.state==='saved'||tvSaveUi.state==='error')tvSaveUi={state:'idle',text:''};tvPaintStatus();
+  }
+  async function mountTvSettings(){
+    if(!document.getElementById('tv-root'))return;
+    if(!tvLink)tvLink=tvRestoreLink();
+    if(tvDraft||tvSettings){tvLoadUi={status:'ready',error:''};tvPaint();return;}
+    tvLoadUi={status:'loading',error:''};tvPaint();
+    const seq=++tvSettingsSeq;
+    try{
+      const cfg=await Api.getTvSettings();
+      if(seq!==tvSettingsSeq)return;
+      tvSettings=cfg;tvLoadUi={status:'ready',error:''};
+    }catch(err){
+      if(seq!==tvSettingsSeq)return;
+      if(err&&(err.code==='UNAUTHORIZED'||!Api.getToken())){adminSessionExpired();return;}
+      tvLoadUi={status:'error',error:err.message||'Não foi possível carregar as configurações da TV.'};
+    }
+    tvPaint();
+  }
+  async function saveTvSettings(btn){
+    const cfg=tvCfg();if(!cfg||tvSaveUi.state==='saving')return;
+    const seq=++tvSaveSeq;tvSaveUi={state:'saving',text:''};tvPaint();
+    try{
+      const saved=await Api.saveTvSettings(cfg);
+      if(seq!==tvSaveSeq)return;
+      tvSettings=saved;tvDraft=null;
+      // Salvar confirma a gravação no servidor; NÃO prova que uma TV já recebeu: ela sincroniza sozinha em até ~30 s.
+      tvSaveUi={state:'saved',text:'✓ Configurações salvas. As TVs conectadas aplicam a mudança na próxima sincronização (até ~30 s); não há confirmação de recebimento por TV.'};
+    }catch(err){
+      if(seq!==tvSaveSeq)return;
+      if(err.code==='UNAUTHORIZED'||!Api.getToken()){adminSessionExpired();return;}
+      tvSaveUi={state:'error',text:err.message||'Não foi possível salvar. Suas alterações continuam na tela.'};
+    }
+    tvPaint();
+  }
+  function tvEditMessages(mutator){
+    const base=tvCfg();if(!base)return;
+    const messages=base.messages.map(m=>Object.assign({},m));mutator(messages);
+    tvDraft=Object.assign({},base,{messages});if(tvSaveUi.state!=='saving')tvSaveUi={state:'idle',text:''};tvPaint();
+  }
+  function tvReadMessageForm(form){
+    const f=n=>form.elements[n];
+    return {title:f('title').value.trim(),content:f('content').value.trim(),kind:f('kind').value,priority:Number(f('priority').value),starts_on:f('starts_on').value,ends_on:f('ends_on').value,active:f('active').checked};
+  }
+  function submitTvMessage(form){
+    if(!modalIs('tvmsg'))return;
+    const m=state.modal,draft=tvReadMessageForm(form);m.draft=draft;
+    if(!draft.title){showSheetError('Informe o título da mensagem.');return;}
+    if(draft.title.length>60){showSheetError('O título deve ter até 60 caracteres.');return;}
+    if(draft.content.length>220){showSheetError('O texto deve ter até 220 caracteres.');return;}
+    if(draft.starts_on&&draft.ends_on&&draft.ends_on<draft.starts_on){showSheetError('A data final deve ser igual ou posterior à inicial.');return;}
+    const index=m.index;
+    if(index<0&&tvCfg().messages.length>=6){showSheetError('Cadastre no máximo 6 mensagens.');return;}
+    tvEditMessages(list=>{if(index<0)list.push(draft);else list[index]=Object.assign({},list[index],draft);});
+    closeModal();toast(index<0?'Mensagem adicionada. Toque em “Salvar configurações” para publicar.':'Mensagem atualizada. Toque em “Salvar configurações” para publicar.');
+  }
+  async function tvRotate(btn,revoke,inSheet){
+    const run=async()=>{
+      const result=await Api.rotateTvKey(revoke);
+      state.user.tv_enabled=!result.revoked;state.user.tv_key_id=result.key_id||'';tvLink=result.url?AgendaLinks.tv(result.url,state.user.slug):'';tvLinkField=false;
+      if(tvLink)tvStoreLink(tvLink,result.key_id);else tvForgetStoredLinks();
+    };
+    if(inSheet){const ok=await proMutate(btn,revoke?'Revogando…':'Gerando…',run);if(!ok)return;closeModal();}
+    else{
+      let failed=false;
+      await Api.withButtonLoading(btn,revoke?'Revogando…':'Gerando…',async()=>{
+        try{await run();}catch(err){failed=true;if(err.code==='UNAUTHORIZED'||!Api.getToken()){adminSessionExpired();return;}toast(err.message||'Não foi possível alterar o acesso da TV.');}
+      });
+      if(failed)return;
+    }
+    tvPaint();toast(revoke?'Acesso revogado. Qualquer TV conectada perde o acesso na próxima sincronização.':'Link gerado. Use “Abrir Modo TV” ou “Copiar link”; ele não será exibido de novo.');
+  }
+  const tvRevokeDo=btn=>tvRotate(btn,true,true);
+  state.tvCfg=tvCfg;
+  function tvMountPreview(){
+    const root=document.getElementById('tv-preview');if(!root||!window.TvView)return;
+    const cfg=tvCfg();if(!cfg)return;
+    const now=TvView.nowFromDevice(),u=state.user||{};
+    const data=TvView.sample(cfg,now,AgendaLinks.profile(u.slug,u.public_url),{name:u.name||'',subtitle:u.specialty||'',logo_url:u.photo_url||''});
+    const view=TvView.create(root,{preview:true});tvPreviewView={view,data,now};
+    tvPreviewRender();view.fit();
+  }
+  function tvPreviewRender(){
+    const p=tvPreviewView;if(!p)return;
+    const items=[];if(p.data.welcome)items.push({tag:'',title:p.data.welcome,content:''});
+    p.data.messages.forEach(m=>items.push({tag:m.kind==='promo'?'Promoção':'Aviso',title:m.title,content:m.content||''}));
+    p.view.update({data:p.data,now:p.now,sync:{state:'ok',text:'Prévia'},message:items.length?items[tvPreviewIdx%items.length]:null});
+    p.view.layout();
+  }
+  /* ---- Clientes, lista de espera e fidelidade: pacote sob demanda "proeng" (baixado só ao abrir essas telas ou o recebimento) ---- */
+  const PE_ROUTES=['clients','loyalty','waitlist'];let peLoading=null,engAt=0,engBusy=false;
+  async function peEnsure(){
+    if(window.AgendaPE)return window.AgendaPE;
+    if(!peLoading)peLoading=(async()=>{
+      if(window.AgendaLazy)await window.AgendaLazy.ensure('proeng');
+      if(!window.AgendaPEFactory)throw new Error('Esta parte do aplicativo não foi carregada.');
+      window.AgendaPE=window.AgendaPEFactory({state,toast,adminSessionExpired,rerender:()=>renderAdminBody(),requestId:core.requestId});
+    })().finally(()=>{peLoading=null;});
+    await peLoading;return window.AgendaPE;
+  }
+  async function peEnter(tab){
+    state.peError='';
+    try{const pe=await peEnsure();if(state.view==='admin'&&state.adminTab===tab)pe.enter(tab);}
+    catch(err){state.peError=(err&&err.message)||'Não foi possível carregar esta parte do aplicativo.';if(state.view==='admin'&&state.adminTab===tab)renderAdminBody();}
+  }
+  /** Recursos globais (lista de espera/fidelidade): uma leitura pequena e em cache; só decide quais atalhos aparecem. */
+  async function loadEngFeatures(){
+    if(engBusy||(state.engFeatures&&Date.now()-engAt<300000))return;
+    engBusy=true;const before=JSON.stringify(state.engFeatures||null);
+    try{const f=await Api.getEngagementFeatures();state.engFeatures={waitlist:!!(f&&f.waitlist),loyalty:!!(f&&f.loyalty)};}catch(_){if(!state.engFeatures)state.engFeatures={waitlist:false,loyalty:false};}
+    engAt=Date.now();engBusy=false;
+    if(state.view==='admin'&&JSON.stringify(state.engFeatures)!==before&&(state.adminTab==='more'||state.adminTab==='agenda')&&!state.modal)renderAdminBody();
+  }
+  async function peComplete(){
+    await loadEngFeatures();
+    if(!state.engFeatures||!state.engFeatures.loyalty||!modalIs('complete'))return;
+    try{const pe=await peEnsure();if(modalIs('complete'))pe.prepareComplete(state.modal);}catch(_){/* sem o pacote o recebimento segue normal, sem benefício */}
+  }
+  async function loadAdmin() {
+    if(!state.user||state.user.role!=='professional') return;
+    try{await ensurePro();}catch(err){toast(err.message||'Não foi possível abrir o painel agora.');return;}
+    if(!state.user||state.user.role!=='professional') return;   // a sessão pode ter mudado durante o carregamento
+    state.view='admin';
+    if(state.adminTab==='announcement'&&!state.annDetail)state.adminTab='announcements';
+    const initialTab=state.adminTab||'overview';
+    if(!adminCache.has('overview')&&initialTab!=='overview'&&!LOCAL_ROUTES.includes(initialTab)){
+      try{
+        const boot=await Api.getAdminBoot();
+        adminCache.set('overview',{data:boot,at:Date.now()});
+        adminData('overview',boot);
+      }catch(_){}
+    }else if(initialTab!=='overview'&&!state.commercial){
+      refreshCommercialStatus();
+    }
+    await loadAdminTab(initialTab,true);
+  }
+  async function loadAdminTab(tab) {
+    if(state.view!=='admin'||!state.user||state.user.role!=='professional')return;
+    const nav=++adminNav, epoch=adminEpoch, token=Api.getToken();
+    if(tab!==state.adminTab)rememberAdminView();
+    state.adminTab=tab||state.adminTab;adminDirty=false;
+    if(state.adminTab==='agenda'&&!state.agenda.date) state.agenda.date=BOOT.today||AgendaDate.today();
+    const key=adminKey(state.adminTab), entry=adminCache.get(key), version=adminVersions.get(key)||0;
+    state.adminError='';state.adminHasData=LOCAL_ROUTES.includes(key)||!!entry;
+    if(entry) adminData(key,entry.data);
+    state.adminLoading=!LOCAL_ROUTES.includes(key)&&(!entry||Date.now()-entry.at>=adminTtl(key));
+    if(state.adminTab==='announcements'&&!state.ann.items.length&&!state.ann.loading&&!state.ann.error)loadAnnouncements(true);
+    if(PE_ROUTES.includes(state.adminTab))peEnter(state.adminTab);
+    if(state.adminTab==='more'||state.adminTab==='agenda')loadEngFeatures();
+    const body=document.getElementById('admin-content');
+    if(!body) {render();if(savedViews.has(state.adminTab))renderAdminBody();}
+    else {
+      const focus=document.activeElement,selected=focus&&bottomNavEl&&bottomNavEl.contains(focus)?focus.dataset.tab:null;
+      renderAdminChrome();
+      if(selected){const match=[...bottomNavEl.querySelectorAll('[data-tab]')].find(e=>e.dataset.tab===selected);if(match)match.focus({preventScroll:true});}
+      renderAdminBody();
+    }
+    if(!state.adminLoading)return;
+    const current=()=>state.view==='admin'&&nav===adminNav&&epoch===adminEpoch&&(adminVersions.get(key)||0)===version&&token===Api.getToken()&&adminKey(state.adminTab)===key;
+    let job=adminPending.get(key);
+    if(!job) {
+      const fn=key.startsWith('analytics:')?()=>Api.getAnalytics(JSON.parse(key.slice(10))):key==='config'?()=>Api.getScheduleConfig():key==='overview'?()=>Api.getAdminBoot():key==='team'?()=>Api.getEstablishment():key==='advertising'?()=>Api.getAdvertising():key==='reviews'?()=>Api.getProfessionalReviews(1,(state.proReviews&&state.proReviews.filter)||'all',(state.proReviews&&state.proReviews.sort)||'recent'):key.startsWith('review:')?()=>Api.getExpiredAppointments(Number(key.slice(7))):key.startsWith('history:')?()=>{const [filter,page]=key.slice(8).split(':');return filter==='to_record'?Api.getPaymentsToRecord(Number(page)):Api.getAppointmentHistory(filter,Number(page));}:()=>Api.getAdminDayAgenda(key.slice(7));
+      job=Promise.resolve().then(fn);adminPending.set(key,job);
+      const cleanup=()=>{if(adminPending.get(key)===job)adminPending.delete(key);};job.then(cleanup,cleanup);
+    }
+    try {
+      const data=await job;
+      if(epoch!==adminEpoch||(adminVersions.get(key)||0)!==version||token!==Api.getToken())return;
+      if(adminCache.size>=40&&!adminCache.has(key))adminCache.delete(adminCache.keys().next().value);
+      adminCache.set(key,{data,at:Date.now()});
+      if(!current())return;
+      state.adminLoading=false;state.adminHasData=true;
+      if(adminDirty)return; // do not replace an edited form with a revalidation
+      adminData(key,data);renderAdminBody();renderAdminChrome();
+    } catch(err) {
+      if(epoch!==adminEpoch||(adminVersions.get(key)||0)!==version||token!==Api.getToken()&&err.code!=='UNAUTHORIZED')return;
+      if(err.code==='UNAUTHORIZED'||!Api.getToken()) {adminSessionExpired();return;}
+      if(!current())return;
+      state.adminLoading=false;state.adminError=err.message||'Não foi possível carregar a aba.';
+      if(!state.adminHasData) renderAdminBody();else toast(state.adminError);
+    }
+  }
+  async function loadAgendaDate(date) {
+    if(!date)return;
+    state.agenda={date,appointments:[]};
+    await loadAdminTab('agenda',false);
+  }
+  async function refreshAdminAfterWrite(tab) {
+    const keys=tab==='team'?['team']:tab==='agenda'?['agenda','overview','review','history','analytics']:['config','agenda','overview','review','analytics'];
+    invalidateAdmin(keys);invalidatePublic();
+    if(['hours','services','team'].includes(tab))refreshCommercialStatus();
+    const current=adminKey(state.adminTab);
+    const affected=keys.some(k=>current===k||current.startsWith(k+':'));
+    if(state.view==='admin'&&(!adminDirty||state.adminTab===tab||current===adminKey(tab))&&affected) await loadAdminTab(state.adminTab,false);
+    else renderAdminChrome();
+  }
+  async function handleTeam(form) {
+    const fd=new FormData(form), button=form.querySelector('button[type=submit],button'), token=Api.getToken();
+    const label=form.id==='form-team-invite'?'Gerando…':'Vinculando…';
+    return Api.withButtonLoading(button,label,async()=>{
+      try {
+        if(form.id==='form-team-invite') {const result=await Api.inviteProfessional(String(fd.get('email')||''));if(token!==Api.getToken())return;state.inviteCode=result.code;toast('Convite gerado.');}
+        else {await Api.joinEstablishment(String(fd.get('code')||'').trim());if(token!==Api.getToken())return;state.inviteCode='';toast('Conta vinculada ao estabelecimento.');}
+        core.markPublicDirty();
+        await refreshAdminAfterWrite('team');
+      } catch(err) {toast(err.message);}
+    });
+  }
+
+  function applyAnalyticsFilters(form){
+    const fd=new FormData(form), next={period:String(fd.get('period')||'month')};
+    if(next.period==='custom'){next.start=String(fd.get('start')||'');next.end=String(fd.get('end')||'');if(!next.start||!next.end||next.start>next.end){toast('Informe um período válido.');return;}}
+    if(JSON.stringify(next)!==JSON.stringify(state.analyticsFilters)){analyticsGeneration++;state.analyticsAiSummary='';state.analyticsBusy=false;}
+    savedViews.delete('analytics');state.analyticsFilters=next;
+    const submitBtn=form.querySelector('button[type="submit"]');
+    return Api.withButtonLoading(submitBtn,'Aplicando…',()=>loadAdminTab('analytics',false));
+  }
+  async function askAnalytics(btn){
+    if(state.analyticsBusy||!state.analytics||state.adminTab!=='analytics'||!state.adminHasData||!Api.getToken())return;
+    const generation=++analyticsGeneration, token=Api.getToken(), filter={...state.analyticsFilters};
+    state.analyticsBusy=true;AnalyticsUI.refreshChat(state);
+    return Api.withButtonLoading(btn||document.querySelector('[data-action="analytics-recommend"]'),'Analisando…',async()=>{
+      try {
+        const result=await Api.askAnalytics({filters:filter,recommend:true});
+        if(generation!==analyticsGeneration||token!==Api.getToken())return;
+        state.analyticsAiSummary=result.reply||'';
+      } catch(err){
+        if(generation!==analyticsGeneration)return;
+        if(err.code==='UNAUTHORIZED'||!Api.getToken()){adminSessionExpired();return;}
+        toast(err.message||'A análise inteligente está temporariamente indisponível.');
+      } finally {
+        if(generation===analyticsGeneration){
+          state.analyticsBusy=false;
+          if(state.view==='admin'&&state.adminTab==='analytics')AnalyticsUI.refreshChat(state);
+        }
+      }
+    });
+  }
+  /* ================= Painel profissional: navegação e ações ================= */
+
+  let proBusy=false;
+  function renderAdminChrome(){
+    if(state.view!=='admin')return;
+    if(topbarEl)topbarEl.innerHTML=ProUI.renderHeader(state);
+    if(bottomNavEl){bottomNavEl.classList.remove('hidden');bottomNavEl.innerHTML=ProUI.renderNav(state);}
+  }
+  function openProSheet(kind,extra){
+    if(!state.modal)core.rememberModalFocus();
+    state.modal=Object.assign({type:'pro',kind,error:'',busy:false},extra||{});
+    renderModal();
+    modalSheet?.querySelector('input:not([type=hidden]):not([type=checkbox]):not([type=radio]),select,textarea,.cx-sheet-actions .btn')?.focus({preventScroll:true});
+  }
+  function patchSheet(patch){
+    if(!modalIs())return;
+    Object.assign(state.modal,patch);renderModal();
+    modalSheet?.querySelector('.cx-sheet-actions .btn,input:not([type=hidden])')?.focus({preventScroll:true});
+  }
+  function showSheetError(message){
+    const el=document.getElementById('pro-sheet-error');
+    if(el){el.textContent=message||'';el.hidden=!message;}
+    if(modalIs())state.modal.error=message||'';
+  }
+  /** Serializes mutations (no double click), reports failures inside the sheet and never loses typed values. */
+  async function proMutate(btn,label,work){
+    if(proBusy)return false;
+    proBusy=true;const token=Api.getToken();
+    try{
+      await Api.withButtonLoading(btn,label,async()=>{await work();});
+      return token===Api.getToken();
+    }catch(err){
+      if(err.code==='UNAUTHORIZED'||!Api.getToken()){closeModal();adminSessionExpired();return false;}
+      showSheetError(err.message||'Não foi possível concluir. Tente novamente.');
+      return false;
+    }finally{proBusy=false;}
+  }
+  function setConfigPart(patch){
+    const entry=adminCache.get('config');
+    if(entry&&entry.data)Object.assign(entry.data,patch);
+    state.scheduleConfig=Object.assign({},state.scheduleConfig,patch);
+  }
+
+  async function navigateAdmin(tab,opts){
+    opts=opts||{};
+    if(!ProUI.isRoute(tab))tab='overview';
+    if(state.adminTab==='profile'&&tab!=='profile'&&document.getElementById('form-profile')&&!ProfileGuard.canLeave(false)){
+      if(ProfileGuard.busy())toast('Aguarde o processamento do perfil.');return;
+    }
+    if(tab==='history'){if(opts.filter)state.historyFilter=opts.filter;if(opts.filter||state.adminTab!=='history')state.historyPage=1;}
+    if(!opts.keepPending)state.pendingAppt='';
+    const previous=state.adminTab,started=performance.now();
+    const job=loadAdminTab(tab,true);
+    if(previous!==tab){recordNavigation();measureVisualSwitch(started);window.scrollTo(0,0);}
+    await job;
+  }
+
+  /* ---- Minha assinatura: histórico de pagamentos sob demanda (nunca no carregamento inicial) ---- */
+  let subHistSeq=0;
+  async function loadSubHistory(more){
+    const prev=state.subHistory;
+    if(more?(!prev||prev.loading||!prev.has_more):(prev&&prev.loading))return;
+    const seq=++subHistSeq,token=Api.getToken();
+    const cur=more?prev:(state.subHistory={items:[],page:0,total:0,has_more:false,loading:true,error:''});
+    cur.loading=true;cur.error='';if(state.adminTab==='subscription')renderAdminBody();
+    try{
+      const next=await Api.getSubscriptionHistory(cur.page+1);
+      if(seq!==subHistSeq||token!==Api.getToken()||state.subHistory!==cur)return;
+      const known=new Set(cur.items.map(i=>i.id));
+      cur.items=cur.items.concat((next.items||[]).filter(i=>!known.has(i.id)));cur.page=next.page;cur.has_more=!!next.has_more;cur.total=next.total;
+    }catch(err){
+      if(err.code==='UNAUTHORIZED'||!Api.getToken()){adminSessionExpired();return;}
+      if(seq===subHistSeq&&state.subHistory===cur)cur.error=err.message||'Não foi possível carregar o histórico.';
+    }finally{
+      if(seq===subHistSeq&&state.subHistory===cur){cur.loading=false;if(state.adminTab==='subscription')renderAdminBody();}
+    }
+  }
+  /** Copia de verdade ou diz que não conseguiu: Clipboard API → execCommand → seleção manual. Só devolve true após cópia efetiva. */
+  async function copyToClipboard(text){
+    try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(text);return true;}}catch(_){}
+    try{
+      const area=document.createElement('textarea');area.value=text;area.setAttribute('readonly','');area.style.cssText='position:fixed;top:0;left:0;opacity:0;';
+      document.body.appendChild(area);area.focus();area.select();
+      const done=document.execCommand&&document.execCommand('copy');area.remove();
+      return !!done;
+    }catch(_){return false;}
+  }
+
+  /* ---- Minhas avaliações: paginação incremental sobre o cache da aba ---- */
+  /** Troca de filtro OU de ordenação: nova consulta à página 1 no servidor (a ordem vale para todas as avaliações elegíveis, antes de paginar, e nunca se filtra no navegador comentários privados de outro estado).
+   *  Respostas antigas são descartadas (reviewsMoreSeq); o estado escolhido fica em data.pending até a resposta chegar e depois em data.filter/data.sort, que o servidor ecoa. */
+  async function setReviewsView(change){
+    const data=state.proReviews;if(!data||state.adminTab!=='reviews')return;
+    const cur={filter:(data.pending&&data.pending.filter)||data.filter||'all',sort:(data.pending&&data.pending.sort)||data.sort||'recent'};
+    const target={filter:change.filter||cur.filter,sort:change.sort||cur.sort};
+    if(!['all','public','private'].includes(target.filter)||!['recent','high','low'].includes(target.sort))return;
+    if(target.filter===(data.filter||'all')&&target.sort===(data.sort||'recent')&&!data.pending)return;
+    if(data.pending&&target.filter===data.pending.filter&&target.sort===data.pending.sort)return;
+    const seq=++reviewsMoreSeq,token=Api.getToken();data.pending=target;data.switchError='';data.loadingMore=false;renderAdminBody();
+    focusAfterRender(change.sort?'#rv-sort':'[data-action="reviews-filter"][aria-pressed="true"]');
+    try{
+      const next=await Api.getProfessionalReviews(1,target.filter,target.sort);
+      if(seq!==reviewsMoreSeq||token!==Api.getToken()||state.proReviews!==data)return;
+      data.pending=null;state.proReviews=next;
+      const hit=adminCache.get('reviews');if(hit)hit.data=next;   // a aba em cache passa a refletir a visão atual (filtro + ordem), não a primeira carga
+    }catch(err){
+      if(err.code==='UNAUTHORIZED'||!Api.getToken()){adminSessionExpired();return;}
+      if(seq===reviewsMoreSeq&&state.proReviews===data){data.pending=null;data.switchError=err.message||'Não foi possível atualizar a lista.';}
+    }finally{if(seq===reviewsMoreSeq&&state.adminTab==='reviews'){renderAdminBody();focusAfterRender(change.sort?'#rv-sort':'[data-action="reviews-filter"][aria-pressed="true"]');}}
+  }
+  /** Expande/recolhe as notas por categoria de UMA avaliação sem consulta nem nova renderização da lista; o estado fica guardado para sobreviver a re-renderizações. */
+  function toggleReviewScores(btn){
+    const id=btn.dataset.id,panel=document.getElementById(btn.getAttribute('aria-controls'));if(!panel)return;
+    const open=btn.getAttribute('aria-expanded')!=='true';
+    if(!(state.proReviewsOpen instanceof Set))state.proReviewsOpen=new Set();
+    if(open)state.proReviewsOpen.add(id);else state.proReviewsOpen.delete(id);
+    btn.setAttribute('aria-expanded',String(open));panel.hidden=!open;
+    const lbl=btn.querySelector('.rv-toggle-lbl');if(lbl)lbl.textContent=open?'Ocultar notas por categoria':'Ver notas por categoria';
+  }
+  async function loadMoreReviews(){
+    const data=state.proReviews;if(!data||data.loadingMore||!data.has_more||state.adminTab!=='reviews')return;
+    const seq=++reviewsMoreSeq,token=Api.getToken();
+    data.loadingMore=true;data.moreError='';renderAdminBody();
+    try{
+      const next=await Api.getProfessionalReviews(data.page+1,data.filter||'all',data.sort||'recent');
+      if(seq!==reviewsMoreSeq||token!==Api.getToken()||state.proReviews!==data)return;
+      const known=new Set(data.items.map(i=>i.id));
+      data.items=data.items.concat((next.items||[]).filter(i=>!known.has(i.id)));
+      data.page=next.page;data.has_more=!!next.has_more;data.total=next.total;
+    }catch(err){
+      if(err.code==='UNAUTHORIZED'||!Api.getToken()){adminSessionExpired();return;}
+      if(seq===reviewsMoreSeq&&state.proReviews===data)data.moreError=err.message||'Não foi possível carregar mais avaliações.';
+    }finally{
+      if(seq===reviewsMoreSeq&&state.proReviews===data){data.loadingMore=false;if(state.adminTab==='reviews')renderAdminBody();}
+    }
+  }
+
+  /* ---- Agenda ---- */
+  function rerenderAdminBody(){renderAdminBody();}
+  function openPendingAppt(){
+    if(!state.pendingAppt||state.adminTab!=='agenda'||!state.adminHasData||state.modal)return;
+    if(ProUI.findAppt(state,state.pendingAppt)){const id=state.pendingAppt;state.pendingAppt='';openProSheet('appt',{id});}
+  }
+  async function doApptStatus(status,btn){
+    const id=state.modal.id,labels={confirmed:'Confirmando…',cancelled:'Cancelando…',no_show:'Registrando…'};
+    const ok=await proMutate(btn,labels[status]||'Salvando…',async()=>{await Api.updateAppointmentStatus(id,status);});
+    if(!ok)return;
+    closeModal();toast(status==='confirmed'?'Atendimento confirmado.':status==='cancelled'?'Atendimento cancelado.':'Ausência registrada.');
+    await refreshAdminAfterWrite('agenda');
+  }
+  function parseMoney(text){
+    const clean=String(text||'').trim().replace(/^R\$\s*/,'').replace(/\./g,'').replace(',','.');
+    return /^\d+(\.\d{1,2})?$/.test(clean)&&Number(clean)>0?clean:'';
+  }
+  /** Completion and receipt are two server operations on separate sheets: the first one's result is never hidden by the second's failure. */
+  async function submitComplete(form,mode){
+    if(proBusy||!modalIs('complete'))return;
+    const m=state.modal,apt=ProUI.findAppt(state,m.id);if(!apt)return;
+    const fd=new FormData(form),draft={amount:String(fd.get('amount')||'').trim(),method:String(fd.get('method')||''),date:String(fd.get('date')||'')};
+    m.draft=draft;
+    const needsCompletion=apt.status!=='completed',skipPayment=mode==='none',pending=mode==='pending';
+    let amount='';
+    if(!skipPayment&&!pending){
+      amount=parseMoney(draft.amount);
+      if(!amount){showSheetError('Informe um valor recebido maior que zero.');return;}
+      const loyaltyError=window.AgendaPE?window.AgendaPE.checkAmount(m,amount,false):'';
+      if(loyaltyError){showSheetError(loyaltyError);return;}
+      if(!draft.method){showSheetError('Escolha a forma de pagamento.');return;}
+      if(!draft.date||draft.date>(state.dashboard?.date||BOOT.today||'9999')){showSheetError('A data do recebimento não pode estar no futuro.');return;}
+    }
+    proBusy=true;const token=Api.getToken();
+    const buttons=[...form.querySelectorAll('button')];buttons.forEach(b=>{b.disabled=true;});
+    showSheetError('');
+    let completed=!needsCompletion;
+    try{
+      if(needsCompletion){
+        await Api.updateAppointmentStatus(apt.appointment_id,'completed');
+        completed=true;Object.assign(apt,{status:'completed',needs_result:false,can_mark_no_show:false});
+      }
+      if(window.AgendaPE&&m.loy&&m.loy.selected)await window.AgendaPE.redeemSelected(m);   // benefício de fidelidade: depois de concluir e antes do recebimento (idempotente)
+      if(!skipPayment)await Api.recordPayment({appointment_id:apt.appointment_id,state:pending?'pending':'paid',amount,method:draft.method,date:draft.date});
+      if(token!==Api.getToken())return;
+      closeModal();
+      toast(skipPayment?'Atendimento concluído. Recebimento não registrado.':pending?'Recebimento marcado como pendente.':'Atendimento concluído e recebimento registrado.');
+      await refreshAdminAfterWrite('agenda');
+    }catch(err){
+      if(err.code==='UNAUTHORIZED'||!Api.getToken()){closeModal();adminSessionExpired();return;}
+      if(completed&&needsCompletion){
+        // Real state: completed on the server, receipt missing. Only the second step can be retried.
+        invalidateAdmin(['agenda','overview','review','history','analytics']);
+        patchSheet({partial:true,busy:false,error:err.message||'Não foi possível registrar o recebimento.'});
+        refreshAdminAfterWrite('agenda');
+      }else{buttons.forEach(b=>{b.disabled=false;});showSheetError(err.message||'Não foi possível concluir. Tente novamente.');}
+    }finally{proBusy=false;}
+  }
+
+  /* ---- Serviços ---- */
+  function readServiceForm(form){
+    const audience=[...form.querySelectorAll('[name="service-audience"]:checked')].map(i=>i.value);
+    return {
+      name:form.querySelector('[name="service-name"]').value.trim(),
+      price:form.querySelector('[name="service-price"]').value.trim(),
+      duration:form.querySelector('[name="service-duration"]').value,
+      enabled:form.querySelector('[name="service-enabled"]').checked,
+      category:form.querySelector('[name="service-category"]').value.trim(),
+      audience:audience.includes('all')?['all']:audience
+    };
+  }
+  async function submitService(form){
+    if(!modalIs('service'))return;
+    const draft=readServiceForm(form),id=form.dataset.id,duration=Number(draft.duration);
+    state.modal.draft=draft;
+    if(draft.name.length<2){showSheetError('Informe o nome do serviço.');return;}
+    if(!Number.isInteger(duration)||duration<10||duration>240){showSheetError('A duração deve ficar entre 10 e 240 minutos.');return;}
+    const payload={name:draft.name,price:draft.price,duration,enabled:draft.enabled,audience:draft.audience,category_name:draft.category};
+    if(id){payload.id=id;payload.expected_updated_at=form.dataset.revision||'';}
+    let list=null;
+    const ok=await proMutate(form.querySelector('button[type=submit]'),'Salvando…',async()=>{list=await Api.saveService(payload);});
+    if(!ok)return;
+    if(Array.isArray(list))setConfigPart({services:list});
+    closeModal();toast(id?'Serviço atualizado.':'Serviço criado.');
+    await refreshAdminAfterWrite('services');
+  }
+  async function moveService(btn){
+    if(!modalIs('service')||proBusy)return;
+    const form=document.getElementById('form-pro-service'),id=state.modal.id;
+    if(form)state.modal.draft=readServiceForm(form);
+    let list=null;
+    const ok=await proMutate(btn,'Movendo…',async()=>{list=await Api.moveService(id,btn.dataset.dir);});
+    if(!ok||!Array.isArray(list))return;
+    setConfigPart({services:list});invalidatePublic();patchSheet({error:''});renderAdminBody();
+  }
+  async function archiveService(btn){
+    const m=state.modal,svc=(state.scheduleConfig.services||[]).find(x=>x.id===m.id);
+    let list=null;
+    const ok=await proMutate(btn,'Arquivando…',async()=>{list=await Api.archiveService(m.id,svc?svc.updated_at:undefined);});
+    if(!ok)return;
+    if(Array.isArray(list))setConfigPart({services:list});
+    closeModal();toast('Serviço arquivado.');await refreshAdminAfterWrite('services');
+  }
+
+  /* ---- Horários, bloqueios e regras ---- */
+  function applyHours(rows){if(Array.isArray(rows))setConfigPart({businessHours:rows});}
+  async function toggleDay(input){
+    const weekday=Number(input.dataset.proDayToggle);
+    if(proBusy){input.checked=!input.checked;return;}
+    proBusy=true;const token=Api.getToken();let saved=false;
+    try{
+      applyHours(await Api.saveBusinessDays([{weekday,enabled:input.checked}]));saved=true;
+      if(token!==Api.getToken())return;
+      toast(input.checked?'Dia aberto.':'Dia fechado.');
+    }catch(err){
+      if(err.code==='UNAUTHORIZED'||!Api.getToken()){adminSessionExpired();return;}
+      input.checked=!input.checked;toast(err.message||'Não foi possível salvar o horário.');
+    }finally{proBusy=false;}
+    if(saved)await refreshAdminAfterWrite('hours');
+  }
+  function readDayForm(form){
+    const f=name=>form.querySelector('[name="'+name+'"]');
+    return {weekday:Number(form.dataset.weekday),enabled:f('enabled').checked,start_time:f('start_time').value,end_time:f('end_time').value,
+      break_start:f('break_start').value,break_end:f('break_end').value,appointment_duration:f('appointment_duration').value,buffer_minutes:f('buffer_minutes').value};
+  }
+  async function submitDay(form){
+    if(!modalIs('day'))return;
+    const day=readDayForm(form);state.modal.draft=Object.assign({},day);
+    if(day.enabled&&(!day.start_time||!day.end_time)){showSheetError('Informe a abertura e o encerramento.');return;}
+    if(!!day.break_start!==!!day.break_end){showSheetError('Preencha o início e o fim do intervalo, ou deixe os dois vazios.');return;}
+    let rows=null;
+    const ok=await proMutate(form.querySelector('button[type=submit]'),'Salvando…',async()=>{rows=await Api.saveBusinessDays([day]);});
+    if(!ok)return;
+    applyHours(rows);closeModal();toast('Horário salvo.');await refreshAdminAfterWrite('hours');
+  }
+  async function submitCopy(form){
+    if(!modalIs('copy'))return;
+    const m=state.modal,byDay={};
+    (state.scheduleConfig.businessHours||[]).forEach(r=>{byDay[Number(r.weekday)]=r;});
+    const src=byDay[m.source];if(!src||!m.targets.length)return;
+    const days=m.targets.map(weekday=>({weekday,enabled:String(src.enabled)==='true',start_time:src.start_time,end_time:src.end_time,break_start:src.break_start||'',break_end:src.break_end||''}));
+    let rows=null;
+    const ok=await proMutate(form.querySelector('button[type=submit]'),'Aplicando…',async()=>{rows=await Api.saveBusinessDays(days);});
+    if(!ok)return;
+    applyHours(rows);closeModal();toast('Horário aplicado a '+days.length+(days.length===1?' dia.':' dias.'));await refreshAdminAfterWrite('hours');
+  }
+  async function submitBlock(form){
+    if(!modalIs('block'))return;
+    const fd=new FormData(form),type=String(fd.get('type')||'closed_day');
+    const draft={type,date:String(fd.get('date')||''),start_time:String(fd.get('start_time')||''),end_time:String(fd.get('end_time')||''),reason:String(fd.get('reason')||'').trim()};
+    state.modal.draft=draft;
+    if(!draft.date){showSheetError('Informe a data.');return;}
+    if(type!=='closed_day'&&(!draft.start_time||!draft.end_time)){showSheetError('Informe o início e o fim.');return;}
+    const payload={date:draft.date,type,description:draft.reason,start_time:type==='closed_day'?'':draft.start_time,end_time:type==='closed_day'?'':draft.end_time};
+    let list=null;
+    const ok=await proMutate(form.querySelector('button[type=submit]'),'Salvando…',async()=>{list=await Api.addException(payload);});
+    if(!ok)return;
+    if(Array.isArray(list))setConfigPart({exceptions:list});
+    closeModal();toast('Bloqueio adicionado.');await refreshAdminAfterWrite('blocks');
+  }
+  async function deleteBlock(btn){
+    let list=null;const id=btn.dataset.id;
+    const ok=await proMutate(btn,'Removendo…',async()=>{list=await Api.deleteException(id);});
+    if(!ok)return;
+    if(Array.isArray(list))setConfigPart({exceptions:list});
+    closeModal();toast('Bloqueio removido.');await refreshAdminAfterWrite('blocks');
+  }
+
+  /* ---- Comunicados do superadmin ---- */
+  const newAnn=()=>({filter:'all',items:[],page:0,totalPages:1,unreadCount:0,total:0,loading:false,error:'',seq:0});
+  async function loadAnnouncements(reset){
+    const ann=state.ann,seq=++ann.seq,token=Api.getToken();
+    if(reset){ann.items=[];ann.page=0;ann.totalPages=1;}
+    ann.loading=true;ann.error='';
+    if(state.adminTab==='announcements')renderAdminBody();
+    try{
+      const data=await Api.getProfessionalAnnouncements({filter:ann.filter,page:ann.page+1});
+      if(seq!==ann.seq||token!==Api.getToken()||state.ann!==ann)return;
+      ann.items=reset?data.items:ann.items.concat(data.items);
+      ann.page=data.page;ann.totalPages=data.totalPages;ann.unreadCount=data.unreadCount;ann.total=data.total;
+      if(state.announcements){state.announcements.unreadCount=data.unreadCount;state.announcements.total=data.total;}
+    }catch(err){
+      if(seq!==ann.seq||token!==Api.getToken())return;
+      if(err.code==='UNAUTHORIZED'||!Api.getToken()){adminSessionExpired();return;}
+      ann.error=err.message||'Não foi possível carregar os comunicados.';
+    }finally{
+      if(seq===ann.seq){ann.loading=false;if(state.view==='admin'){if(state.adminTab==='announcements')renderAdminBody();renderAdminChrome();}}
+    }
+  }
+  function applyAnnouncementRead(id,result){
+    const unread=Number(result&&result.unreadCount);
+    const summary=state.announcements;
+    if(summary){if(Number.isFinite(unread))summary.unreadCount=unread;if(summary.featured&&summary.featured.id===id)summary.featured.read=true;}
+    state.ann.items.forEach(item=>{if(item.id===id)item.read=true;});
+    if(Number.isFinite(unread))state.ann.unreadCount=unread;
+    invalidateAdmin(['overview']);
+    renderAdminChrome();
+  }
+  async function markAnnouncementRead(detail){
+    if(!detail||!detail.data||detail.data.read)return;
+    const token=Api.getToken();
+    try{
+      const result=await Api.markAnnouncementRead(detail.id);
+      if(state.annDetail!==detail||token!==Api.getToken())return;
+      detail.data.read=true;detail.readError=false;applyAnnouncementRead(detail.id,result);
+      if(state.adminTab==='announcement')renderAdminBody();
+    }catch(err){
+      if(token!==Api.getToken())return;
+      if(err.code==='UNAUTHORIZED'){adminSessionExpired();return;}
+      if(state.annDetail===detail){detail.readError=true;if(state.adminTab==='announcement')renderAdminBody();}
+    }
+  }
+  async function openAnnouncement(id,from){
+    if(from)state.annFrom=from;
+    const token=Api.getToken(),detail=state.annDetail={id,data:null,loading:true,error:'',readError:false};
+    await navigateAdmin('announcement');
+    try{
+      const data=await Api.getProfessionalAnnouncement(id);
+      if(state.annDetail!==detail||token!==Api.getToken())return;
+      detail.data=data;detail.loading=false;
+      if(state.adminTab==='announcement')renderAdminBody();
+      requestAnimationFrame(()=>{markAnnouncementRead(detail);});
+    }catch(err){
+      if(state.annDetail!==detail||token!==Api.getToken())return;
+      if(err.code==='UNAUTHORIZED'){adminSessionExpired();return;}
+      detail.loading=false;detail.error=err.message||'Não foi possível abrir o comunicado.';
+      if(state.adminTab==='announcement')renderAdminBody();
+    }
+  }
+
+  async function handleProAction(action,btn){
+    if(action.startsWith('pe-')){const pe=window.AgendaPE;return pe?pe.handle(action,btn):undefined;}
+    const ui=state.agendaUi;
+    switch(action){
+      case 'admin-back':return navigateAdmin(ProUI.parentOf(state.adminTab,state)||'overview');
+      case 'home-appt':state.agenda={date:btn.dataset.date,appointments:[],plan:null};state.pendingAppt=btn.dataset.id;return navigateAdmin('agenda',{keepPending:true});
+      case 'select-day':ui.month=false;return loadAgendaDate(btn.dataset.date);
+      case 'agenda-week':return loadAgendaDate(shiftDate(state.agenda.date,Number(btn.dataset.delta)||0));
+      case 'agenda-month-toggle':ui.month=!ui.month;ui.monthKey=state.agenda.date.slice(0,7);return rerenderAdminBody();
+      case 'agenda-month-nav':{const d=new Date(ui.monthKey+'-01T12:00:00Z');d.setUTCMonth(d.getUTCMonth()+(Number(btn.dataset.delta)||0));ui.monthKey=d.toISOString().slice(0,7);return rerenderAdminBody();}
+      case 'agenda-filter':ui.filter=btn.dataset.filter||'all';return rerenderAdminBody();
+      case 'agenda-more-filters':ui.moreFilters=!ui.moreFilters;if(!ui.moreFilters&&['cancelled','no_show'].includes(ui.filter))ui.filter='all';return rerenderAdminBody();
+      case 'appt-open':return openProSheet('appt',{id:btn.dataset.id});
+      case 'appt-back':return patchSheet({kind:'appt',confirm:'',error:'',partial:false});
+      case 'appt-ask':return patchSheet({confirm:btn.dataset.status,error:''});
+      case 'appt-do':return doApptStatus(btn.dataset.status,btn);
+      case 'appt-complete':patchSheet({kind:'complete',error:'',draft:null});return peComplete();
+      case 'appt-pay':patchSheet({kind:'complete',error:'',draft:null,partial:false});return peComplete();
+      case 'complete-no-payment':return submitComplete(btn.closest('form'),'none');
+      case 'pro-pay-pending':return submitComplete(btn.closest('form'),'pending');
+      case 'reviews-more':return loadMoreReviews();
+      case 'reviews-filter':return setReviewsView({filter:btn.dataset.filter});
+      case 'review-toggle':return toggleReviewScores(btn);
+      case 'history-filter':state.historyFilter=btn.dataset.filter||'all';state.historyPage=1;return loadAdminTab('history',false);
+      case 'history-page':state.historyPage=Math.max(1,Number(btn.dataset.page)||1);return Api.withButtonLoading(btn,'…',()=>loadAdminTab('history',false));
+      case 'svc-new':return openProSheet('service',{id:''});
+      case 'svc-open':return openProSheet('service',{id:btn.dataset.id});
+      case 'svc-filter':ui.svcFilter=btn.dataset.filter||'all';return rerenderAdminBody();
+      case 'svc-move':return moveService(btn);
+      case 'svc-archive-ask':{const form=document.getElementById('form-pro-service');return patchSheet({confirmArchive:true,draft:form?readServiceForm(form):null,error:''});}
+      case 'svc-back':return patchSheet({confirmArchive:false,error:''});
+      case 'svc-archive-do':return archiveService(btn);
+      case 'day-open':return openProSheet('day',{weekday:Number(btn.dataset.weekday)});
+      case 'hours-copy':{
+        const open=(state.scheduleConfig.businessHours||[]).find(r=>String(r.enabled)==='true');
+        const source=btn.dataset.weekday!==undefined?Number(btn.dataset.weekday):open?Number(open.weekday):1;
+        return modalIs()?patchSheet({kind:'copy',source,targets:[],error:''}):openProSheet('copy',{source,targets:[]});
+      }
+      case 'block-new':return openProSheet('block',{});
+      case 'block-del-ask':return openProSheet('confirm',{title:'Remover bloqueio?',text:'O período volta a ficar disponível para novos agendamentos.',action:'block-del-do',id:btn.dataset.id,confirmLabel:'Sim, remover'});
+      case 'block-del-do':return deleteBlock(btn);
+      case 'ann-list':state.annFrom=btn.dataset.from||state.annFrom;state.ann.filter='all';await navigateAdmin('announcements');return;
+      case 'ann-open':return openAnnouncement(btn.dataset.id,btn.dataset.from);
+      case 'ann-filter':state.ann.filter=btn.dataset.filter==='unread'?'unread':'all';return loadAnnouncements(true);
+      case 'ann-more':return loadAnnouncements(false);
+      case 'ann-read-retry':return markAnnouncementRead(state.annDetail);
+      case 'sub-history':return loadSubHistory(false);
+      case 'sub-history-more':return loadSubHistory(true);
+      case 'sub-pix-copy':{
+        const pix=state.commercial&&state.commercial.payment&&state.commercial.payment.pix,key=pix&&pix.key;if(!key)return;
+        const note=document.getElementById('sub-copy-note');
+        if(await copyToClipboard(key)){toast('Chave Pix copiada.');if(note)note.textContent='Chave Pix copiada.';}
+        else{
+          const el=document.getElementById('sub-pix-key');
+          if(el){const r=document.createRange();r.selectNodeContents(el);const sel=window.getSelection();sel.removeAllRanges();sel.addRange(r);}
+          toast('Não foi possível copiar automaticamente. Selecionamos a chave: copie manualmente.');if(note)note.textContent='Não foi possível copiar automaticamente. A chave está selecionada: copie manualmente.';
+        }
+        return;
+      }
+      case 'copy-public-link':{
+        const url=state.user&&AgendaLinks.profile(state.user.slug,state.user.public_url);if(!url)return;
+        try{await navigator.clipboard.writeText(url);toast('Link copiado.');}
+        catch(_){
+          let field=document.getElementById('share-fallback');
+          if(!field){btn.closest('.pro-card')?.insertAdjacentHTML('beforeend','<input id="share-fallback" class="input" readonly aria-label="Link público" value="'+UI.esc(url)+'">');field=document.getElementById('share-fallback');}
+          if(field){field.focus();field.select();}toast('Copie o link no campo exibido.');
+        }
+        return;
+      }
+      case 'tv-rotate-do':return tvRotate(btn,false,modalIs('confirm'));
+      case 'tv-rotate-ask':return openProSheet('confirm',{title:'Gerar novo link?',text:'O link atual deixa de funcionar: qualquer TV já conectada perde o acesso na próxima sincronização e precisará abrir o novo link.',action:'tv-rotate-do',confirmLabel:'Gerar novo link'});
+      case 'tv-revoke-ask':return openProSheet('confirm',{title:'Revogar acesso da TV?',text:'Nenhuma TV conseguirá mais exibir a sua agenda até você gerar um novo link. Os dados exibidos nas TVs são apagados na próxima sincronização.',action:'tv-revoke-do',confirmLabel:'Sim, revogar'});
+      case 'tv-revoke-do':return tvRevokeDo(btn);
+      case 'tv-open':{
+        if(!tvLink)return;
+        const w=window.open(tvLink,'_blank','noopener,noreferrer');if(!w)toast('O navegador bloqueou a abertura. Use “Copiar link”.');return;
+      }
+      case 'tv-open-here':{ // sem credencial na URL: só funciona em aparelho que já foi autorizado antes (a TV guarda a chave dela)
+        const pub=state.user&&AgendaLinks.profile(state.user.slug,state.user.public_url);if(!/^https?:\/\//.test(pub||''))return;
+        const w=window.open(window.AgendaTransport.mode==='http'?AgendaLinks.tv('',state.user.slug):pub+'&page=tv','_blank','noopener,noreferrer');if(!w)toast('O navegador bloqueou a abertura.');return;
+      }
+      case 'tv-copy':{
+        if(!tvLink)return;
+        try{await navigator.clipboard.writeText(tvLink);toast('Link copiado. Cole-o no navegador da TV.');}
+        catch(_){tvLinkField=true;tvPaint();const field=document.getElementById('tv-link-field');if(field){field.focus();field.select();}toast('Copie o link no campo exibido.');}
+        return;
+      }
+      case 'tv-reload':tvSettings=null;tvDraft=null;return mountTvSettings();
+      case 'tv-preview':if(tvCfg())openProSheet('tvpreview',{});return;
+      case 'tv-preview-next':tvPreviewIdx++;tvPreviewRender();return;
+      case 'tv-preview-fs':{const f=document.querySelector('.tv-preview-frame');if(f&&(f.requestFullscreen||f.webkitRequestFullscreen)){try{(f.requestFullscreen||f.webkitRequestFullscreen).call(f);}catch(_){}}return;}
+      case 'analytics-period':{
+        const nextPeriod=btn.dataset.period||'month';
+        const form=btn.closest('#form-analytics-filters');
+        if(form){
+          const inp=form.querySelector('#analytics-period');if(inp)inp.value=nextPeriod;
+          form.querySelectorAll('[data-action="analytics-period"]').forEach(p=>{
+            const active=p.dataset.period===nextPeriod;
+            p.classList.toggle('active',active);
+            p.setAttribute('aria-pressed',String(active));
+          });
+          const customDates=form.querySelector('#analytics-dates');
+          if(customDates)customDates.classList.toggle('hidden',nextPeriod!=='custom');
+          if(nextPeriod!=='custom'){
+            if(JSON.stringify({period:nextPeriod})!==JSON.stringify(state.analyticsFilters)){
+              analyticsGeneration++;state.analyticsAiSummary='';state.analyticsBusy=false;
+            }
+            savedViews.delete('analytics');
+            state.analyticsFilters={period:nextPeriod};
+            await loadAdminTab('analytics',false);
+          }
+        }
+        return;
+      }
+      case 'admin-tab':{
+        if(state.adminTab==='profile'&&btn.dataset.tab==='profile'&&document.getElementById('form-profile'))return;
+        await navigateAdmin(btn.getAttribute('data-tab')||'overview',{filter:btn.dataset.filter});
+        return;
+      }
+      case 'activation-focus':return focusActivation(btn.dataset.step||'');
+      case 'retry-commercial': await Api.withButtonLoading(btn,'Tentando…',()=>refreshCommercialStatus(true));return;
+      case 'retry-admin': await Api.withButtonLoading(btn,'Tentando…',()=>loadAdminTab(state.adminTab,false));return;
+      case 'tv-save':return saveTvSettings(btn);
+      case 'tv-msg-new':if(tvCfg()&&tvCfg().messages.length>=6){toast('Cadastre no máximo 6 mensagens.');return;}return openProSheet('tvmsg',{index:-1,draft:{title:'',content:'',kind:'promo',priority:2,starts_on:'',ends_on:'',active:true}});
+      case 'tv-msg-edit':{const i=Number(btn.dataset.index),cur=tvCfg()&&tvCfg().messages[i];if(!cur)return;return openProSheet('tvmsg',{index:i,draft:Object.assign({},cur)});}
+      case 'tv-msg-menu':return openProSheet('tvmsg-menu',{index:Number(btn.dataset.index)});
+      case 'tv-msg-toggle':{const i=Number(btn.dataset.index);closeModal();tvEditMessages(list=>{if(list[i])list[i].active=list[i].active===false;});return;}
+      case 'tv-msg-remove-ask':return openProSheet('confirm',{title:'Remover mensagem?',text:'A mensagem sai da lista. Para ela deixar a TV, salve as configurações depois.',action:'tv-msg-remove-do',id:btn.dataset.index,confirmLabel:'Sim, remover'});
+      case 'tv-msg-remove-do':{const i=Number(btn.dataset.id);closeModal();tvEditMessages(list=>{list.splice(i,1);});return;}
+      case 'copy-invite': if(state.inviteCode) {try {await navigator.clipboard.writeText(state.inviteCode);toast('Código copiado.');}catch(_) {toast('Copie o código no campo acima.');}}return;
+
+      case 'analytics-recommend': await askAnalytics(btn);return;
+    }
+  }
+
+  async function saveRulesForm(form) {
+    if(serviceBusy)return;
+    const button=form.querySelector('button[type=submit],button:not([type])'),token=Api.getToken();serviceBusy=true;
+    return Api.withButtonLoading(button,'Salvando…',async()=>{
+      try {
+        await Api.saveRules(Object.fromEntries(new FormData(form).entries()));
+        if(token!==Api.getToken())return;
+        toast('Regras salvas.');adminDirty=false;await refreshAdminAfterWrite('rules');
+      } catch(err) {
+        if(err.code==='UNAUTHORIZED'||!Api.getToken()){adminSessionExpired();return;}
+        toast(err.message||'Não foi possível salvar as regras.');
+      } finally {serviceBusy=false;}
+    });
+  }
+
+  async function handleSaveProfile(form) {
+    const token=Api.getToken(),pm=ProfileGuard.mod(),res=pm?await pm.save(form):null;
+    if(!res){if(!Api.getToken()&&token)adminSessionExpired();return;}
+    if(token!==Api.getToken())return;
+    state.user=res;adminDirty=false;invalidateAdmin(['overview','team','profile']);invalidatePublic();core.resetCatalogAge();
+    refreshCommercialStatus();
+    toast('Perfil salvo.');
+    if(state.view==='admin'){renderAdminChrome();if(state.adminTab==='profile')renderAdminBody();}
+  }
+
+
+  /* Pontes pequenas para o núcleo mexer em estado que pertence ao painel. */
+  const markAdminDirty=()=>{adminDirty=true;}, bumpAdminNav=()=>{adminNav++;}, payBusy=()=>paymentBusy, unmountAdminView=()=>{mountedTab=null;},
+    tvPreviewReset=()=>{tvPreviewView=null;}, tvPreviewFit=()=>{if(tvPreviewView)setTimeout(()=>tvPreviewView&&tvPreviewView.view.fit(),120);};
+
+    return {applyAnalyticsFilters, bumpAdminNav, handleProAction, handleSaveProfile, handleTeam, invalidateAdmin, invalidateBookings, loadAdmin, loadAdminTab, loadAgendaDate, loadAnnouncements, markAdminDirty, mountAdminView, payBusy, refreshAdminAfterWrite, refreshCommercialStatus, rememberAdminView, renderAdminBody, renderAdminChrome, renderAdminStatusSlot, saveRulesForm, setReviewsView, submitBlock, submitComplete, submitCopy, submitDay, submitService, submitTvMessage, toggleDay, tvMountPreview, tvPreviewFit, tvPreviewReset, tvReadForm, unmountAdminView};
+  };
+})();
+</script>

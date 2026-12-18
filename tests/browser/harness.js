@@ -26,9 +26,10 @@ function browserPath() {
 }
 /** Returns a human readable reason when browser tests cannot run, or '' when they can. */
 function unavailableReason() {
-  if (!loadPlaywright()) return 'playwright-core não instalado (npm install)';
-  if (!browserPath()) return 'nenhum Chrome/Edge/Chromium encontrado (defina BROWSER_PATH)';
-  return '';
+  const reason = !loadPlaywright() ? 'playwright-core não instalado (npm ci)' : !browserPath() ? 'nenhum Chrome/Edge/Chromium encontrado (defina BROWSER_PATH)' : '';
+  // Na automação (GitHub Actions) EXIGIR_NAVEGADOR=1: sem navegador a execução FALHA em vez de pular os testes em silêncio.
+  if (reason && process.env.EXIGIR_NAVEGADOR === '1') throw new Error('EXIGIR_NAVEGADOR=1 mas os testes de navegador não podem rodar: ' + reason);
+  return reason;
 }
 
 function render(template, variables = {}) {
@@ -72,7 +73,7 @@ function acquireBrowser() {
   clearTimeout(idleTimer);
   if (!sharedBrowser) {
     const {chromium} = loadPlaywright();
-    const launching = chromium.launch({executablePath: browserPath(), headless: true});
+    const launching = chromium.launch({executablePath: browserPath(), headless: true, args: process.env.BROWSER_NO_SANDBOX === '1' ? ['--no-sandbox'] : []});
     sharedBrowser = launching;
     launching.catch(() => { if (sharedBrowser === launching) sharedBrowser = null; });
   }
@@ -107,16 +108,13 @@ async function open(options) {
   });
   await page.addInitScript(RPC_STUB);
   if (options.init) await page.addInitScript(options.init);
-  // A introdução animada cobre a tela por alguns segundos: os testes a tratam como já vista, salvo `intro: true`.
   const sessionSeed = Object.assign({}, options.session || {});
   const localSeed = Object.assign({}, options.local || {});
   await page.addInitScript(({session, local, theme}) => {
     try { for (const [key, value] of Object.entries(session || {})) sessionStorage.setItem(key, value); } catch (_) { /* armazenamento bloqueado de propósito */ }
     try { for (const [key, value] of Object.entries(local || {})) localStorage.setItem(key, value); if (theme) localStorage.setItem('agenda_corte_theme', theme); } catch (_) {}
   }, {session: sessionSeed, local: localSeed, theme: options.theme});
-  // A introdução cobre o app a cada carga (comportamento do produto). Os testes a ocultam por CSS, salvo `intro: true`; ela continua rodando por baixo.
-  const html0 = render(options.template, options.variables);
-  const html = options.intro ? html0 : html0.replace('<head>', '<head><style id="__test_hide_intro">#app-intro{display:none!important}</style>');
+  const html = render(options.template, options.variables);
   await page.route(ORIGIN + '/**', route => route.fulfill({status: 200, contentType: 'text/html; charset=utf-8', body: html}));
   try {
     await page.goto(ORIGIN + '/' + (options.hash || ''));

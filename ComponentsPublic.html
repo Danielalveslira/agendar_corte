@@ -1,0 +1,97 @@
+<script>
+/**
+ * ComponentsPublic.html — perfil público do profissional (detalhes e página de avaliações).
+ * Módulo de interface sob demanda do cliente: registra suas funções em UI (UI.register) e usa só o que Components.html exporta.
+ * PWA: pacote "public" baixado quando a tela aparece (AgendaLazy). Apps Script (legado): já vem na página.
+ */
+(function () {
+  'use strict';
+  const { esc, icon, plural, renderAvatar, safeHttps, sheetHead } = UI;
+
+    /* ---------- Perfil público compacto e página pública de avaliações ---------- */
+    const REVIEW_LABELS = { technical: 'Qualidade do corte', expectation: 'Resultado esperado', service: 'Atendimento', environment: 'Ambiente', hygiene: 'Higiene', punctuality: 'Pontualidade', value: 'Custo-benefício' };
+    const MONTHS_PT = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+    function fmtScore(v) { const n = Number(v); return v == null || v === '' || !Number.isFinite(n) ? '—' : n.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }); }
+    function reviewDay(iso) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || '')); if (!m || Number(m[2]) < 1 || Number(m[2]) > 12) return '';
+      return Number(m[3]) + ' de ' + MONTHS_PT[Number(m[2]) - 1] + (Number(m[1]) !== new Date().getFullYear() ? ' de ' + m[1] : '');
+    }
+    function starMeter(avg) {
+      const n = Number(avg), ok = avg != null && avg !== '' && Number.isFinite(n), pct = ok ? Math.max(0, Math.min(100, n / 5 * 100)) : 0;
+      return '<span class="cx-starmeter" role="img" aria-label="' + (ok ? 'Nota ' + esc(fmtScore(n)) + ' de 5 estrelas' : 'Sem nota') + '" style="--pct:' + pct.toFixed(1) + '%"></span>';
+    }
+    function meter(avg) { const n = Number(avg); return '<span class="cx-bar" aria-hidden="true"><i style="width:' + (Number.isFinite(n) && avg != null ? Math.max(0, Math.min(100, n / 5 * 100)).toFixed(1) : 0) + '%"></i></span>'; }
+    function readMore(id, text, limit, cls) {
+      const t = String(text || ''), long = t.length > limit || (t.match(/\n/g) || []).length >= 3;
+      return '<p class="cx-clamp ' + (cls || '') + '" id="' + esc(id) + '"' + (long ? ' data-clamped="true"' : '') + '>' + esc(t) + '</p>' +
+        (long ? '<button type="button" class="cx-link cx-more" data-action="toggle-more" data-target="' + esc(id) + '" aria-expanded="false" aria-controls="' + esc(id) + '">Ler mais</button>' : '');
+    }
+    function renderProDetailsSheet(s) {
+      const pro = (s.schedule && s.schedule.professional) || {}, rep = pro.reputation;
+      const count = Math.max(0, Math.trunc(Number(rep && rep.count) || 0));
+      let html = sheetHead('sheet-title', 'Perfil profissional') + '<div class="cx-bpro cx-prof-id">' + renderAvatar(pro, 'cx-avatar') + '<div><strong>' + esc(pro.name || 'Profissional') + '</strong>' + (pro.specialty ? '<span>' + esc(pro.specialty) + '</span>' : '') + '</div></div>';
+      if (pro.bio) html += readMore('pro-bio', pro.bio, 140, 'cx-prof-bio');
+      html += '<section class="cx-repcard" aria-labelledby="rep-h"><h3 id="rep-h" class="cx-h3">Reputação</h3>';
+      if (count && rep && rep.average != null) html += '<div class="cx-rep-main"><strong class="cx-rep-num">' + esc(fmtScore(rep.average)) + '</strong>' + starMeter(rep.average) + '</div>' +
+        '<p class="cx-note">' + count + ' ' + plural(count, 'avaliação verificada', 'avaliações verificadas') + '</p>' +
+        '<button type="button" class="cx-link cx-rep-link" data-action="open-pro-reviews">Ver todas as avaliações <span aria-hidden="true">›</span></button>';
+      else html += '<p class="cx-note">Este profissional ainda não recebeu avaliações.</p>';
+      html += '</section>';
+      const address = String(pro.address || '').trim(), maps = safeHttps(pro.maps_url);
+      if (address || maps) {
+        html += '<section class="cx-loc" aria-labelledby="loc-h"><h3 id="loc-h" class="cx-h3">Localização</h3>' + (address ? '<p class="cx-note">' + icon('pin', 16) + ' ' + esc(address) + '</p>' : '') +
+          (maps ? '<a class="cx-link cx-loc-link" href="' + esc(maps) + '" target="_blank" rel="noopener noreferrer">Como chegar<span class="sr-only"> (abre em nova aba)</span></a>' : '') + '</section>';
+      }
+      return html + '<div class="cx-sheet-actions"><button type="button" class="btn" data-action="close-modal">Agendar atendimento</button></div>';
+    }
+    function pubCommentCards(items) {
+      return (items || []).map(c => {
+        const id = String(c.id || ''), day = reviewDay(c.date);
+        return '<article class="cx-pr-card" data-review="' + esc(id) + '"><header class="cx-pr-cardhead"><div><strong>Cliente verificado</strong>' + (day ? '<span class="cx-pr-date">' + esc(day) + '</span>' : '') + '</div>' +
+          '<div class="cx-pr-score">' + starMeter(c.average) + '<span>' + esc(fmtScore(c.average)) + '</span></div>' +
+          '<div class="cx-menu"><button type="button" class="cx-iconbtn cx-menu-btn" data-action="pr-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="prm-' + esc(id) + '" aria-label="Mais opções do comentário"><span aria-hidden="true">⋮</span></button>' +
+          '<div class="cx-menu-pop" id="prm-' + esc(id) + '" role="menu" hidden><button type="button" role="menuitem" class="cx-menuitem" data-action="report-review" data-id="' + esc(id) + '">Denunciar</button></div></div></header>' +
+          readMore('prt-' + id, c.text, 220, 'cx-pr-text') + '</article>';
+      }).join('');
+    }
+    function pubFooter(pr) {
+      if (pr.moreError) return '<p class="cx-error" role="alert">' + esc(pr.moreError) + '</p><button type="button" class="btn btn-outline cx-pr-more" data-action="pro-reviews-more">Tentar novamente</button>';
+      if (pr.hasMore) return '<button type="button" class="btn btn-outline cx-pr-more" data-action="pro-reviews-more"' + (pr.loadingMore ? ' disabled aria-busy="true"' : '') + '>' + (pr.loadingMore ? 'Carregando…' : 'Carregar mais') + '</button>';
+      return (pr.items || []).length ? '<p class="cx-note cx-pr-end">Todos os comentários disponíveis foram exibidos.</p>' : '';
+    }
+    function pubEmptyComments(d) {
+      return '<p class="cx-note cx-pr-empty">' + (d.state === 'no_public_comments' ? 'Este profissional possui avaliações verificadas, mas ainda não há comentários públicos disponíveis.' : 'Este profissional ainda não recebeu avaliações.') + '</p>';
+    }
+    function renderProReviewsPage(s) {
+      const pr = s.pubReviews || {}, d = pr.data, pro = (s.schedule && s.schedule.professional) || {};
+      let html = '<div class="cx-pr"><div class="cx-pr-bar"><button type="button" class="cx-link cx-pr-back" data-action="pro-reviews-back"><span aria-hidden="true">‹</span> Voltar ao perfil</button>' +
+        '<button type="button" class="cx-iconbtn" data-action="close-modal" aria-label="Fechar">' + icon('close', 20) + '</button></div>' +
+        '<h2 id="sheet-title" class="cx-pr-title" tabindex="-1">Avaliações</h2><p class="cx-note cx-pr-sub">' + esc((d && d.professional && d.professional.name) || pro.name || '') + '</p>';
+      if (!d) {
+        html += pr.error ? '<p class="cx-error" role="alert">' + esc(pr.error) + '</p><button type="button" class="btn btn-outline" data-action="pro-reviews-retry">Tentar novamente</button>' :
+          '<p class="cx-note" role="status" aria-busy="true">Carregando avaliações…</p>';
+        return html + '</div>';
+      }
+      const sum = d.summary || {}, count = Math.max(0, Math.trunc(Number(sum.count) || 0));
+      if (!count) return html + pubEmptyComments(d) + '</div>';
+      const dist = sum.distribution || {}, top = Math.max(1, ...[1, 2, 3, 4, 5].map(n => Number(dist[n]) || 0));
+      html += '<div class="cx-pr-grid"><section class="cx-pr-sum" aria-labelledby="pr-sum-h"><h3 id="pr-sum-h" class="sr-only">Resumo da reputação</h3>' +
+        '<div class="cx-pr-big"><strong class="cx-rep-num">' + esc(fmtScore(sum.average)) + '</strong>' + starMeter(sum.average) + '<span class="cx-note">' + count + ' ' + plural(count, 'avaliação verificada', 'avaliações verificadas') + '</span></div>' +
+        '<h3 class="cx-h3">Distribuição das notas</h3><ul class="cx-dist">' + [5, 4, 3, 2, 1].map(n => {
+          const c = Number(dist[n]) || 0;
+          return '<li><span class="cx-dist-n">' + n + ' <span aria-hidden="true">★</span><span class="sr-only">' + plural(n, 'estrela', 'estrelas') + '</span></span><span class="cx-bar" aria-hidden="true"><i style="width:' + (c / top * 100).toFixed(1) + '%"></i></span><span class="cx-dist-c">' + c + '<span class="sr-only"> ' + plural(c, 'avaliação', 'avaliações') + '</span></span></li>';
+        }).join('') + '</ul><p class="cx-note cx-fine">Cada avaliação entra na faixa da sua média arredondada.</p>' +
+        '<h3 class="cx-h3">Desempenho por categoria</h3><ul class="cx-cats">' + Object.keys(REVIEW_LABELS).map(k => {
+          const c = (sum.categories || {})[k] || {};
+          return '<li><span class="cx-cat-name">' + esc(REVIEW_LABELS[k]) + '</span><span class="cx-cat-val">' + (c.average == null ? '—' : esc(fmtScore(c.average))) + '<span class="sr-only"> de 5</span></span>' + meter(c.average) + '</li>';
+        }).join('') + '</ul></section>';
+      const cm = d.comments || {};
+      html += '<section class="cx-pr-com" aria-labelledby="pr-com-h"><div class="cx-pr-comhead"><h3 id="pr-com-h" class="cx-h3">Comentários públicos</h3>' +
+        '<label class="cx-sort"><span>Ordenar</span><select id="pr-sort" data-pr-sort>' + [['recent', 'Recentes'], ['high', 'Maior nota'], ['low', 'Menor nota']].map(o => '<option value="' + o[0] + '"' + (pr.sort === o[0] ? ' selected' : '') + '>' + o[1] + '</option>').join('') + '</select></label></div>' +
+        '<div id="pr-list" aria-live="polite" aria-busy="' + (pr.loading ? 'true' : 'false') + '">' + ((pr.items || []).length ? pubCommentCards(pr.items) : (pr.loading ? '' : pubEmptyComments(d))) + '</div><div id="pr-foot">' + pubFooter(pr) + '</div></section></div>';
+      return html + '</div>';
+    }
+
+  UI.register('public', { renderProDetailsSheet, pubCommentCards, pubFooter, pubEmptyComments, renderProReviewsPage });
+})();
+</script>

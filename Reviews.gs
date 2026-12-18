@@ -87,9 +87,25 @@ const Reviews = (()=>{
     const review=DB.readByKey('REVIEWS','appointment_id',appointmentId),professional=DB.readByKey('USERS','user_id',appointment.user_id);
     return card(appointment,review&&review.client_user_id===user.user_id?review:null,professional);
   }
+  /** Segmentos da tela de moderação: a regra é por exceção — o comentário com consentimento já nasce público; aqui só se vê o que exige atenção. */
+  const SEGMENTS=['all','published','private','flagged','hidden','invalid'];
+  const REVIEW_SORTS={newest:(a,b)=>String(b.created_at).localeCompare(String(a.created_at))||String(a.id).localeCompare(String(b.id)),
+    oldest:(a,b)=>String(a.created_at).localeCompare(String(b.created_at))||String(a.id).localeCompare(String(b.id)),
+    lowest:(a,b)=>(Reputation.reviewAverage(a)??6)-(Reputation.reviewAverage(b)??6)||String(b.created_at).localeCompare(String(a.created_at))||String(a.id).localeCompare(String(b.id)),
+    highest:(a,b)=>(Reputation.reviewAverage(b)??-1)-(Reputation.reviewAverage(a)??-1)||String(b.created_at).localeCompare(String(a.created_at))||String(a.id).localeCompare(String(b.id))};
+  const inSegment_=(row,segment,validRow)=>{
+    const v=visibility(row);
+    if(segment==='published')return validRow&&v==='public';
+    if(segment==='private')return row.review_status==='active'&&(v==='private'||v==='pending');
+    if(segment==='flagged')return v==='reported';
+    if(segment==='hidden')return v==='removed';
+    if(segment==='invalid')return !validRow;
+    return true;};
   function adminList(filters){
     const f=filters&&typeof filters==='object'&&!Array.isArray(filters)?filters:{};
-    const size=20,page=Math.max(1,Math.min(100000,Math.floor(Number(f.page)||1)));
+    const size=Number(f.limit)===50?50:20,page=Math.max(1,Math.min(100000,Math.floor(Number(f.page)||1)));
+    const segment=SEGMENTS.includes(f.segment)?f.segment:'all';
+    const sortKey=Object.prototype.hasOwnProperty.call(REVIEW_SORTS,f.sort)?f.sort:'newest';
     const start=f.start?Validation.validateDateStr(f.start,'Início'):'';
     const end=f.end?Validation.validateDateStr(f.end,'Fim'):'';
     if(start&&end&&end<start)Utils.throwError('Período inválido.','INVALID_DATE');
@@ -101,25 +117,30 @@ const Reviews = (()=>{
     const appointments=new Map(DB.readColumns('APPOINTMENTS',[
       'appointment_id','service_name','appointment_date','status','client_user_id','user_id'])
       .map(appointment=>[appointment.appointment_id,appointment]));
-    const all=DB.readAll('REVIEWS'),valid=all.filter(row=>{
-      const appointment=appointments.get(row.appointment_id);
-      return row.review_status==='active'&&appointment?.status==='completed'&&
-        appointment.client_user_id===row.client_user_id&&appointment.user_id===row.user_id;
-    });
+    const all=DB.readAll('REVIEWS');
+    const isValid=row=>{const appointment=appointments.get(row.appointment_id);
+      return row.review_status==='active'&&appointment?.status==='completed'&&appointment.client_user_id===row.client_user_id&&appointment.user_id===row.user_id;};
+    const valid=all.filter(isValid);
     const averages=valid.map(row=>Reputation.reviewAverage(row)).filter(value=>value!==null);
+    const counts={all:all.length,published:0,private:0,flagged:0,hidden:0,invalid:0};
+    all.forEach(row=>{const ok=isValid(row);SEGMENTS.slice(1).forEach(key=>{if(inSegment_(row,key,ok))counts[key]++;});});
     const summary={average:averages.length?Math.round(averages.reduce((a,b)=>a+b,0)/averages.length*10)/10:null,
-      count:valid.length,pending_comments:all.filter(row=>row.comment&&row.comment_status==='private'&&row.comment_public_opt_in==='true').length,
-      reported:all.filter(row=>row.comment_status==='reported').length,
+      count:valid.length,rated:averages.length,
+      awaiting_reconciliation:all.filter(row=>row.comment&&row.comment_status==='private'&&row.comment_public_opt_in==='true').length,
+      pending_comments:all.filter(row=>row.comment&&row.comment_status==='private'&&row.comment_public_opt_in==='true').length,
+      reported:counts.flagged,exceptions:counts.flagged,
+      with_comment:all.filter(row=>!!row.comment).length,
       positive_percent:averages.length?Math.round(averages.filter(value=>value>=4).length/averages.length*1000)/10:null};
     const rows=all.filter(row=>(!f.user_id||row.user_id===f.user_id)&&
       (!name||String(users.get(row.user_id)?.name||'').toLocaleLowerCase('pt-BR').includes(name))&&
+      inSegment_(row,segment,isValid(row))&&
       (!f.comment_status||row.comment_status===f.comment_status)&&(!f.review_status||row.review_status===f.review_status)&&
       (!start||row.created_at.slice(0,10)>=start)&&(!end||row.created_at.slice(0,10)<=end)&&
       (!['yes','true'].includes(String(f.has_comment))||!!row.comment)&&
       (!['no','false'].includes(String(f.has_comment))||!row.comment)&&
       (!f.category||Number(row[f.category])>=1&&Number(row[f.category])<=5)&&
       (stars===null||Math.round(Reputation.reviewAverage(row)||0)===stars))
-      .sort((a,b)=>b.created_at.localeCompare(a.created_at));
+      .sort(REVIEW_SORTS[sortKey]);
     const frequencies=new Map();rows.forEach(row=>{const key=row.user_id+'|'+row.client_user_id;
       frequencies.set(key,(frequencies.get(key)||0)+1);});
     const items=rows.slice((page-1)*size,page*size).map(row=>{
@@ -130,9 +151,25 @@ const Reviews = (()=>{
         average:Reputation.reviewAverage(row),
         scores:scoresOf_(row),comment:text_(row.comment),
         comment_status:row.comment_status,review_status:row.review_status,
-        comment_public_opt_in:row.comment_public_opt_in==='true',visibility:visibility(row),created_at:row.created_at,
+        comment_public_opt_in:row.comment_public_opt_in==='true',visibility:visibility(row),created_at:row.created_at,valid:isValid(row),
         risk_note:(frequencies.get(row.user_id+'|'+row.client_user_id)||0)>3?'Avaliações frequentes da mesma conta; verificar contexto.':''};});
-    return {items,summary,page,pages:Math.max(1,Math.ceil(rows.length/size)),total:rows.length};
+    const result={items,summary,counts,segment,sort:sortKey,limit:size,page,pages:Math.max(1,Math.ceil(rows.length/size)),total:rows.length};
+    if(f.analytics===true)result.analytics=analytics_(valid,all,users);
+    return result;
+  }
+  /** Reputação com denominadores explícitos: nada é "percentual" sem dizer sobre quantas avaliações. Profissionais só entram com 3 avaliações ou mais. */
+  function analytics_(valid,all,users){
+    const rated=valid.filter(row=>Reputation.reviewAverage(row)!==null);
+    const distribution={1:0,2:0,3:0,4:0,5:0};rated.forEach(row=>{distribution[Math.min(5,Math.max(1,Math.round(Reputation.reviewAverage(row))))]++;});
+    const categories=FIELDS.map(field=>{const values=valid.map(row=>score_(row[field])).filter(value=>value!==null);
+      return {field,count:values.length,average:values.length?Math.round(values.reduce((a,b)=>a+b,0)/values.length*10)/10:null};});
+    const vis=key=>all.filter(row=>visibility(row)===key).length;
+    const byPro=new Map();rated.forEach(row=>{const entry=byPro.get(row.user_id)||{user_id:row.user_id,count:0,sum:0};entry.count++;entry.sum+=Reputation.reviewAverage(row);byPro.set(row.user_id,entry);});
+    const ranking=[...byPro.values()].filter(entry=>entry.count>=3).map(entry=>({user_id:entry.user_id,name:users.get(entry.user_id)?.name||'Conta removida',count:entry.count,average:Math.round(entry.sum/entry.count*10)/10}))
+      .sort((a,b)=>b.average-a.average||b.count-a.count||String(a.user_id).localeCompare(String(b.user_id)));
+    return {denominators:{all:all.length,valid:valid.length,rated:rated.length},distribution,categories,
+      comments:{with_comment:all.filter(row=>!!row.comment).length,public:vis('public'),private:vis('private')+vis('pending'),flagged:vis('reported'),hidden:vis('removed')},
+      best:ranking.slice(0,5),attention:ranking.slice(-5).reverse().filter(entry=>entry.average<4),minimum_reviews:3};
   }
   function history(id){return DB.readAll('REVIEW_CHANGES').filter(row=>row.review_id===id)
     .sort((a,b)=>b.created_at.localeCompare(a.created_at)).slice(0,50);}
@@ -158,14 +195,86 @@ const Reviews = (()=>{
         if(appointment.status!=='completed')Utils.throwError('Somente atendimentos concluídos podem ser avaliados.','INVALID_STATUS');
         const now=Utils.nowIso();
         const row={id:Utils.generateId('rev'),appointment_id:appointment.appointment_id,user_id:appointment.user_id,
-          client_user_id:user.user_id,...proposed,comment,comment_status:'private',review_status:'active',created_at:now,updated_at:now,
+          client_user_id:user.user_id,...proposed,comment,comment_status:optIn==='true'?'public':'private',review_status:'active',created_at:now,updated_at:now,
           comment_public_opt_in:optIn};
+        // Política: comentário com consentimento público explícito é publicado já na gravação (sem aprovação do superadmin); sem consentimento fica privado.
+        // O estado vem do servidor, nunca do navegador. Reputation.invalidate renova reputação, catálogo e análises (versão da plataforma).
         DB.appendRows('REVIEWS',[row]);SpreadsheetApp.flush();Reputation.invalidate(professionalId);
         stored=safe(row,appointment);
       }
     }finally{lock.releaseLock();}
     let reputation=null;try{reputation=Reputation.summary(professionalId);}catch(_){console.warn(JSON.stringify({event:'review_reputation_refresh_failed'}));}
     return {review:stored,professional_id:professionalId,reputation,replayed};
+  }
+  /* ---------- Reconciliação de comentários antigos (estavam "aguardando aprovação") ----------
+   * Antes da política de publicação automática, um comentário com consentimento público era gravado como privado e esperava o superadmin.
+   * Esses registros continuam privados até esta reconciliação, que NÃO roda sozinha: só por chamada explícita, em lotes, com dry-run por padrão.
+   * Elegível: avaliação ativa de atendimento concluído do próprio par cliente/profissional, comentário não vazio, consentimento vigente,
+   * comment_status 'private' e NENHUM registro em REVIEW_CHANGES (qualquer moderação, denúncia ou retirada torna o histórico ambíguo: não republica).
+   * Idempotente (id do registro de mudança = 'rvc_reconcile_'+id da avaliação) e auditável (REVIEW_CHANGES + AdminAudit). */
+  function reconcileClassify_(review,appointment,changed){
+    if(!review.comment)return 'sem_comentario';
+    if(review.comment_public_opt_in!=='true')return 'sem_consentimento';
+    if(review.review_status!=='active')return 'avaliacao_invalida';
+    if(!appointment||appointment.status!=='completed'||appointment.client_user_id!==review.client_user_id||appointment.user_id!==review.user_id)return 'atendimento_invalido';
+    if(review.comment_status==='public')return 'ja_publicada';
+    if(review.comment_status==='hidden')return 'ocultada_pela_moderacao';
+    if(review.comment_status==='reported')return 'denunciada';
+    if(review.comment_status!=='private')return 'estado_desconhecido';
+    if(changed.has(review.id))return 'historico_ambiguo';
+    return 'elegivel';
+  }
+  function reconcileLegacy(options){
+    const o=options&&typeof options==='object'?options:{},apply=o.apply===true,limit=Math.max(1,Math.min(200,Math.floor(Number(o.limit)||50)));
+    const appointments=new Map(DB.readColumns('APPOINTMENTS',['appointment_id','user_id','client_user_id','status']).map(a=>[a.appointment_id,a]));
+    const changed=new Set(DB.readColumns('REVIEW_CHANGES',['review_id']).map(r=>r.review_id));
+    const excluded={},eligible=[];
+    DB.readAll('REVIEWS').forEach(review=>{
+      const kind=reconcileClassify_(review,appointments.get(review.appointment_id),changed);
+      if(kind==='elegivel')eligible.push(review);else excluded[kind]=(excluded[kind]||0)+1;
+    });
+    const report={dry_run:!apply,eligible:eligible.length,excluded,batch:0,applied:0,remaining:eligible.length};
+    if(!apply)return report;
+    const actor=String(o.actor_id||'system'),lock=LockService.getScriptLock();if(!lock.tryLock(10000))Utils.throwError('Sistema ocupado.','BUSY');
+    try{
+      const touched=new Set(),changedNow=new Set(DB.readColumns('REVIEW_CHANGES',['review_id']).map(r=>r.review_id));
+      eligible.slice(0,limit).forEach(candidate=>{
+        const review=DB.readByKey('REVIEWS','id',candidate.id);   // reconfere sob o bloqueio: nada posterior pode ser sobrescrito
+        if(!review||reconcileClassify_(review,appointments.get(review.appointment_id),changedNow)!=='elegivel')return;
+        const id='rvc_reconcile_'+review.id,before={comment_status:review.comment_status},after={comment_status:'public'};
+        if(!DB.readByKey('REVIEW_CHANGES','id',id)){DB.appendRows('REVIEW_CHANGES',[{id,review_id:review.id,actor_id:actor,action:'reconcile_public',
+          before_json:JSON.stringify(before),after_json:JSON.stringify(after),reason:'Reconciliação: comentário antigo com consentimento público vigente.',created_at:Utils.nowIso()}]);}
+        DB.updateRowByKey('REVIEWS','id',review.id,{...after,updated_at:Utils.nowIso()});SpreadsheetApp.flush();
+        touched.add(review.user_id);report.applied++;
+      });
+      touched.forEach(userId=>Reputation.invalidate(userId));
+      if(report.applied)AdminAudit.record('review_reconcile_public',actor,'',{eligible:report.eligible},{applied:report.applied},'Reconciliação de comentários antigos','success','reconcile_'+Utils.nowIso());
+    }finally{lock.releaseLock();}
+    report.batch=Math.min(limit,eligible.length);report.remaining=Math.max(0,eligible.length-report.applied);
+    return report;
+  }
+  /** Desfaz a reconciliação só onde nada mudou depois: o comentário precisa continuar 'public' e a reconciliação ser o último registro dele. */
+  function rollbackReconciliation(options){
+    const o=options&&typeof options==='object'?options:{},apply=o.apply===true,actor=String(o.actor_id||'system');
+    const byReview=new Map();
+    DB.readAll('REVIEW_CHANGES').forEach(row=>{(byReview.get(row.review_id)||byReview.set(row.review_id,[]).get(row.review_id)).push(row);});
+    const result={dry_run:!apply,revertable:0,skipped_changed_later:0,reverted:0};
+    const lock=LockService.getScriptLock();if(apply&&!lock.tryLock(10000))Utils.throwError('Sistema ocupado.','BUSY');
+    try{
+      byReview.forEach((rows,reviewId)=>{
+        const mine=rows.find(r=>r.action==='reconcile_public');if(!mine)return;
+        const review=DB.readByKey('REVIEWS','id',reviewId);
+        const later=rows.some(r=>r.action!=='reconcile_public'&&String(r.created_at)>=String(mine.created_at)&&r.action!=='rollback_reconcile');
+        if(!review||review.comment_status!=='public'||later||rows.some(r=>r.action==='rollback_reconcile')){result.skipped_changed_later++;return;}
+        result.revertable++;
+        if(!apply)return;
+        DB.updateRowByKey('REVIEWS','id',reviewId,{comment_status:'private',updated_at:Utils.nowIso()});SpreadsheetApp.flush();
+        DB.appendRows('REVIEW_CHANGES',[{id:'rvc_rollback_'+reviewId,review_id:reviewId,actor_id:actor,action:'rollback_reconcile',
+          before_json:JSON.stringify({comment_status:'public'}),after_json:JSON.stringify({comment_status:'private'}),reason:'Reversão da reconciliação.',created_at:Utils.nowIso()}]);
+        SpreadsheetApp.flush();Reputation.invalidate(review.user_id);result.reverted++;
+      });
+    }finally{if(apply)lock.releaseLock();}
+    return result;
   }
   function moderationPatch_(action){return action==='publish_comment'?{comment_status:'public'}:
     action==='hide_comment'?{comment_status:'hidden'}:action==='invalidate'?{review_status:'invalid'}:{review_status:'active'};}
@@ -363,5 +472,5 @@ const Reviews = (()=>{
       filters:{all:all.length,public:all.filter(r=>isPublic(r.visibility)).length,private:all.filter(r=>r.visibility==='private').length}},
       items,filter:mode,sort:order,page:current,total:rows.length,has_more:current*size<rows.length};
   }
-  return {overview,summaryForUser,mine,detail,save,moderate,reconcilePending_,adminList,history,report,forProfessional,publicPage,withdrawPublic,visibility,FIELDS};
+  return {overview,summaryForUser,mine,detail,save,moderate,reconcilePending_,reconcileLegacy,rollbackReconciliation,adminList,history,report,forProfessional,publicPage,withdrawPublic,visibility,FIELDS};
 })();

@@ -1,11 +1,11 @@
-// Publicação DEFINITIVA do Worker `agenda-de-cortes` (plano gratuito, workers.dev). Nada é publicado sem confirmação explícita.
+// Publicação DEFINITIVA do Worker `agendar-corte` (plano gratuito, workers.dev). Nada é publicado sem confirmação explícita.
 //   npm run deploy:verificar      só confere configuração e arquivo de segredos (não chama a Cloudflare, não publica)
 //   npm run deploy:producao       roda os testes, gera o build e publica UMA versão completa (código + arquivos + segredos juntos)
 //
 // Por que `wrangler deploy --secrets-file` e NÃO `wrangler secret put`: `secret put` cria e implanta IMEDIATAMENTE uma versão nova a cada
 // segredo (três versões intermediárias no ar). Com --secrets-file o código, os arquivos estáticos e os três segredos entram na MESMA versão.
 //
-// Travas: (1) wrangler.jsonc com name correto e account_id da sua conta; (2) CONFIRMO_DEPLOY=agenda-de-cortes@<8 primeiros do account_id>;
+// Travas: (1) wrangler.jsonc com name correto e account_id da sua conta; (2) CONFIRMO_DEPLOY=agendar-corte@<8 primeiros do account_id>;
 // (3) arquivo de segredos fora do projeto, com os 3 valores no formato esperado; (4) testes e build sem falhas.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';

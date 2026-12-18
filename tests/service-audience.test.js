@@ -164,12 +164,12 @@ test('the cheapest ordering compares real prices and leaves unknown prices last'
 test('schema, cache version and UI carry the audience field end to end', () => {
   assert.match(source('Database.gs'), /SERVICES: \[[^\]]*'category_id', 'audience'\]/);
   assert.match(source('Cache.gs'), /dbInit: function \(\) \{ return 'db_init_v2[3-9]'/);
-  const components = source('ProPanel.html'), scripts = source('Scripts.html');
+  const components = source('ProPanel.html'), scripts = source('ProController.html'), core = source('Scripts.html');
   assert.match(components, /name="service-audience"/);
   assert.match(components, /Público atendido/);
   assert.match(components, /sem público atendido/);
   assert.match(scripts, /audience:audience\.includes\('all'\)\?\['all'\]:audience/);
-  assert.match(scripts, /name==='service-audience'/);
+  assert.match(core, /name==='service-audience'/);   // o tratamento do campo fica no núcleo (listener de change)
   assert.match(source('AiTools.gs'), /audience:\{type:'string',enum:\['male','female','kids'\]\}/);
 });
 

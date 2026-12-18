@@ -152,7 +152,10 @@ const ApiGateway = (() => {
     return ContentService.createTextOutput(JSON.stringify(handle(raw))).setMimeType(ContentService.MimeType.JSON);
   }
 
-  return { handle: handle, respond: respond, canonical: canonical, sign: sign, environment: environment, PROTOCOL: PROTOCOL, VERSION: VERSION, WINDOW_MS: WINDOW_MS };
+  /** Há chave de assinatura válida configurada: o Apps Script está servindo a PWA (Worker) como gateway. */
+  function configured() { return keys_().length > 0; }
+
+  return { handle: handle, respond: respond, configured: configured, canonical: canonical, sign: sign, environment: environment, PROTOCOL: PROTOCOL, VERSION: VERSION, WINDOW_MS: WINDOW_MS };
 })();
 
 /** Ponto de entrada HTTP POST do Web App. Só o gateway assinado responde aqui: não existe outro uso de POST. */

@@ -3,7 +3,7 @@
 const SuperadminUI = (() => {
   const root = document.getElementById('superadmin-app');
   const groups = [
-    ['Gestão', [['overview','Visão geral','◫'],['approvals','Aprovações','✓'],['accounts','Contas','♙'],['announcements','Comunicados','✉']]],
+    ['Gestão', [['overview','Visão geral','◫'],['approvals','Aprovações','✓'],['accounts','Usuários','♙'],['announcements','Comunicados','✉']]],
     ['Comercial', [['finance','Financeiro','▤'],['advertising','Publicidade','◎']]],
     ['Inteligência', [['reviews','Avaliações','★'],['insights','Insights','▥']]],
     ['Sistema', [['settings','Configurações','⚙'],['audit','Auditoria','≡']]]
@@ -13,12 +13,12 @@ const SuperadminUI = (() => {
   function httpMode(){return !!(window.AgendaTransport&&window.AgendaTransport.mode==='http');}   // PWA: tokens em cookie HttpOnly; aqui só marcadores públicos
   const state = {
     token:httpMode()?window.AgendaTransport.marker():readSession(sessionKeys.token),admin:httpMode()?window.AgendaTransport.adminMarker():readSession(sessionKeys.admin),tab:'overview',navOpen:false,
-    sessionEpoch:0,readRevision:0,requests:new Map(),generations:new Map(),cache:new Map(),dirty:new Set(),
-    views:{overview:{},approvals:{page:1,queue:'pending'},accounts:{page:1,query:'',role:'',state:'',city:'',account_status:'',approval_status:'',financial_status:''},
+    scroll:{},lastScroll:0,sessionEpoch:0,readRevision:0,requests:new Map(),generations:new Map(),cache:new Map(),dirty:new Set(),
+    views:{overview:{},approvals:{page:1,queue:'pending',query:'',sort:'newest',limit:20},accounts:{page:1,limit:20,sort:'newest',segment:'',queue_counts:false,query:'',role:'',state:'',city:'',account_status:'',approval_status:'',financial_status:'',start:'',end:''},
       finance:{page:1,product_type:'',start:'',end:'',query:'',method:'',kind:''},
-      reviews:{page:1,query:'',stars:'',category:'',comment_status:'',review_status:'',start:'',end:'',has_comment:''},
+      reviews:{page:1,limit:20,sort:'newest',segment:'',mode:'table',analytics:false,query:'',stars:'',category:'',comment_status:'',review_status:'',start:'',end:'',has_comment:''},
       advertising:{page:1,status:'',query:'',subtab:'campaigns',planEditor:null,campaignDraft:{}},
-      insights:{start:'',end:'',chat:[],busy:false},settings:{},
+      insights:{start:'',end:'',chat:[],busy:false},settings:{},engagement:{sub:'',overview:null,diag:null,error:'',days:30},
       notifications:{sub:'',overview:null,history:null,issues:null,error:'',pages:{history:1,issues:1},filters:{history:{type:'',status:'',start:'',end:''},issues:{type:'',start:'',end:''}},
         preview:{type:'confirmed',data:null},test:{type:'confirmed',message:'',ok:false}},audit:{page:1,start:'',end:'',action:'',result:'',query:''},
       announcements:{page:1,filter:'all',editor:null,detail:null,confirm:null}},
@@ -40,7 +40,7 @@ const SuperadminUI = (() => {
     not_required:'Isento / Gratuito',not_applicable:'Não aplicável',
     payment_pending:'Pagamento pendente',approval_pending:'Aprovação pendente',scheduled:'Agendada',
     ended:'Encerrado',invalid_dates:'Vigência inconsistente',cancelled:'Cancelada',reversed:'Estornado',private:'Privado',public:'Publicado',
-    reported:'Sinalizado',invalid:'Inválida',client:'Cliente',professional:'Profissional',
+    reported:'Sinalizado',invalid:'Inválida',client:'Cliente',professional:'Profissional',superadmin:'Superadmin',
     trial:'Período gratuito',promotion:'Oferta de lançamento',reserved:'Reservada',detail:'Visualizar detalhes',
     receipt:'Recebimento',reversal:'Estorno',subscription:'Assinatura',advertising:'Publicidade',
     pix:'Pix',cash:'Dinheiro',transfer:'Transferência',card:'Cartão',other:'Outro',
@@ -125,7 +125,7 @@ const SuperadminUI = (() => {
   function invalidateSession(message){
     closeFloatingMenu();
     state.sessionEpoch++;state.token='';state.admin='';state.cache.clear();state.requests.clear();state.dirty.clear();
-    state.generations.clear();state.detail=null;state.views.insights.chat=[];state.views.advertising.planEditor=null;
+    state.generations.clear();state.detail=null;if(modules().people)modules().people.reset();state.views.insights.chat=[];state.views.advertising.planEditor=null;Object.assign(state.views.engagement,{sub:'',overview:null,diag:null,error:''});
     Object.assign(state.views.announcements,{editor:null,detail:null,confirm:null});
     document.querySelectorAll('dialog.sa-dialog').forEach(dialog=>{dialog.close();dialog.remove();});
     writeSession(sessionKeys.token,'');writeSession(sessionKeys.admin,'');
@@ -163,7 +163,7 @@ const SuperadminUI = (() => {
     apiAdminActivateAdvertising:'Ativar o módulo de publicidade',apiAdminRunMaintenance:'Executar consolidação manual',
     apiAdminSaveAiConfig:'Salvar limites da inteligência artificial',apiAdminSaveAnnouncement:'Salvar rascunho de comunicado',
     apiAdminPublishAnnouncement:'Publicar comunicado',apiAdminCloseAnnouncement:'Encerrar comunicado',
-    apiAdminNotificationsSave:'Salvar configurações de notificações por e-mail',apiAdminNotificationsReprocess:'Reprocessar notificação por e-mail',apiAdminNotificationsTest:'Enviar e-mail de teste'};
+    apiAdminEngagementSave:'Salvar configurações de lista de espera e fidelidade',apiAdminLoyaltyCorrect:'Corrigir crédito de fidelidade',apiAdminNotificationsSave:'Salvar configurações de notificações por e-mail',apiAdminNotificationsReprocess:'Reprocessar notificação por e-mail',apiAdminNotificationsTest:'Enviar e-mail de teste'};
   function knownName(id){
     if(!id)return '';
     if(state.detail?.user?.user_id===id)return state.detail.user.name||'';
@@ -238,23 +238,30 @@ const SuperadminUI = (() => {
     if(typeof node.scrollIntoView==='function')node.scrollIntoView({block:'nearest'});
     if(kind==='success'&&typeof setTimeout==='function')node._dismiss=setTimeout(()=>{if(node.textContent===message){node.hidden=true;node._dismiss=null;}},8000);
   }
-  function showLogin(message=''){
-    root.className='';root.innerHTML='<div class="sa-login"><h1>Gestão da plataforma</h1><p class="sa-muted">Acesso restrito ao superadmin.</p><section class="sa-panel"><form id="sa-login" class="sa-form">'+
-      field('email','E-mail','','email','autocomplete="username" required')+field('password','Senha','','password','autocomplete="current-password" required')+
-      field('code','Código do autenticador ou recuperação','','text','autocomplete="one-time-code" required')+
-      '<button class="sa-button" type="submit">Entrar</button></form><p id="sa-login-status" class="sa-state error" '+(message?'':'hidden')+'>'+esc(message)+'</p></section></div>';
-  }
+  // A tela de acesso vive em SuperadminLogin (carregada antes do painel); aqui só a reapresentamos quando a sessão acaba.
+  const loginUi=()=>typeof SuperadminLogin!=='undefined'?SuperadminLogin:null;
+  function showLogin(message=''){state.mounted=false;root.className='';const ui=loginUi();if(ui)ui.show(message);else root.textContent=message||'Sessão encerrada.';}
   function mount(){
-    root.className='sa-shell';root.dataset.navOpen='false';
-    root.innerHTML='<div class="sa-mobile-backdrop" data-action="close-nav"></div><aside class="sa-sidebar"><div class="sa-brand">Agenda de Cortes<small>Administração</small></div><nav aria-label="Seções administrativas">'+
+    state.mounted=true;root.className='sa-shell';root.dataset.navOpen='false';
+    try{root.dataset.collapsed=localStorage.getItem('agenda_sa_nav')==='collapsed'?'true':'false';}catch(_){root.dataset.collapsed='false';}
+    root.innerHTML='<div class="sa-mobile-backdrop" data-action="close-nav"></div><aside class="sa-sidebar"><div class="sa-brand"><span class="sa-brand-text">Agenda de Cortes<small>Administração</small></span><button type="button" class="sa-collapse" data-action="collapse-nav" aria-label="Recolher menu lateral" aria-pressed="false">«</button></div><nav aria-label="Seções administrativas">'+
       groups.map(group=>'<div class="sa-nav-group"><p class="sa-nav-group-title">'+group[0]+'</p>'+group[1].map(item=>
-        '<button class="sa-nav-item" type="button" data-tab="'+item[0]+'"><span class="sa-nav-icon" aria-hidden="true">'+item[2]+'</span>'+item[1]+'</button>').join('')+'</div>').join('')+
+        '<button class="sa-nav-item" type="button" data-tab="'+item[0]+'" title="'+item[1]+'"><span class="sa-nav-icon" aria-hidden="true">'+item[2]+'</span><span class="sa-nav-label">'+item[1]+'</span><span class="sa-nav-badge" data-badge="'+item[0]+'" hidden></span></button>').join('')+'</div>').join('')+
       '</nav></aside><div class="sa-content"><header class="sa-topbar"><div class="sa-actions">'+button('☰','toggle-nav','','secondary small sa-mobile-toggle')+
-      '<div><p class="sa-topbar-brand">Gestão da plataforma</p><h1 id="sa-title" class="sr-only"></h1></div></div><div class="sa-top-actions">'+button('Tema','theme','','secondary small')+button('Sair','logout','','secondary small')+
+      '<div><nav class="sa-crumbs sa-topbar-crumbs" aria-label="Trilha"><span>Gestão da plataforma</span><span aria-hidden="true">/</span><span id="sa-crumb-group"></span><span aria-hidden="true">/</span><strong id="sa-crumb-tab"></strong></nav><h1 id="sa-title" class="sr-only"></h1></div></div><div class="sa-top-actions">'+button('Tema','theme','','secondary small')+button('Sair','logout','','secondary small')+
       '</div></header><main id="sa-main">'+Object.keys(titles).map(tab=>'<section class="sa-section" data-section="'+tab+'" hidden><div class="sa-state sa-section-status" role="status" aria-live="polite" hidden></div><div class="sa-section-body"></div></section>').join('')+'</main></div>';
-    navigate(state.tab,false);
+    const deep=/^#\/usuarios\/([A-Za-z0-9_-]{1,100})$/.exec(location.hash||'');
+    const tabHash=/^#\/([a-z]+)$/.exec(location.hash||''),hashTab=tabHash&&(tabHash[1]==='usuarios'?'accounts':tabHash[1]);
+    if(deep){navigate('accounts',false);whenPeople(m=>m.openFromHash(deep[1]));}else navigate(hashTab&&titles[hashTab]?hashTab:state.tab,false);
+    if(state.tab!=='overview')load('overview');   // um só pedido consolidado alimenta os contadores do menu
   }
   function section(tab){return root.querySelector('[data-section="'+tab+'"]');}
+  /** Contadores do menu: saem do resumo consolidado da Visão geral (um pedido só), nunca de um pedido por contador. */
+  function updateBadges(data){
+    if(!data||!root.querySelector)return;
+    const counts={approvals:Number(data.pending_approvals||0),reviews:Number(data.pending_reviews||0),advertising:Number(data.pending_payments||0)+Number(data.pending_campaigns||0),audit:Number(data.pending_operations||0)};
+    root.querySelectorAll('[data-badge]').forEach(node=>{const n=counts[node.dataset.badge]||0;node.hidden=!n;node.textContent=n>99?'99+':String(n);if(n)node.setAttribute('aria-label',n+' pendente(s)');else node.removeAttribute('aria-label');});
+  }
   function snapshot(section){
     const active=document.activeElement;
     return [...section.querySelectorAll('form[id]')].map(form=>({id:form.id,focus:form.contains(active)?active.name:'',values:[...form.elements].filter(el=>el.name).map((el,index)=>({index,name:el.name,value:el.value,checked:el.checked,type:el.type}))}));
@@ -279,14 +286,17 @@ const SuperadminUI = (() => {
   }
   function navigate(tab,historyEntry=true){
     if(!titles[tab]||!state.token||!state.admin)return;
-    const started=performance.now();closeFloatingMenu();state.tab=tab;root.dataset.navOpen='false';
+    const started=performance.now();closeFloatingMenu();state.scroll[state.tab]=state.lastScroll||0;state.tab=tab;root.dataset.navOpen='false';   // rolagem lida do evento: ler scrollY aqui forçaria layout síncrono
+    const group=groups.find(g=>g[1].some(item=>item[0]===tab));
+    const crumbGroup=root.querySelector('#sa-crumb-group'),crumbTab=root.querySelector('#sa-crumb-tab');if(crumbGroup)crumbGroup.textContent=group?group[0]:'';if(crumbTab)crumbTab.textContent=titles[tab];
     root.querySelector('#sa-title').textContent=titles[tab];
     root.querySelectorAll('[data-section]').forEach(node=>node.hidden=node.dataset.section!==tab);
     root.querySelectorAll('[data-tab]').forEach(node=>node.dataset.tab===tab?node.setAttribute('aria-current','page'):node.removeAttribute('aria-current'));
-    if(historyEntry)try{history.pushState({superadminTab:tab},'');}catch(_){}
+    if(historyEntry)try{history.pushState({superadminTab:tab},'','#/'+(tab==='accounts'?'usuarios':tab));}catch(_){}
+    if(tab==='accounts'||tab==='reviews')ensurePeople();
     if(!section(tab).querySelector('.sa-section-body').hasChildNodes())renderSection(tab);
     load(tab);
-    requestAnimationFrame(()=>{perf.tabSwitchMs.push(Math.round(performance.now()-started));if(perf.tabSwitchMs.length>40)perf.tabSwitchMs.shift();});
+    requestAnimationFrame(()=>{{const y=state.scroll[tab]||0;if(Math.abs((state.lastScroll||0)-y)>1)window.scrollTo({top:y,behavior:'instant'});}perf.tabSwitchMs.push(Math.round(performance.now()-started));if(perf.tabSwitchMs.length>40)perf.tabSwitchMs.shift();});
   }
   function invalidate(resources){
     const map={accounts:['accounts','approvals','overview'],finance:['finance','overview','insights'],advertising:['advertising','overview','insights'],
@@ -308,17 +318,17 @@ const SuperadminUI = (() => {
     try{
       let data;
       if(tab==='overview')data=await readAdmin('apiAdminOverview');
-      else if(tab==='approvals')data=await readAdmin('apiAdminAccounts',{role:'professional',queue:view.queue||'pending',page:view.page});
+      else if(tab==='approvals')data=await readAdmin('apiAdminAccounts',{role:'professional',queue:view.queue||'pending',page:view.page,query:view.query||'',sort:view.sort||'newest',limit:Number(view.limit)===50?50:20});
       else if(tab==='accounts')data=await readAdmin('apiAdminAccounts',view);
       else if(tab==='finance')data=await readAdmin('apiAdminFinancial',view);
       else if(tab==='reviews')data=await readAdmin('apiAdminReviews',view);
       else if(tab==='advertising')data=await readAdmin('apiAdminAdvertising',view);
-      else if(tab==='insights'){const [insights,aiUsage]=await Promise.all([readAdmin('apiAdminInsights',{start:view.start,end:view.end}),readAdmin('apiAdminAiUsage',{start:view.start,end:view.end})]);data={...insights,aiUsage};}
+      else if(tab==='insights'){const [insights,aiUsage,engagement]=await Promise.all([readAdmin('apiAdminInsights',{start:view.start,end:view.end}),readAdmin('apiAdminAiUsage',{start:view.start,end:view.end}),readAdmin('apiAdminEngagementOverview',{days:30}).catch(()=>null)]);data={...insights,aiUsage,engagement};}
       else if(tab==='settings')data=await readAdmin('apiAdminSettings');
       else if(tab==='announcements')data=await readAdmin('apiAdminAnnouncements',{filter:view.filter,page:view.page});
       else data=await readAdmin('apiAdminAudit',view);
       if(epoch!==state.sessionEpoch||generation!==state.generations.get(tab))return;
-      state.cache.set(tab,{data,at:Date.now()});state.dirty.delete(tab);renderSection(tab);status(target,'');
+      state.cache.set(tab,{data,at:Date.now()});state.dirty.delete(tab);renderSection(tab);status(target,'');if(tab==='overview')updateBadges(data);
       return data;
     }catch(error){if(epoch!==state.sessionEpoch||generation!==state.generations.get(tab))return;
       if(isSessionError(error))return;
@@ -331,9 +341,11 @@ const SuperadminUI = (() => {
     const latest=monthly.find(row=>row.month===month)||{};
     const revenue=data.monthly_received_cents??((Number(latest.subscription_cents)||0)+(Number(latest.advertising_cents)||0));
     const pending=Array.isArray(data.pending_actions)?data.pending_actions:[];
+    const net=data.monthly_net_cents??revenue,refunds=Math.max(0,revenue-net);
     return heading('Visão geral','Indicadores da plataforma em '+month)+
-      '<div class="sa-stack"><div class="sa-grid">'+metric('Receita recebida no mês',money(revenue),'Recebimentos da plataforma')+
+      '<div class="sa-stack"><div class="sa-grid">'+metric('Receita líquida da plataforma no mês',money(net),'Recebimentos menos estornos')+
       metric('Profissionais pagantes',data.paying??0)+metric('Profissionais publicados',data.published??0)+
+      metric('Novos clientes no mês',latest.clients??0)+metric('Agendamentos no mês',latest.bookings??0)+
       metric('Aprovações pendentes',data.pending_approvals??0)+'</div>'+
       '<div class="sa-grid two"><section class="sa-panel"><h3>Precisam de atenção</h3><div class="sa-list">'+
       (pending.some(item=>item.count>0)?pending.filter(item=>item.count>0).map(item=>
@@ -341,7 +353,7 @@ const SuperadminUI = (() => {
       '</div></section><section class="sa-panel"><h3>Receita por produto</h3><div class="sa-grid two">'+
       metric('Assinaturas',money(data.monthly_subscription_cents??latest.subscription_cents??0))+
       metric('Publicidade',money(data.monthly_ad_cents??latest.advertising_cents??0))+
-      metric('Líquida de estornos',money(data.monthly_net_cents??revenue))+
+      metric('Recebido (bruto)',money(revenue))+metric('Estornos',money(refunds))+metric('Líquida de estornos',money(net))+
       metric('Receita acumulada',money(data.accumulated_received_cents??data.received_cents??0))+
       '</div></section></div>'+
       '<div class="sa-grid two"><section class="sa-panel"><h3>Base de usuários</h3><div class="sa-grid two">'+
@@ -406,22 +418,20 @@ const SuperadminUI = (() => {
     const data=state.detail;if(!data)return '';
     const user=data.user||{},contracts=data.contracts||[],payments=data.payments||[],history=data.history||[];
     const payState=user.payment_status||(user.financial_status==='confirmed'?'confirmed':'pending');
-    return '<section class="sa-panel sa-details" id="sa-account-detail">'+heading(user.name||'Detalhes da conta','Situação cadastral, comercial, contratos e histórico',button('Fechar','close-detail'))+
-      '<div class="sa-grid">'+
-        metric('Conta',label(user.account_status))+
-        metric('Cadastro',label(user.approval_status))+
-        metric('Pagamento',label(payState))+
-        metric('Contratação',label(user.financial_status))+
-      '</div>'+
-      '<p class="sa-subtle" style="margin-top:10px;"><strong>Publicação:</strong> '+(user.published?badge('published','good'):badge('Não publicado','warn'))+' · '+esc(publicationLabel(user.publication_reason))+
-      (Array.isArray(user.missing_requirements)&&user.missing_requirements.length?' (Pendente no perfil: '+esc(user.missing_requirements.join(', '))+')':'')+'</p>'+
+    return '<section class="sa-panel sa-details" id="sa-account-detail">'+heading(user.name||'Detalhes da conta',user.role==='professional'?'Situação cadastral, comercial, contratos e histórico':'Situação da conta e histórico',button('Fechar','close-detail'))+
+      (user.role==='professional'
+        ?'<div class="sa-grid">'+metric('Conta',label(user.account_status))+metric('Cadastro',label(user.approval_status))+metric('Pagamento',label(payState))+metric('Contratação',label(user.financial_status))+'</div>'+
+          '<p class="sa-subtle" style="margin-top:10px;"><strong>Publicação:</strong> '+(user.published?badge('published','good'):badge('Não publicado','warn'))+' · '+esc(publicationLabel(user.publication_reason))+
+          (Array.isArray(user.missing_requirements)&&user.missing_requirements.length?' (Pendente no perfil: '+esc(user.missing_requirements.join(', '))+')':'')+'</p>'
+        :'<div class="sa-grid">'+metric('Conta',label(user.account_status))+(user.is_superadmin?metric('Papel','Superadmin')+metric('Segundo fator',user.two_factor_enabled?'Ativo (TOTP)':'Não configurado'):metric('Tipo',label(user.role)))+'</div>'+
+          (user.is_superadmin?'<p class="sa-subtle" style="margin-top:10px;">Conta administrativa protegida: não pode ser bloqueada, arquivada, removida nem alterada por esta tela. Não participa de aprovação, contratação ou publicação.</p>':''))+
       (user.approval_note?'<div class="sa-state info" style="margin-top:8px;"><strong>Observação / pendência cadastral:</strong> '+esc(user.approval_note)+'</div>':'')+
       '<p class="sa-subtle">'+esc(user.email||'')+' · '+esc(user.phone||'')+' · '+esc([user.city,user.state].filter(Boolean).join(' / ')||'Localização não informada')+' · Cadastro: '+date(user.created_at)+'</p>'+
       '<div class="sa-actions" style="margin:10px 0;">'+(accountActions(user).some(a=>a!=='detail')?
         accountActions(user).filter(a=>a!=='detail').slice(0,4).map(a=>button(label(a),'account-operation','data-kind="'+esc(a)+'" data-id="'+esc(user.user_id)+'"',a==='approve'||a==='confirm_payment'||a==='renew'?'':'secondary small')).join('')+
         (accountActions(user).filter(a=>a!=='detail').length>4?menu(accountActions(user).filter(a=>a!=='detail').slice(4).map(a=>menuAction('account-operation',user.user_id,'data-kind="'+a+'"',a))):'')
         :'')+'</div>'+
-      '<div class="sa-grid two"><div><h3>Contratações</h3><div class="sa-list">'+
+      (user.role==='professional'?'<div class="sa-grid two"><div><h3>Contratações</h3><div class="sa-list">'+
       (contracts.length?contracts.map(c=>'<div class="sa-list-item"><strong>'+esc(c.plan||label(c.kind))+'</strong><p>'+badge(c.status,accountTone(c.status))+' · '+date(c.start_date)+' a '+(c.end_date?date(c.end_date):'Sem prazo final')+'</p><div class="sa-actions">'+
         (['confirmed','trial','exempt'].includes(c.status)?button('Suspender','account-operation','data-kind="suspend_contract" data-id="'+esc(user.user_id)+'" data-contract="'+esc(c.id)+'"','secondary small'):'')+
         (['confirmed','trial','exempt','suspended'].includes(c.status)?button('Encerrar','account-operation','data-kind="end_contract" data-id="'+esc(user.user_id)+'" data-contract="'+esc(c.id)+'"','secondary small'):'')+
@@ -429,7 +439,7 @@ const SuperadminUI = (() => {
       '</div></div><div><h3>Pagamentos da plataforma</h3><div class="sa-list">'+
       (payments.length?payments.map(p=>'<div class="sa-list-item"><strong>'+money(p.amount_cents)+'</strong><p>'+esc(label(p.kind))+' · '+date(p.paid_date)+' · '+esc(label(p.method))+'</p>'+
         (p.kind==='receipt'&&(p.product_type||'subscription')==='subscription'?button('Estornar','account-operation','data-kind="reverse" data-id="'+esc(user.user_id)+'" data-payment="'+esc(p.id)+'"','secondary small'):'')+'</div>').join(''):empty('Nenhum pagamento registrado.'))+
-      '</div></div></div>'+
+      '</div></div></div>':'')+
       (history.length?'<details class="sa-details"><summary>Histórico cadastral e administrativo ('+history.length+')</summary><div class="sa-list" style="margin-top:8px;">'+
         history.map(h=>'<div class="sa-list-item"><strong>'+date(h.created_at)+' · '+esc(label(h.action))+'</strong>'+(h.reason?'<p>'+esc(h.reason)+'</p>':'')+'</div>').join('')+
       '</div></details>':'')+
@@ -448,15 +458,9 @@ const SuperadminUI = (() => {
     const queueBar=approvals?'<div class="sa-segment" role="tablist" aria-label="Filas de aprovação">'+
       queueTabs.map(([key,lbl,cnt])=>'<button type="button" role="tab" data-action="approval-queue" data-queue="'+key+'" aria-selected="'+((view.queue||'pending')===key)+'">'+esc(lbl)+(cnt!=null?' ('+esc(cnt)+')':'')+'</button>').join('')+
       '</div>':'';
-    const filters=approvals?'':'<form id="sa-accounts-filter" class="sa-form-grid four">'+
-      field('query','Pesquisar',view.query,'search','placeholder="Nome, e-mail, telefone ou cidade"')+
-      select('role','Tipo',[['','Todos'],['client','Cliente'],['professional','Profissional']],view.role)+
-      select('state','Estado (UF)',ufOptions,view.state)+
-      field('city','Cidade',view.city,'search','placeholder="Ex.: Natal"')+
-      select('account_status','Conta',[['','Todas'],['active','Ativa'],['blocked','Bloqueada'],['archived','Arquivada']],view.account_status)+
-      select('approval_status','Cadastro',[['','Todos'],['pending','Pendente'],['correction_requested','Correção solicitada'],['resubmitted','Reenviado'],['approved','Aprovado'],['rejected','Reprovado'],['suspended','Suspenso']],view.approval_status)+
-      select('financial_status','Comercial',[['','Todas'],['pending','Pendente'],['confirmed','Confirmado'],['trial','Período gratuito'],['exempt','Isento'],['scheduled','Programada'],['expired','Vencido'],['suspended','Suspenso'],['expiring','Próxima do vencimento']],view.financial_status)+
-      '<div class="sa-actions"><button class="sa-button" type="submit">Aplicar filtros</button></div></form>';
+    const filters=approvals?'<form id="sa-approvals-filter" class="sa-form-grid three" role="search">'+field('query','Buscar profissional',view.query||'','search','maxlength="100" autocomplete="off" placeholder="Nome, e-mail, telefone ou cidade"')+
+      select('sort','Ordenar por',[['newest','Mais recentes'],['oldest','Mais antigos'],['name','Nome (A–Z)'],['name_desc','Nome (Z–A)']],view.sort||'newest')+
+      select('limit','Itens por página',[['20','20'],['50','50']],String(view.limit||20))+'<div class="sa-actions"><button class="sa-button" type="submit">Aplicar</button></div></form>':'';
     const rows=data?.items||[];
     const emptyMsg=approvals
       ?({pending:'Nenhum cadastro aguardando análise inicial.',payment_pending:'Nenhum profissional ativo com pagamento pendente.',correction_requested:'Nenhuma correção pendente com profissionais.',resubmitted:'Nenhum cadastro reenviado aguardando análise.'}[view.queue||'pending']||'Nenhum registro nesta fila.')
@@ -469,7 +473,7 @@ const SuperadminUI = (() => {
         '<th>Contato</th><th>Data de cadastro</th><th>Situação cadastral</th><th>Situação comercial</th><th>Ações</th></tr></thead><tbody>'+
       rows.map(user=>'<tr>'+
         '<td data-label="Profissional">'+person(user.name,[user.specialty,[user.city,user.state].filter(Boolean).join('/')].filter(Boolean).join(' · '),user.photo_url)+'</td>'+
-        (approvals?'':'<td data-label="Tipo">'+badge(user.role)+'</td>')+
+        (approvals?'':'<td data-label="Tipo">'+(user.is_superadmin?badge('superadmin','info')+(user.role==='professional'?' <small class="sa-cell-note">'+esc(label(user.role))+'</small>':''):badge(user.role))+'</td>')+
         '<td data-label="Contato"><span class="sa-contact-cell"><span>'+esc(user.email)+'</span><small class="sa-subtle">'+esc(user.phone||'')+'</small></span></td>'+
         '<td data-label="Cadastro">'+date(user.created_at)+'</td>'+
         '<td data-label="Situação cadastral">'+(user.role==='professional'
@@ -510,7 +514,7 @@ const SuperadminUI = (() => {
         '<td data-label="Referência">'+esc(row.reference||'—')+'</td></tr>').join('')+'</tbody></table></div>':empty('Nenhum lançamento neste período.'))+
       pager(data,'finance')+'</section></div>';
   }
-  const REVIEW_VISIBILITY={none:'Sem comentário',private:'Privado',pending:'Pública · aguardando moderação',public:'Publicado',reported:'Sinalizado',removed:'Removido'};
+  const REVIEW_VISIBILITY={none:'Sem comentário',private:'Privado',pending:'Público · em conferência',public:'Publicado',reported:'Sinalizado',removed:'Removido'};
   function reviewActions(row){
     const actions=['history'];
     if(row.comment&&row.comment_public_opt_in&&row.review_status==='active'&&row.comment_status!=='public')actions.push('publish_comment');
@@ -519,33 +523,7 @@ const SuperadminUI = (() => {
     if(row.review_status==='invalid')actions.push('restore');
     return actions;
   }
-  function renderReviews(data){
-    const view=state.views.reviews,summary=data?.summary||{},rows=data?.items||[];
-    const categories=[['','Todas'],['technical','Qualidade técnica'],['expectation','Expectativa'],['service','Atendimento'],
-      ['environment','Ambiente'],['hygiene','Higiene'],['punctuality','Pontualidade'],['value','Custo-benefício']];
-    return heading('Avaliações','Reputação verificada e moderação de comentários.')+
-      '<div class="sa-stack"><div class="sa-grid">'+metric('Média geral',summary.average==null?'Sem dados':'★ '+summary.average)+
-      metric('Avaliações válidas',summary.count??0)+metric('Comentários pendentes',summary.pending_comments??0)+
-      metric('Sinalizadas',summary.reported??0)+metric('Avaliações positivas',summary.positive_percent==null?'Sem dados':summary.positive_percent+'%')+'</div><section class="sa-panel"><form id="sa-review-filter" class="sa-form-grid four">'+
-      field('query','Profissional',view.query,'search','placeholder="Pesquisar por nome"')+
-      field('start','Início',view.start,'date')+field('end','Fim',view.end,'date')+
-      select('stars','Estrelas',[['','Todas'],['5','5 estrelas'],['4','4 estrelas'],['3','3 estrelas'],['2','2 estrelas'],['1','1 estrela']],view.stars)+
-      select('category','Categoria',categories,view.category)+
-      select('comment_status','Publicação',[['','Todas'],['private','Privado'],['public','Publicado'],['reported','Sinalizado'],['hidden','Oculto']],view.comment_status)+
-      select('review_status','Avaliação',[['','Todas'],['active','Válida'],['invalid','Inválida']],view.review_status)+
-      select('has_comment','Comentário',[['','Todos'],['true','Com comentário'],['false','Sem comentário']],view.has_comment)+
-      '<div class="sa-actions"><button type="submit" class="sa-button">Aplicar filtros</button></div></form>'+
-      (rows.length?'<div class="sa-list">'+rows.map(row=>'<article class="sa-list-item"><div class="sa-list-item-head"><div>'+person(row.professional_name||'Conta removida',row.service_name||'Serviço',row.professional_photo_url)+
-        '<p>'+date(row.service_date||row.created_at)+' · '+(row.average==null?'Sem média':'★ '+esc(row.average))+'</p></div>'+
-        menu(reviewActions(row).map(action=>'<button type="button" data-action="'+(action==='history'?'review-history':'review-operation')+'" data-id="'+esc(row.id)+'" data-kind="'+action+'">'+esc(action==='history'?'Histórico':label(action))+'</button>'))+
-        '</div><p>'+esc(row.comment||'Sem comentário')+'</p><div class="sa-actions">'+badge(row.review_status,accountTone(row.review_status))+
-        badge(REVIEW_VISIBILITY[row.visibility]||row.comment_status)+'<span class="sa-subtle">Consentimento do cliente: '+(row.comment_public_opt_in?'sim':'não')+'</span>'+
-        (!row.comment_public_opt_in&&row.comment?'<span class="sa-subtle">Sem autorização para publicar — a aprovação não substitui o consentimento.</span>':'')+'</div>'+
-        '<details class="sa-details"><summary>Notas por categoria</summary><div class="sa-grid three">'+
-        categories.slice(1).map(pair=>metric(pair[1],row.scores?.[pair[0]]??'—')).join('')+
-        '</div><p class="sa-subtle">Registro: '+esc(row.id)+'</p></details></article>').join('')+'</div>':empty('Nenhuma avaliação para os filtros selecionados.'))+
-      pager(data,'reviews')+'</section></div>';
-  }
+  const renderReviews=data=>peopleView('renderReviews','reviews',data);
   function campaignActions(row){
     const actions=[];
     if(row.status==='payment_pending'&&row.payment_status==='pending')actions.push('ad_confirm');
@@ -682,6 +660,7 @@ const SuperadminUI = (() => {
       '</div>'+
       '<section class="sa-panel"><h3>Evolução mensal de receita da plataforma</h3>'+
       chart(data.monthly||[],'received_cents','Receita por mês',true)+'</section>'+
+      (data.engagement?'<section class="sa-panel"><h3>Lista de espera e fidelidade</h3><p class="sa-subtle">Últimos 30 dias, independentes do período acima. '+((data.engagement.config?.waitlist?.enabled||data.engagement.config?.loyalty?.enabled)?'':'Os módulos estão desligados; os números mostram o que foi registrado antes. ')+'Em Configurações há as definições de cada indicador.</p>'+engMetrics(data.engagement)+'</section>':'')+
       '<details class="sa-panel sa-details"><summary>Indicadores secundários (operações, reputação e demografia)</summary><div class="sa-stack" style="margin-top:14px;">'+
         '<div class="sa-grid">'+
           metric('Receita da plataforma no período',money(finance.net_cents??0),'Assinaturas + Publicidade')+
@@ -725,10 +704,11 @@ const SuperadminUI = (() => {
   const NOTIF_BLOCKERS={WORKER_NOT_VERIFIED:'No editor do Apps Script, execute a função prepararNotificacoesEmail (instala o gatilho e roda o processador uma vez). Depois volte aqui.',LINK_BASE_MISSING:'Configure a URL pública de implantação (NOTIFICATIONS_BASE_URL).',ENVIRONMENT_BLOCKED:'O ambiente está bloqueado (veja o diagnóstico).'};
   const NOTIF_STATUS={pending:['Aguardando','warn'],processing:['Processando','warn'],retry_wait:['Nova tentativa','warn'],sent:['Aceito pelo provedor','good'],failed:['Falhou','bad'],uncertain:['Incerto','bad'],suppressed:['Não enviado','']};
   const NOTIF_TYPES=[['confirmed','Confirmação de agendamento','Quando o profissional confirma o horário.'],['rescheduled','Remarcação','Quando o horário do agendamento é alterado.'],
-    ['cancelled','Cancelamento','Quando o agendamento é cancelado pelo cliente ou pelo profissional.'],['review','Solicitação de avaliação','Depois que o atendimento é concluído.'],['pro_welcome','Boas-vindas ao profissional','Depois da confirmação do e-mail de uma conta profissional.'],['pro_approved','Cadastro aprovado','Quando o cadastro do profissional é aprovado.'],['promo_granted','Condição promocional concedida','Quando uma vaga da oferta de lançamento é reservada para o profissional.'],['trial_started','Período gratuito iniciado','Quando o período gratuito é concedido.'],['payment_confirmed','Pagamento de assinatura confirmado','Quando a administração confirma o pagamento da mensalidade.']];
+    ['cancelled','Cancelamento','Quando o agendamento é cancelado pelo cliente ou pelo profissional.'],['review','Solicitação de avaliação','Depois que o atendimento é concluído.'],['pro_welcome','Boas-vindas ao profissional','Depois da confirmação do e-mail de uma conta profissional.'],['pro_approved','Cadastro aprovado','Quando o cadastro do profissional é aprovado.'],['promo_granted','Condição promocional concedida','Quando uma vaga da oferta de lançamento é reservada para o profissional.'],['trial_started','Período gratuito iniciado','Quando o período gratuito é concedido.'],['payment_confirmed','Pagamento de assinatura confirmado','Quando a administração confirma o pagamento da mensalidade.'],
+    ['waitlist_slot','Vaga disponível (lista de espera)','Quando surge um horário compatível com o pedido do cliente. Não reserva o horário.'],['loyalty_reward','Recompensa de fidelidade conquistada','Quando o cliente completa o cartão de fidelidade de um profissional.']];
   const NOTIF_PREVIEW_ONLY=[['verify_email','Confirmação de e-mail (código)'],['verify_resend','Reenvio do código'],['password_reset','Recuperação de senha'],['register_exists','Cadastro com e-mail existente'],['contract_expiring','Contratação a vencer'],['contract_expired','Contratação vencida']];
   const NOTIF_PREVIEW_TYPES=NOTIF_TYPES.map(item=>[item[0],item[1]]).concat(NOTIF_PREVIEW_ONLY);
-  const NOTIF_TYPE_LABEL={appointment_confirmed:'Confirmação',appointment_rescheduled:'Remarcação',appointment_cancelled:'Cancelamento',review_requested:'Avaliação',professional_welcome:'Boas-vindas',professional_approved:'Cadastro aprovado',promotion_granted:'Promoção concedida',trial_started:'Período gratuito',subscription_payment_confirmed:'Pagamento confirmado'};
+  const NOTIF_TYPE_LABEL={appointment_confirmed:'Confirmação',appointment_rescheduled:'Remarcação',appointment_cancelled:'Cancelamento',review_requested:'Avaliação',professional_welcome:'Boas-vindas',professional_approved:'Cadastro aprovado',promotion_granted:'Promoção concedida',trial_started:'Período gratuito',subscription_payment_confirmed:'Pagamento confirmado',waitlist_slot_available:'Vaga disponível',loyalty_reward_earned:'Recompensa de fidelidade'};
   const nv=()=>state.views.notifications;
   function notifCrumbs(current){
     return '<nav class="sa-crumbs" aria-label="Trilha de navegação"><span>Superadmin</span><span aria-hidden="true">›</span><span>Configurações</span><span aria-hidden="true">›</span><strong aria-current="page">'+esc(current)+'</strong></nav>';
@@ -777,6 +757,63 @@ const SuperadminUI = (() => {
         notifRow('Consultar falhas','issues',issues?String(issues):'')+notifRow('Diagnóstico do processador','diagnostics')+notifRow('Pré-visualizar e-mails','preview')+
       '</div></section>'+
       '<p class="sa-subtle">Indicadores consultados no servidor em '+esc(dateTime(data.generated_at))+'. “Aceito pelo provedor” significa que o envio foi entregue ao serviço de e-mail; não garante a chegada à caixa de entrada.</p></div>';
+  }
+  /* ===== Lista de espera e fidelidade (Configurações → módulos globais) ===== */
+  const ENG_LIMITS=[['max_active_per_client','Listas de espera ativas por cliente'],['horizon_days','Janela máxima (dias à frente)'],['batch_per_release','Avisos por vaga liberada'],['cooldown_minutes','Intervalo entre avisos (minutos)'],['max_notices_per_request','Avisos por solicitação']];
+  const ev=()=>state.views.engagement;
+  function engCrumbs(){return notifCrumbs('Lista de espera e fidelidade');}
+  function engHead(title,subtitle,extra=''){return engCrumbs()+heading(title,subtitle,button('‹ Voltar','eng-back','aria-label="Voltar"','secondary small')+extra);}
+  function engMetrics(data){
+    const w=data?.metrics?.waitlist||{},l=data?.metrics?.loyalty||{},n=w.notices||{};
+    return '<h4>Lista de espera</h4><div class="sa-grid">'+
+      metric('Solicitações criadas',w.requests_created??0,'No período')+metric('Ativas agora',w.active??0,'Abertas e dentro da janela')+
+      metric('Atendidas',w.fulfilled??0,'Viraram agendamento')+metric('Atendidas após aviso',w.fulfilled_after_notice??0,'Agendaram depois de receber o aviso')+
+      metric('Canceladas pelo cliente',w.cancelled??0,'No período')+metric('Avisos gerados',n.generated??0,'Enviados: '+(n.sent??0)+' · Falhas: '+(n.failed??0)+' · Não enviados: '+(n.suppressed??0))+
+      metric('Vagas aguardando processamento',w.pending_releases??0,'Fila interna; deve voltar a zero em minutos')+'</div>'+
+      '<h4>Fidelidade</h4><div class="sa-grid">'+
+      metric('Programas ativos',l.programs_active??0,'De '+(l.programs_total??0)+' configurados')+metric('Créditos concedidos',l.credits??0,'Um por atendimento concluído elegível')+
+      metric('Recompensas emitidas',l.rewards_issued??0,'No período')+metric('Recompensas usadas',l.rewards_redeemed??0,'No período')+
+      metric('Recompensas disponíveis',l.rewards_available??0,'Agora, ainda válidas')+metric('Recompensas vencidas',l.rewards_expired??0,'Acumulado')+
+      metric('Desconto registrado',money(l.discount_cents_registered??0),'Soma dos descontos aplicados no período; não altera pagamentos da plataforma')+'</div>';
+  }
+  function renderEngagement(){
+    const view=ev(),data=view.overview;
+    const head=engHead('Lista de espera e fidelidade','Módulos globais, limites e indicadores',button('Atualizar','eng-refresh','','secondary small'));
+    if(!data)return head+(view.error?'<div class="sa-state error" role="alert">'+esc(view.error)+'</div><div class="sa-actions">'+button('Tentar novamente','eng-refresh','','secondary small')+'</div>':empty('Carregando…'));
+    const cfg=data.config||{waitlist:{},loyalty:{},limits:{}},diag=view.diag;
+    return head+'<div class="sa-stack">'+
+      '<section class="sa-panel"><h3>Módulos</h3><form id="sa-eng-config" class="sa-form">'+
+        notifSwitch('waitlist_enabled','Lista de espera inteligente','Desligada por padrão. O cliente pede aviso quando surgir vaga; nada é reservado automaticamente.',cfg.waitlist?.enabled===true,false)+
+        notifSwitch('loyalty_enabled','Programa de fidelidade','Desligado por padrão. Cada profissional ativa e configura o próprio programa; o desconto é aplicado no recebimento.',cfg.loyalty?.enabled===true,false)+
+        '<p class="sa-subtle">Desligar apenas esconde os recursos: solicitações, créditos e recompensas são preservados e nada é apagado. Os avisos por e-mail seguem as notificações por e-mail (tipos “Vaga disponível” e “Recompensa de fidelidade”, desligados por padrão).</p>'+
+        '<h4>Limites da lista de espera</h4><div class="sa-form-grid three">'+ENG_LIMITS.map(item=>{const spec=cfg.limits?.[item[0]]||{};return field('limit_'+item[0],item[1],cfg.waitlist?.[item[0]]??spec.def??'','number','min="'+esc(spec.min??1)+'" max="'+esc(spec.max??1000)+'" step="1" required','Entre '+(spec.min??1)+' e '+(spec.max??1000)+'.');}).join('')+'</div>'+
+        '<div><button type="submit" class="sa-button">Salvar configurações</button></div></form></section>'+
+      '<section class="sa-panel"><div class="sa-list-item-head"><h3>Indicadores</h3><div class="sa-actions">'+[7,30,90].map(days=>button(days+' dias','eng-days','data-days="'+days+'" aria-pressed="'+(view.days===days)+'"',view.days===days?'':'secondary small')).join('')+'</div></div>'+
+        '<p class="sa-subtle">Período: últimos '+esc(data.period_days)+' dias. Indicadores calculados no servidor em '+esc(dateTime(data.generated_at))+'; não incluem dados pessoais.</p>'+engMetrics(data)+
+        '<details class="sa-details"><summary>Como cada número é calculado</summary><div class="sa-subtle"><p>Solicitações criadas: pedidos de lista de espera feitos no período. Atendidas: solicitações cujo cliente agendou um horário compatível; “após aviso” exige que ao menos um aviso tenha sido gerado antes do agendamento.</p><p>Avisos: e-mails gerados pela fila de notificações para o tipo “Vaga disponível”; “enviados” significa aceito pelo provedor, sem garantia de chegada.</p><p>Créditos: um por atendimento concluído, em programa ativo e serviço participante, sem retroatividade. Desconto registrado: soma dos descontos de recompensas usadas no período, em centavos inteiros.</p></div></details></section>'+
+      '<section class="sa-panel"><h3>Diagnóstico</h3><p class="sa-subtle">Somente leitura. Não corrige nem envia nada; mostra pendências para a reconciliação automática diária.</p>'+
+        '<div class="sa-actions">'+button('Executar diagnóstico','eng-diagnose','','secondary small')+'</div>'+
+        (diag?'<div class="sa-grid">'+metric('Vagas aguardando processamento',diag.waitlist?.pending_releases??0)+metric('Solicitações ativas',diag.waitlist?.active??0)+
+          metric('Créditos pendentes de registro',diag.loyalty?.missing_credits??0,'Atendimentos concluídos sem crédito')+metric('Recompensas pendentes de emissão',diag.loyalty?.missing_rewards??0)+
+          metric('Resgates sem evento',diag.loyalty?.missing_redeem_events??0)+metric('Avisos com falha',(diag.notification_failures?.waitlist_slot??0)+(diag.notification_failures?.loyalty_reward??0),'Veja Notificações › Consultar falhas')+'</div>':'')+'</section></div>';
+  }
+  async function loadEngSub(){
+    const view=ev(),epoch=state.sessionEpoch;view.error='';
+    try{view.overview=await readAdmin('apiAdminEngagementOverview',{days:view.days});}
+    catch(error){if(epoch!==state.sessionEpoch||isSessionError(error))return;view.error=error.message;}
+    if(epoch===state.sessionEpoch&&state.tab==='settings'&&view.sub)renderSection('settings',false);
+  }
+  async function handleEngagementAction(button,action){
+    const view=ev(),host=section('settings'),rerender=()=>renderSection('settings',false);
+    if(action==='eng-open'){view.sub='home';view.error='';view.diag=null;rerender();window.scrollTo?.({top:0});loadEngSub();return;}
+    if(action==='eng-back'){view.sub='';view.error='';rerender();load('settings');return;}
+    if(action==='eng-refresh'){view.error='';view.overview=null;rerender();loadEngSub();return;}
+    if(action==='eng-days'){const days=Number(button.dataset.days);view.days=[7,30,90].includes(days)?days:30;view.overview=null;rerender();loadEngSub();return;}
+    if(action==='eng-diagnose'){
+      button.disabled=true;
+      try{view.diag=await readAdmin('apiAdminEngagementDiagnostics');}catch(error){if(isSessionError(error))return;status(host,error.message);}
+      rerender();return;
+    }
   }
   function notifPager(data){
     if(!data||data.pages<=1)return '';
@@ -907,6 +944,24 @@ const SuperadminUI = (() => {
       view.filters[kind]={type:values.type||'',status:values.status||'',start:values.start||'',end:values.end||''};view.pages[kind]=1;
       await loadNotifSub(kind);return;
     }
+    if(form.id==='sa-eng-config'){
+      const view=ev(),limits={};
+      for(const item of ENG_LIMITS){const raw=form.elements['limit_'+item[0]]?.value;limits[item[0]]=raw===''||raw==null?NaN:Number(raw);}
+      const payload={waitlist_enabled:!!form.elements.waitlist_enabled?.checked,loyalty_enabled:!!form.elements.loyalty_enabled?.checked,limits,expected_revision:view.overview?.config?.revision??0};
+      if(Object.values(limits).some(value=>!Number.isInteger(value))){status(host,'Informe números inteiros nos limites.');return;}
+      const fingerprint=JSON.stringify(payload);
+      if(form.dataset.operationFingerprint!==fingerprint){form.dataset.operationFingerprint=fingerprint;form.dataset.operationId=operationId();}
+      form.dataset.busy='true';loadingButton(form,true,'Salvando…');
+      try{
+        const outcome=await privileged('apiAdminEngagementSave',form.dataset.operationId,payload);
+        if(outcome.status==='done'){invalidate(['settings','audit','insights']);view.overview=null;await loadEngSub();status(host,'Configurações salvas.','success');}
+        else status(host,'Confirmação cancelada.','info');
+      }catch(error){
+        if(isSessionError(error))return;
+        if(error.code==='STALE_ACTION'){view.overview=null;await loadEngSub();}
+        status(host,error.message);
+      }finally{form.dataset.busy='false';if(form.isConnected)loadingButton(form,false);}return;
+    }
     if(form.id==='sa-notif-config'){
       const types=Object.fromEntries(NOTIF_TYPES.map(item=>[item[0],!!form.elements['type_'+item[0]]?.checked]));
       const payload={enabled:!!form.elements.enabled?.checked,types,expected_revision:view.overview?.config?.revision??0};
@@ -1026,6 +1081,8 @@ const SuperadminUI = (() => {
       '<div id="sa-diagnostics">'+renderDiagnostics(state.views.settings.diagnostic)+'</div></section>'+
       '<section class="sa-panel"><h3>Notificações por e-mail</h3><p class="sa-subtle">Confirmação, remarcação, cancelamento e solicitação de avaliação enviados automaticamente aos clientes.</p>'+
       '<div class="sa-tool-list"><button type="button" class="sa-tool-row" data-action="notif-open" data-sub="home"><span>Notificações por e-mail</span><span aria-hidden="true">›</span></button></div></section>'+
+      '<section class="sa-panel"><h3>Lista de espera e fidelidade</h3><p class="sa-subtle">Ativação dos módulos, limites e indicadores. Desligados por padrão.</p>'+
+      '<div class="sa-tool-list"><button type="button" class="sa-tool-row" data-action="eng-open"><span>Lista de espera e fidelidade</span><span aria-hidden="true">›</span></button></div></section>'+
       '<section class="sa-panel"><h3>Segurança</h3><p class="sa-subtle">Sessão protegida por autenticação em dois fatores. Operações sensíveis exigem confirmação de senha.</p>'+
       button('Encerrar sessão administrativa','logout','','secondary')+'</section></div>';
   }
@@ -1405,15 +1462,26 @@ const SuperadminUI = (() => {
     }
     if(action==='ann-recipient-page'){const editor=syncAnnouncementEditor();if(editor)await loadRecipients(editor,Number(button.dataset.page)||1);return;}
   }
+  /* Módulos sob demanda (Usuários e Avaliações): o painel base só os pede quando alguém abre uma dessas seções. */
+  const modules=()=>window.SuperadminModules||{};
+  let peopleLoading=null;
+  function ensurePeople(){
+    if(peopleLoading||modules().people)return;
+    peopleLoading=(window.AgendaLazy?window.AgendaLazy.ensure('sa-people'):Promise.resolve()).then(()=>{
+      peopleLoading=null;if(modules().people)['accounts','reviews'].forEach(tab=>{if(state.cache.has(tab)||state.tab===tab)renderSection(tab);});
+    },()=>{peopleLoading=null;status(section(state.tab),'Não foi possível carregar esta parte do painel. Verifique sua internet e tente novamente.');});
+  }
+  function peopleView(fn,tab,data){const m=modules().people;if(m)return m[fn](data);ensurePeople();return heading(titles[tab])+empty('Carregando…');}
+  function whenPeople(fn){const m=modules().people;if(m)return fn(m);ensurePeople();document.addEventListener('agenda:sa-module',()=>{const ready=modules().people;if(ready)fn(ready);},{once:true});}
   function renderTab(tab,data){
     if(tab==='overview')return renderOverview(data);
     if(tab==='approvals')return renderAccounts(data,true);
-    if(tab==='accounts')return renderAccounts(data,false);
+    if(tab==='accounts')return peopleView('renderUsers','accounts',data);
     if(tab==='finance')return renderFinance(data);
     if(tab==='reviews')return renderReviews(data);
     if(tab==='advertising')return renderAdvertising(data);
     if(tab==='insights')return renderInsights(data);
-    if(tab==='settings')return state.views.notifications.sub?renderNotifications():renderSettings(data);
+    if(tab==='settings')return state.views.engagement.sub?renderEngagement():state.views.notifications.sub?renderNotifications():renderSettings(data);
     if(tab==='announcements')return renderAnnouncements(data);
     return renderAudit(data);
   }
@@ -1681,6 +1749,7 @@ const SuperadminUI = (() => {
       if(outcome.operationId)form.dataset.operationId=outcome.operationId;
       if(outcome.status==='done'){
         form.closest('dialog')?.close();
+        if(modules().people)modules().people.afterMutation(id);
         if(state.detail&&state.detail.user?.user_id===id){const seq=++state.detailSeq;adminCall('apiAdminDetail',id).then(detail=>{if(seq===state.detailSeq){state.detail=detail;renderSection(state.detailTab);}}).catch(()=>{});}
         const tab=state.tab;
         const refreshed=await load(tab,true);
@@ -1703,9 +1772,12 @@ const SuperadminUI = (() => {
     const action=button.dataset.action;
     if(action==='toggle-menu'){openFloatingMenu(button);return;}
     closeFloatingMenu();
+    if(action==='collapse-nav'){const next=root.dataset.collapsed!=='true';root.dataset.collapsed=String(next);button.setAttribute('aria-pressed',String(next));button.setAttribute('aria-label',next?'Expandir menu lateral':'Recolher menu lateral');try{localStorage.setItem('agenda_sa_nav',next?'collapsed':'expanded');}catch(_){}return;}
+    if(action&&(action.startsWith('u-')||action.startsWith('rv-')||action.startsWith('loy-'))){whenPeople(m=>m.action(action,button));return;}
     if(button.dataset.tab){navigate(button.dataset.tab);return;}
     if(String(action||'').startsWith('ann-')){await handleAnnouncementAction(button,action);return;}
     if(String(action||'').startsWith('notif-')){await handleNotificationAction(button,action);return;}
+    if(String(action||'').startsWith('eng-')){await handleEngagementAction(button,action);return;}
     if(action==='approval-queue'){
       state.views.approvals.queue=button.dataset.queue||'pending';
       state.views.approvals.page=1;
@@ -1722,9 +1794,14 @@ const SuperadminUI = (() => {
       document.documentElement.dataset.theme=next;try{localStorage.setItem('agenda_corte_theme',next);}catch(_){}return;
     }
     if(action==='logout'){
+      const host=button.closest('.sa-section')||document.querySelector('.sa-section:not([hidden])');   // o botão "Sair" do topo fica fora das seções
       await withBtnLoading(button,'Saindo…',async()=>{
-        try{await rawCall('apiAdminLogout',state.admin);}catch(_){}
-        try{await rawCall('apiLogout',state.token);}catch(_){} // revoga também a sessão da conta (não só a administrativa)
+        /* Duas revogações independentes: a administrativa (2º fator) e a da conta comum. Só se afirma "encerrada" depois que o servidor respondeu às duas.
+           Sessão já inválida (expirada/revogada) conta como encerrada; falha de rede NÃO: nada é apagado e a pessoa é avisada para tentar de novo. */
+        const done=['UNAUTHORIZED','ADMIN_SESSION_EXPIRED'],failed=[];
+        try{await rawCall('apiAdminLogout',state.admin);}catch(error){if(!done.includes(error.code))failed.push('administrativa');}
+        try{await rawCall('apiLogout',state.token);}catch(error){if(!done.includes(error.code))failed.push('da conta');}
+        if(failed.length){status(host,'Não foi possível confirmar o encerramento da sessão '+failed.join(' e da sessão ')+' no servidor. Você continua conectado neste aparelho; verifique a conexão e tente novamente.');return;}
         invalidateSession('Sessão encerrada.');
       });
       return;
@@ -1822,22 +1899,6 @@ const SuperadminUI = (() => {
   }
   async function handleSubmit(event){
     const form=event.target;if(!form.id?.startsWith('sa-'))return;event.preventDefault();
-    if(form.id==='sa-login'){
-      if(form.dataset.busy==='true')return;
-      form.dataset.busy='true';loadingButton(form,true,'Validando…');
-      const statusNode=document.getElementById('sa-login-status'),values=formData(form);
-      try{
-        const login=await rawCall('apiLogin',{email:values.email,password:values.password});
-        let admin;
-        try{admin=await rawCall('apiAdminLogin',login.authToken,values.code);}
-        catch(error){try{await rawCall('apiLogout',login.authToken);}catch(_){}throw error;} // 2º fator recusado: não deixa sessão de conta órfã
-        if(!login.authToken||!admin.admin_token)throw new Error('Resposta de autenticação inválida.');
-        state.token=login.authToken;state.admin=admin.admin_token;
-        writeSession(sessionKeys.token,state.token);writeSession(sessionKeys.admin,state.admin);
-        mount();
-      }catch(error){statusNode.hidden=false;statusNode.textContent=error.message;}
-      finally{form.dataset.busy='false';if(form.isConnected)loadingButton(form,false);}return;
-    }
     if(form.id.startsWith('sa-notif-')){await handleNotificationSubmit(form);return;}
     if(form.id==='sa-plan-form'){await savePlan(form);return;}
     if(form.id==='sa-ad-create-form'){
@@ -1884,8 +1945,9 @@ const SuperadminUI = (() => {
       const editor=syncAnnouncementEditor();if(!editor)return;
       editor.recipients.query=String(formData(form).query||'').trim().slice(0,100);await loadRecipients(editor,1);return;
     }
+    if(modules().people&&modules().people.submit(form))return;
     const values=formData(form);
-    const filterTabs={'sa-accounts-filter':'accounts','sa-finance-filter':'finance','sa-review-filter':'reviews',
+    const filterTabs={'sa-approvals-filter':'approvals','sa-finance-filter':'finance',
       'sa-ad-filter':'advertising','sa-insights-filter':'insights','sa-audit-filter':'audit'};
     if(filterTabs[form.id]){
       const target=filterTabs[form.id];
@@ -1963,18 +2025,32 @@ const SuperadminUI = (() => {
   });
   document.addEventListener('keydown',event=>{if(event.key==='Escape')closeFloatingMenu();});
   document.addEventListener('submit',handleSubmit);
-  window.addEventListener('scroll',closeFloatingMenu,{passive:true});
+  window.addEventListener('scroll',()=>{state.lastScroll=window.scrollY;closeFloatingMenu();},{passive:true});
   const refreshOnFocus=()=>{if(state.token&&state.admin&&!document.hidden){const cached=state.cache.get(state.tab);if(!cached||Date.now()-cached.at>15000)load(state.tab,true);}};
   window.addEventListener('focus',refreshOnFocus);
+  // O analisador Markdown (pacote sob demanda) chegou: redesenha o que estava como texto simples (respostas da IA em Insights).
+  document.addEventListener('agenda:markdown-ready',()=>{if(state.token&&state.admin&&state.cache.get('insights'))renderSection('insights');});
   if(typeof document.addEventListener==='function')document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshOnFocus();});
-  window.addEventListener('popstate',event=>{if(event.state?.superadminTab&&state.token&&state.admin)navigate(event.state.superadminTab,false);});
+  window.addEventListener('popstate',event=>{
+    if(!(event.state?.superadminTab&&state.token&&state.admin))return;
+    navigate(event.state.superadminTab,false);
+    if(event.state.user)whenPeople(m=>m.openFromHash(event.state.user));else if(modules().people)modules().people.closeIfOpen();
+  });
   let frame=0;const viewport=window.visualViewport||window;
   viewport.addEventListener('resize',()=>{closeFloatingMenu();if(frame)return;frame=requestAnimationFrame(()=>{frame=0;
     document.documentElement.style.setProperty('--visible-viewport-height',Math.round(viewport.height||window.innerHeight)+'px');
     // Browsers that overlay the keyboard (iOS) keep the layout viewport tall: top-align dialogs so the field stays visible.
     document.documentElement.dataset.keyboard=window.innerHeight-(viewport.height||window.innerHeight)>120?'open':'closed';});},{passive:true});
   try{document.documentElement.dataset.theme=localStorage.getItem('agenda_corte_theme')||'light';}catch(_){}
-  if(state.token&&state.admin)mount();else showLogin();
+  window.SuperadminKit={esc,money,date,label,badge,button,field,select,metric,person,heading,empty,pager,menu,menuAction,state,accountActions,accountTone,publicationLabel,reviewActions,REVIEW_VISIBILITY,readAdmin,isSessionError,renderSection,load,navigate,privileged,operationId,status,section,invalidate};
+  /** Entrega vinda do login: assume a sessão recém-criada e abre o painel (idempotente quando já montado). */
+  function enter(session){
+    if(session&&session.token&&session.admin){state.token=session.token;state.admin=session.admin;}
+    else if(httpMode()){state.token=window.AgendaTransport.marker();state.admin=window.AgendaTransport.adminMarker();}
+    if(state.token&&state.admin){if(!state.mounted)mount();}else showLogin();
+  }
+  if(state.token&&state.admin)mount();else if(!(loginUi()&&loginUi().isHandoff()))showLogin();
+  window.SuperadminUI={navigate,enter};
   return {navigate};
 })();
 </script>

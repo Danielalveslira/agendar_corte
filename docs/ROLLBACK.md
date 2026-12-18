@@ -16,7 +16,7 @@ Regras:
 | Apps Script (código no ar antes da mudança) | Clone somente-leitura em `…\Documents\backup_apps_script_AAAA-MM-DD` (`clasp clone`) | GUIA, Parte 2.3 | O código local pode diferir do que está no ar: o clone do projeto real é o único ponto de retorno fiel. **Guarde a pasta.** |
 | Apps Script (versão nomeada) | Versão "ANTES DA PWA 2026-12-15" (número **N**) e a versão publicada em seguida "PWA gateway 2026-12-15" (**N2**) | GUIA, Partes 2.4 e 5.3 | Versões são imutáveis. Anote N e N2 (`clasp versions` lista). |
 | Apps Script (implantação) | ID da implantação (6 primeiros caracteres), versão em uso, "Executar como: Eu", "Qualquer pessoa" | Anotação manual (GUIA, Parte 2.4); `clasp deployments` lista | A URL `/exec` pertence à implantação e **não pode mudar**: atualize a existente, nunca crie outra. |
-| Worker | *Version ID* de cada publicação (a primeira é o modelo "Hello World!" do painel) | `npx wrangler versions list --name agenda-de-cortes` (somente leitura) | Anote o ID da versão boa antes de publicar. Retém as versões recentes (a documentação lida cita 100 versões/30 dias no plano gratuito; confirme com `npx wrangler rollback --help`). |
+| Worker | *Version ID* de cada publicação (a primeira é o modelo "Hello World!" do painel) | `npx wrangler versions list --name agendar-corte` (somente leitura) | Anote o ID da versão boa antes de publicar. Retém as versões recentes (a documentação lida cita 100 versões/30 dias no plano gratuito; confirme com `npx wrangler rollback --help`). |
 | Configuração | Inventário de propriedades e gatilhos **sem valores** (seção 2) | `inventariarConfiguracao` | Valores ficam só no gerenciador de senhas. |
 | Segredos | Gerenciador de senhas | GUIA, Parte 4 | O Cloudflare não mostra valores depois de gravados. |
 | Código local | Cópia de recuperação **fora do projeto** (seção 4), pacote do Apps Script, ZIP de transferência | Seção 4 | O ZIP de transferência também é um ponto de retorno do código. |
@@ -52,7 +52,7 @@ A configuração (propriedades do script, gatilhos, implantação) **não está 
 
 | Situação | Ação mínima | Reverte | NÃO reverte |
 |---|---|---|---|
-| Tela/JS da PWA com defeito, ou API do Worker falhando por código do Worker | **A.** `wrangler rollback` para o *Version ID* bom | Código e arquivos estáticos do Worker | Segredos, variáveis, Apps Script |
+| Tela/JS da PWA com defeito, ou API do Worker falhando por código do Worker | **A.** `wrangler rollback` para o *Version ID* bom (ou, no painel, Worker → **Deployments** → Rollback; com Workers Builds ligada, o próximo `git push` na `main` volta a publicar — corrija a causa ou desconecte antes) | Código e arquivos estáticos do Worker | Segredos, variáveis, Apps Script |
 | Service Worker causando comportamento estranho ou cache velho nos navegadores | **B.** Kill switch (`deploy:producao -- --kill-sw`) | Service Worker e caches nos navegadores que visitarem | Código do Apps Script |
 | `UPSTREAM_REJECTED`, `INVALID_SIGNATURE`, `WRONG_ENVIRONMENT`, `CONFIG_ERROR` após mudar chave, URL ou ambiente | **C.** Corrigir segredos/propriedades (seção 5.C) | Configuração | Código |
 | Defeito no backend do Apps Script (mantendo a PWA) | **D.** `clasp redeploy` para uma versão **com `doPost`** (N2 ou posterior) | Código do backend | Planilha, Worker |
@@ -113,8 +113,8 @@ Comandos de publicação, variáveis e a frase de confirmação: **GUIA, Partes 
 ### A. Worker (Cloudflare)
 
 ```powershell
-npx wrangler versions list --name agenda-de-cortes
-npx wrangler rollback COLE_AQUI_O_VERSION_ID --name agenda-de-cortes -m "revertendo"
+npx wrangler versions list --name agendar-corte
+npx wrangler rollback COLE_AQUI_O_VERSION_ID --name agendar-corte -m "revertendo"
 ```
 
 * Volta o **código e os arquivos estáticos** para a versão indicada. **Não** reverte segredos, variáveis nem o Apps Script.
@@ -125,7 +125,7 @@ npx wrangler rollback COLE_AQUI_O_VERSION_ID --name agenda-de-cortes -m "reverte
 Publica o site com um `sw.js` de emergência que apaga os caches `agenda-*` e se desregistra. Não precisa do arquivo de segredos (os segredos já gravados no Worker são preservados) e usa as mesmas travas de conta e confirmação:
 
 ```powershell
-$env:CONFIRMO_DEPLOY = "agenda-de-cortes@8_PRIMEIROS_DO_ACCOUNT_ID"
+$env:CONFIRMO_DEPLOY = "agendar-corte@8_PRIMEIROS_DO_ACCOUNT_ID"
 npm run deploy:producao -- --kill-sw
 Remove-Item Env:CONFIRMO_DEPLOY
 ```
@@ -156,8 +156,8 @@ Ou no editor: Implantar → Gerenciar implantações → editar a implantação 
 ### E. Voltar tudo ao sistema antigo
 
 1. Reimplante a versão anterior à PWA: `& $CLASP redeploy $DEPLOYMENT_ID -V N -d "volta"`, com **N** o número anotado como "ANTES DA PWA".
-2. Apague a propriedade `APP_PUBLIC_BASE_URL` (links de e-mail, TV e perfil voltam à URL do Web App).
-3. Apague `LEGACY_WEB_ACCESS`, se existir.
+2. Apague a propriedade `APP_PUBLIC_BASE_URL` **e** defina `PUBLIC_LINKS` = `legacy` (links de e-mail, TV e perfil voltam à URL do Web App; sem o `legacy`, enquanto o gateway estiver configurado, o sistema não cria link algum).
+3. Apague `LEGACY_WEB_ACCESS`, se existir. Quando a PWA voltar, apague `PUBLIC_LINKS`.
 4. Aponte os usuários para a URL `/exec` (o frontend, em modo Apps Script, usa `google.script.run` como antes). TVs precisam de novo link (Mais → Modo TV).
 5. O Worker pode ficar no ar sem uso.
 
@@ -167,7 +167,7 @@ Ou no editor: Implantar → Gerenciar implantações → editar a implantação 
 2. **Se a URL `/exec` também vazou** e importa invalidar links antigos: nova implantação + novo `GAS_API_URL` (nova publicação). Só com certeza; normalmente é desnecessário.
 3. **Credenciais de ferramenta:** `wrangler logout` e revogue o acesso no painel da Cloudflare; para o `clasp`, revogue o acesso do app na conta Google (e apague `.clasprc.json`). Faça login de novo depois.
 4. Apague qualquer arquivo de segredos que tenha sobrado (`npm run segredos -- --status` diz se existe) e limpe a área de transferência (`Set-Clipboard -Value $null`).
-5. Confira os logs do Apps Script (Execuções) e do Worker (`npx wrangler tail agenda-de-cortes --format pretty`) atrás de uso suspeito.
+5. Confira os logs do Apps Script (Execuções) e do Worker (`npx wrangler tail agendar-corte --format pretty`) atrás de uso suspeito.
 
 ### G. Planilha
 

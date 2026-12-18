@@ -186,5 +186,7 @@ const AdminAuth = (() => {
       return {logged_out:true};
     });
   }
-  return {setup,startRecovery,confirmSetup,login,requireAdmin,reauth,logout,totp};
+  /** Há segundo fator (TOTP) configurado e vinculado a ESTA conta? Só o estado: o segredo nunca sai daqui. */
+  function twoFactorEnabled(userId){return !!props().getProperty(SECRET_KEY)&&props().getProperty(ID_KEY)===userId;}
+  return {setup,startRecovery,confirmSetup,login,requireAdmin,reauth,logout,totp,twoFactorEnabled};
 })();

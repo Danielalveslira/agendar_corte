@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
+const civilTime = require('./civil-time');
 
 const ROOT = path.join(__dirname, '..', '..');
 
@@ -116,13 +117,13 @@ function createBackendWorld(options = {}) {
       DigestAlgorithm: { SHA_256: 'SHA_256' },
       MacAlgorithm: { HMAC_SHA_256: 'HMAC_SHA_256', HMAC_SHA_1: 'HMAC_SHA_1' },
       getUuid: () => { state.uuid++; const hex = state.uuid.toString(16).padStart(8, '0'); return `${hex}-2222-4333-8444-${String(state.uuid).padStart(12, '0')}`; },
-      formatDate: (dt, _tz, fmt) => {
+      formatDate: (dt, tz, fmt) => {
         const d = dt instanceof Date ? dt : new Date(dt);
-        const local = new Date(d.getTime() - 3 * 3600000); // America/Sao_Paulo/Fortaleza are UTC-3 (no DST since 2019)
-        const day = local.toISOString().slice(0, 10);
-        if (fmt === 'yyyy-MM-dd') return Math.abs(d.getTime() - Date.now()) < 5000 ? state.today : day;
-        if (fmt === 'HH:mm') return pad(local.getUTCHours()) + ':' + pad(local.getUTCMinutes());
-        return (Math.abs(d.getTime() - Date.now()) < 5000 ? state.today : day) + 'T' + local.toISOString().slice(11, 19);
+        const real = civilTime.formatDate(d, tz, fmt);   // fuso resolvido pelo Intl (sem deslocamento fixo)
+        const isNow = Math.abs(d.getTime() - Date.now()) < 5000;   // "hoje" controlado pelo teste (state.today)
+        if (fmt === 'yyyy-MM-dd') return isNow ? state.today : real;
+        if (fmt === 'HH:mm') return real;
+        return (isNow ? state.today : real.slice(0, 10)) + real.slice(10);
       },
       computeDigest: (_a, input) => Array.from(crypto.createHash('sha256').update(Buffer.isBuffer(input) ? input : String(input), 'utf8').digest()),
       computeHmacSignature: (alg, valueBytes, keyBytes) => {

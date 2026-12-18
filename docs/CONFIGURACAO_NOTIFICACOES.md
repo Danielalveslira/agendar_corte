@@ -36,7 +36,8 @@ O manifesto **não é versionado neste projeto**. No editor: ⚙ *Configuraçõe
 | Propriedade | Situação | Para quê |
 |---|---|---|
 | `AUTH_HMAC_SECRET` | **obrigatória** (já existe) | identifica o destinatário nas notificações |
-| `NOTIFICATIONS_BASE_URL` | **recomendada** | URL `https://script.google.com/macros/s/…/exec` da **implantação** (sem `?`). Sem ela os links podem ficar indisponíveis num gatilho e os itens ficam "adiados". Endereços de teste (`…/dev`) são **rejeitados** e nunca viram link. Se a URL memorizada automaticamente (ou esta) diferir da implantação atual, o diagnóstico mostra `LINK_BASE_MISMATCH`: **nada é trocado sozinho**, você corrige a propriedade |
+| `APP_PUBLIC_BASE_URL` | **obrigatória em modo PWA (fonte única dos links)** | Endereço da PWA na Cloudflare. **Quando existe, vence** `NOTIFICATIONS_BASE_URL`: todos os links dos e-mails, da TV e do perfil apontam para a Cloudflare. Em modo PWA, sem ela os links de e-mail **não são gerados** (itens ficam `adiados` — `LINK_BASE_UNAVAILABLE` — e nada é perdido); `NOTIFICATIONS_BASE_URL` deixa de valer como alternativa. |
+| `NOTIFICATIONS_BASE_URL` | recomendada **até a migração** | URL `https://script.google.com/macros/s/…/exec` da **implantação** (sem `?`). Só é usada enquanto `APP_PUBLIC_BASE_URL` não estiver definida (depois disso o diagnóstico avisa que ela é ignorada; pode apagá-la). Ordem completa: `APP_PUBLIC_BASE_URL` → `NOTIFICATIONS_BASE_URL` → `/exec` detectada → `/exec` memorizada. Sem ela os links podem ficar indisponíveis num gatilho e os itens ficam "adiados". Endereços de teste (`…/dev`) são **rejeitados** e nunca viram link. Se a URL memorizada automaticamente (ou esta) diferir da implantação atual, o diagnóstico mostra `LINK_BASE_MISMATCH`: **nada é trocado sozinho**, você corrige a propriedade |
 | `EDITOR_OWNER_EMAIL` | **recomendada** | seu e-mail de proprietário. Reforça a trava das funções do editor (seção 16). Se definida com outro e-mail, até você é recusado (falha segura) |
 | `APP_ENVIRONMENT` | **não deve existir** em produção | qualquer valor diferente de vazio/`producao` coloca o envio em **simulação** (dry-run) |
 | `NOTIFICATIONS_TRIGGER_MINUTES` | opcional | 1 (padrão), 5, 10, 15 ou 30 |
@@ -102,7 +103,7 @@ Rode `diagnosticarNotificacoesEmail` (somente leitura; sem dados pessoais). Ele 
 | Item parado `pending`/sem execuções | gatilho ausente/pausado | passos 5 e 6; `retomarNotificacoes` |
 | `suppressed` + `DRY_RUN` | `APP_ENVIRONMENT` ≠ produção | remover a propriedade |
 | `suppressed` + `EMAIL_NOT_VERIFIED` | e-mail do cliente não verificado (contas antigas) | o cliente verifica o e-mail; **a regra de segurança não é removida** |
-| `pending` + `LINK_BASE_UNAVAILABLE` | sem URL pública `/exec` | definir `NOTIFICATIONS_BASE_URL` |
+| `pending` + `LINK_BASE_UNAVAILABLE` | sem URL pública (em modo PWA: `APP_PUBLIC_BASE_URL` ausente/inválida; no modo legado: sem `/exec`) | definir `APP_PUBLIC_BASE_URL` (modo legado: `NOTIFICATIONS_BASE_URL`) |
 | `suppressed` + `SUPERSEDED…`/`EXPIRED` | o atendimento mudou/expirou antes do envio | esperado |
 | `failed` / `uncertain` | falha do provedor | superadmin › *Consultar falhas* (reprocessar um a um, com decisão explícita) |
 

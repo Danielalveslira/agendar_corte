@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const crypto = require('node:crypto');
+const civilTime = require('./civil-time');
 
 function readProjectFile(name) {
   return fs.readFileSync(path.join(__dirname, '..', '..', name), 'utf8');
@@ -102,13 +103,7 @@ function createHarness(options) {
       DigestAlgorithm: { SHA_256: 'sha256' },
       MacAlgorithm: { HMAC_SHA_256: 'sha256', HMAC_SHA_1: 'sha1' },
       getUuid: () => crypto.randomUUID(),
-      formatDate: (d, _tz, fmt) => {
-        const dt = new Date(d.getTime() - 3 * 3600000);
-        const iso = dt.toISOString();
-        if (fmt === 'yyyy-MM-dd') return iso.slice(0, 10);
-        if (fmt === 'HH:mm') return iso.slice(11, 16);
-        return iso.slice(0, 19);
-      },
+      formatDate: (d, tz, fmt) => civilTime.formatDate(d, tz, fmt),   // fuso resolvido pelo Intl (sem deslocamento fixo)
       computeDigest: (_alg, val) => Array.from(crypto.createHash('sha256').update(Buffer.isBuffer(val) ? val : String(val), 'utf8').digest()),
       computeHmacSignature: (alg, val, key) => {
         const h = alg === 'sha1' ? 'sha1' : 'sha256';

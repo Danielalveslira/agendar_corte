@@ -1,0 +1,96 @@
+<style>
+  /* Estilos exclusivos de: conta e cadastro (cadastro, recuperação de senha, confirmação de e-mail, edição de dados, minhas avaliações).
+     Pacote sob demanda "account" (a PWA baixa o CSS junto com o módulo; o Apps Script inclui tudo na página). Gerado por separação de Styles.html:
+     regras cujas classes só aparecem neste módulo; blocos @media são divididos regra a regra, preservando a ordem. */
+
+  .row-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .review-summary{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;font-size:.86rem;}
+  .review-history-link{border:0;background:none;color:var(--accent);font:inherit;font-size:.82rem;cursor:pointer;padding:8px;}
+  .client-reviews{display:grid;gap:10px;max-width:680px;margin:0 auto 16px;}
+  .review-tabs{display:flex;gap:8px;border-bottom:1px solid var(--border);}
+  .review-tabs button{border:0;background:none;color:var(--text-muted);font:inherit;padding:10px 12px;cursor:pointer;min-height:44px;}
+  .review-tabs button.is-active{color:var(--accent);border-bottom:2px solid currentColor;font-weight:700;}
+  .review-person{display:flex;align-items:center;gap:10px;min-width:0;}
+  .review-person p{font-size:.82rem;color:var(--text-muted);}
+  .review-readonly{display:grid;gap:8px;}
+  .review-score{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--border);padding:7px 0;font-size:.86rem;}
+  .review-head{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+  .review-head h2,.review-head p{margin:0;}
+  .review-list-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-top:1px solid var(--border);}
+  .review-stars{border:0;border-top:1px solid var(--border);padding:6px 0;margin:0;min-width:0;}
+  .review-stars legend{font-weight:600;font-size:.88rem;}@media(max-width:420px) {
+.review-list-row{align-items:flex-start;flex-direction:column}
+}
+  .auth-form .input-code { font-size: 1.4rem; letter-spacing: .35em; text-align: center; font-variant-numeric: tabular-nums; }
+  .auth-row-2 { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 10px; }
+  .loc-grid { display: grid; grid-template-columns: minmax(92px, 0.38fr) minmax(0, 0.62fr); gap: 10px; align-items: start; }
+  .role-selector { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .role-card { text-align: left; min-height: 44px; padding: 10px 11px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-subtle); color: var(--text); cursor: pointer; display: grid; gap: 3px; transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease; }
+  .role-card:hover { border-color: var(--border-strong); }
+  .role-card.is-selected { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+  .role-card-head { display: flex; align-items: center; gap: 7px; font-size: 0.95rem; }
+  .role-radio-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border-strong); flex: none; position: relative; }
+  .role-card.is-selected .role-radio-dot { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 2.5px var(--surface); }
+  .role-card-desc { font-size: 0.875rem; line-height: 1.32; color: var(--text-muted); }
+  .auth-section-title { font-size: 0.8125rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-muted); padding-top: 6px; border-top: 1px solid var(--border); }
+  .auth-register-form[data-role="client"] .reg-order-name { order: 1; }
+  .auth-register-form[data-role="client"] .reg-order-email { order: 2; }
+  .auth-register-form[data-role="client"] .reg-order-contact { order: 3; }
+  .auth-register-form[data-role="client"] .reg-order-location { order: 4; }
+  .auth-register-form[data-role="client"] .reg-order-password { order: 5; }
+  .auth-register-form[data-role="client"] .auth-form-error { order: 6; }
+  .auth-register-form[data-role="client"] .reg-order-submit { order: 7; }
+  .auth-register-form[data-role="professional"] .reg-order-personal-head { order: 1; }
+  .auth-register-form[data-role="professional"] .reg-order-name { order: 2; }
+  .auth-register-form[data-role="professional"] .reg-order-email { order: 3; }
+  .auth-register-form[data-role="professional"] .reg-order-contact { order: 4; }
+  .auth-register-form[data-role="professional"] .reg-order-password { order: 5; }
+  .auth-register-form[data-role="professional"] .reg-order-pro-head { order: 6; }
+  .auth-register-form[data-role="professional"] .reg-order-specialty { order: 7; }
+  .auth-register-form[data-role="professional"] .reg-order-location { order: 8; }
+  .auth-register-form[data-role="professional"] .reg-order-address { order: 9; }
+  .auth-register-form[data-role="professional"] .reg-order-pro-note { order: 10; }
+  .auth-register-form[data-role="professional"] .auth-form-error { order: 11; }
+  .auth-register-form[data-role="professional"] .reg-order-submit { order: 12; }
+  .pro-approval-note { font-size: 0.875rem; line-height: 1.42; color: var(--text-muted); background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; margin: 0; }
+  .auth-footer-links { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; padding-top: 4px; border-top: 1px solid var(--border); }
+  .auth-link-btn { background: none; border: 0; padding: 0 6px; min-height: 44px; font-size: 0.95rem; font-weight: 600; color: var(--text-muted); cursor: pointer; }
+  .auth-link-btn.auth-link-primary, .auth-link-btn:hover { color: var(--accent); }
+  .auth-help { margin: 0; font-size: 0.95rem; color: var(--text); overflow-wrap: anywhere; }
+  .auth-inline { justify-self: start; padding: 0 4px; color: var(--link); }
+  .auth-step-label { margin: 0; font-size: 0.9rem; font-weight: 700; color: var(--text-muted); }
+  .auth-steps { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; font-size: 0.875rem; color: var(--text-muted); }
+  .auth-steps li { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; white-space: nowrap; }
+  .auth-steps li span { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--border-strong); font-size: 0.8125rem; flex: none; }
+  .auth-steps li.is-current { color: var(--text); font-weight: 700; }
+  .auth-steps li.is-current span { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .auth-steps li.is-done span { border-color: var(--success); color: var(--success); }
+  .auth-register-form[data-step="1"] [data-reg-step="2"], .auth-register-form[data-step="2"] [data-reg-step="1"] { display: none !important; }
+  .auth-register-form .reg-order-next, .auth-register-form .reg-order-back { order: 40; }
+  .auth-register-form .reg-order-back { justify-self: center; }
+  .auth-register-form .auth-step-label { order: 0; }@media (max-width: 420px) {
+
+    .auth-row-2, .loc-grid { grid-template-columns: 1fr; }
+}@media (max-width: 359px) {
+
+    .role-selector { grid-template-columns: 1fr; }
+}
+  .client-mode .review-tabs button.is-active { color: var(--link); }
+  .review-choice { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; cursor: pointer; }
+  .review-choice input { flex: 0 0 auto; width: 20px; height: 20px; margin: 2px 0 0; }
+  .review-choice strong { display: block; }
+  .review-choice small { display: block; color: var(--text-muted); font-size: .85rem; line-height: 1.4; }
+  .review-confirm { display: grid; gap: 8px; margin: 8px 0; padding: 12px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-subtle); }
+  .review-confirm p { margin: 0; }
+  .review-confirm-actions { display: grid; gap: 8px; }
+  .review-comment-text { white-space: pre-line; overflow-wrap: anywhere; }
+  .reg-order-offer[hidden] { display: none; }
+  .offer-box { border: 1px solid var(--border); border-radius: 12px; background: var(--surface-subtle); padding: 12px 14px; display: grid; gap: 8px; }
+  .offer-title { margin: 0; font-size: .95rem; }
+  .offer-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  .offer-list li { display: grid; gap: 2px; }
+  .offer-list li span, .offer-muted { color: var(--text-muted); font-size: .86rem; margin: 0; }</style>

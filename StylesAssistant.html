@@ -1,0 +1,57 @@
+<style>
+  /* Estilos exclusivos de: assistente (conversa, horários verificados, perguntas rápidas).
+     Pacote sob demanda "assistant" (a PWA baixa o CSS junto com o módulo; o Apps Script inclui tudo na página). Gerado por separação de Styles.html:
+     regras cujas classes só aparecem neste módulo; blocos @media são divididos regra a regra, preservando a ordem. */
+
+
+  /* Barra Inteligente de IA */
+
+
+
+  .ai-input {
+    flex: 1;
+    min-height: 42px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface-subtle);
+    color: var(--text);
+    font-size: 0.88rem;
+    outline: none;
+    transition: border-color 0.18s ease, background-color 0.18s ease;
+  }
+
+  .ai-input:focus {
+    border-color: var(--accent);
+    background: var(--surface);
+  }
+  .chat-assistant { align-self: flex-start; background: var(--surface-subtle); border-bottom-left-radius: 4px; }
+  .chat-user { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 4px; }
+  .chat-compose { display: flex; align-items:flex-end; flex:none; gap: 8px; padding: 8px; border-top: 1px solid var(--border); }
+  .chat-compose .ai-input { min-width: 0; height:42px; max-height:120px; padding:10px 14px; resize:none; line-height:1.35; font-size: 16px; overflow-y:auto; }
+  .chat-compose .btn {min-height:44px;}
+  .chat-compose button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }@media (max-width: 480px) {
+
+    .chat-compose .btn { padding:0 13px; }
+}
+  .chat-contact { display:block; margin-top:8px; color:var(--accent); font-weight:600; text-decoration:underline; white-space:normal; }
+  .client-mode .cx-as-head { flex: none; display: flex; align-items: center; gap: 10px; margin: 0 0 8px; min-height: 48px; }
+  .client-mode .cx-as-head h1 { font-size: 1.1rem; margin: 0; }
+  .client-mode .cx-as-head .cx-as-pro { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; font-size: .9rem; color: var(--text-muted); }
+  .client-mode .cx-as-head .cx-as-pro span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .client-mode .chat-user { background: var(--accent); color: #fff; }
+  .client-mode .chat-assistant { background: var(--surface-subtle); }
+  .client-mode .chat-compose { padding: 10px; gap: 8px; }
+  .client-mode .chat-compose .ai-input { min-height: 46px; border-radius: 12px; }
+  .client-mode .chat-send { width: 46px; height: 46px; flex: none; padding: 0; display: grid; place-items: center; border-radius: 12px; }
+  .client-mode .chat-send.is-processing::before { display: none; }
+  .client-mode .chat-send.is-processing svg { opacity: .4; }
+  .client-mode .chat-mode .cx-mode-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .cx-vslots { display: grid; gap: 10px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); white-space: normal; }
+  .cx-vday { display: grid; gap: 6px; }
+  .cx-vday > strong { font-size: .84rem; color: var(--text-muted); font-weight: 600; }
+  .cx-vrow { display: flex; flex-wrap: wrap; gap: 8px; }
+  .cx-vslot { min-height: 44px; min-width: 64px; padding: 0 12px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; font-weight: 700; cursor: pointer; }
+  .cx-vslot:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+  .cx-vmeta { font-size: .84rem; color: var(--text-muted); }
+  .cx-vmore { min-height: 44px; padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: .9rem; font-weight: 600; text-align: left; cursor: pointer; }</style>

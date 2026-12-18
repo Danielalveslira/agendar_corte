@@ -1,0 +1,426 @@
+<script>
+/**
+ * ComponentsAccount.html — conta e cadastro (cadastro, recuperação de senha, confirmação de e-mail, edição de dados, minhas avaliações).
+ * Módulo de interface sob demanda do cliente: registra suas funções em UI (UI.register) e usa só o que Components.html exporta.
+ * PWA: pacote "account" baixado quando a tela aparece (AgendaLazy). Apps Script (legado): já vem na página.
+ */
+(function () {
+  'use strict';
+  const { esc, formatDateBr, money, renderAvatar } = UI;
+
+    const BR_STATES = [
+      ['AC','Acre'],['AL','Alagoas'],['AM','Amazonas'],['AP','Amapá'],['BA','Bahia'],['CE','Ceará'],
+      ['DF','Distrito Federal'],['ES','Espírito Santo'],['GO','Goiás'],['MA','Maranhão'],['MG','Minas Gerais'],
+      ['MS','Mato Grosso do Sul'],['MT','Mato Grosso'],['PA','Pará'],['PB','Paraíba'],['PE','Pernambuco'],
+      ['PI','Piauí'],['PR','Paraná'],['RJ','Rio de Janeiro'],['RN','Rio Grande do Norte'],['RO','Rondônia'],
+      ['RR','Roraima'],['RS','Rio Grande do Sul'],['SC','Santa Catarina'],['SE','Sergipe'],['SP','São Paulo'],['TO','Tocantins']
+    ];
+
+    function renderLocationPicker(selectedState, cityValue, ibgeCodeValue, prefix) {
+      const pfx = prefix || 'loc';
+      const uf = String(selectedState || '').toUpperCase();
+      const city = String(cityValue || '');
+      const ibge = String(ibgeCodeValue || '');
+      return '<div class="loc-grid">' +
+        '<div class="field field-uf"><label for="' + esc(pfx) + '-state">Estado (UF)</label>' +
+          '<select class="input" id="' + esc(pfx) + '-state" name="state" data-loc-state required>' +
+            '<option value="">UF</option>' +
+            BR_STATES.map(function (s) {
+              return '<option value="' + s[0] + '"' + (uf === s[0] ? ' selected' : '') + '>' + s[0] + ' — ' + esc(s[1]) + '</option>';
+            }).join('') +
+          '</select></div>' +
+        '<div class="field field-city"><label for="' + esc(pfx) + '-city">Cidade</label>' +
+          '<div class="city-combo">' +
+            '<input type="hidden" name="ibge_city_code" id="' + esc(pfx) + '-ibge-code" data-loc-ibge value="' + esc(ibge) + '">' +
+            '<input class="input" type="text" id="' + esc(pfx) + '-city" name="city" data-loc-city ' +
+              'value="' + esc(city) + '" maxlength="80" autocomplete="off" role="combobox" ' +
+              'aria-autocomplete="list" aria-expanded="false" aria-controls="' + esc(pfx) + '-city-list" ' +
+              (uf ? '' : 'disabled ') +
+              'placeholder="' + (uf ? 'Pesquisar cidade em ' + esc(uf) + '…' : 'Selecione a UF primeiro') + '" required>' +
+            '<div id="' + esc(pfx) + '-city-list" class="city-suggestions hidden" role="listbox" aria-label="Municípios sugeridos"></div>' +
+          '</div>' +
+          '<small class="field-hint" data-loc-status aria-live="polite"></small>' +
+        '</div>' +
+      '</div>';
+    }
+
+    function renderPasswordInput(label, name, inputId, autocomplete) {
+      return '<div class="field"><label for="' + esc(inputId) + '">' + esc(label) + '</label>' +
+        '<div class="password-wrap">' +
+          '<input class="input" type="password" id="' + esc(inputId) + '" name="' + esc(name) + '" ' +
+            'minlength="10" maxlength="100" autocomplete="' + esc(autocomplete || 'new-password') + '" required>' +
+          '<button type="button" class="password-toggle" data-action="toggle-password" data-target="' + esc(inputId) + '" ' +
+            'aria-pressed="false" aria-label="Mostrar senha">Mostrar</button>' +
+        '</div>' +
+        '<small class="field-hint" data-password-hint>Use de 10 a 100 caracteres</small></div>';
+    }
+
+    function renderOfferSummary(st) {
+      const money = v => (Number.isSafeInteger(Number(v)) && Number(v) > 0) ? (Number(v) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' }) : '';
+      const wrap = body => '<section class="offer-box" aria-labelledby="offer-h"><h3 id="offer-h" class="offer-title">Condições comerciais</h3>' + body + '</section>';
+      if (!st || st.status === 'loading') return wrap('<p class="offer-muted" role="status">Carregando as condições…</p>');
+      if (st.status === 'error') return wrap('<p class="offer-muted">Não foi possível carregar as condições agora. Você pode criar a conta normalmente; as condições aparecem em <strong>Minha assinatura</strong> depois do cadastro.</p><button type="button" class="btn btn-outline btn-sm" data-action="offer-retry">Tentar novamente</button>');
+      const o = st.data || {};
+      if (!o.valid || !money(o.regularMonthlyPriceCents)) return wrap('<p class="offer-muted">As condições comerciais da assinatura estão sendo definidas. Você será avisado quando estiverem disponíveis.</p>');
+      const items = [];
+      if (o.trial && Number(o.trial.days) > 0) items.push('<li><strong>Período gratuito de ' + esc(String(o.trial.days)) + (Number(o.trial.days) === 1 ? ' dia' : ' dias') + '</strong><span>contado a partir da concessão pela administração.</span></li>');
+      const p = o.promotion || {};
+      if (p.status === 'available' && money(p.monthlyPriceCents)) items.push('<li><strong>Oferta de lançamento: ' + esc(money(p.monthlyPriceCents)) + '/mês nos primeiros ' + esc(String(p.months)) + (Number(p.months) === 1 ? ' mês' : ' meses') + '</strong><span>Oferta limitada, sujeita à disponibilidade e à concessão após a aprovação do cadastro.</span></li>');
+      items.push('<li><strong>' + (p.status === 'available' ? 'Depois: ' : 'Mensalidade regular: ') + esc(money(o.regularMonthlyPriceCents)) + '/mês</strong></li>');
+      return wrap('<ul class="offer-list">' + items.join('') + '</ul><p class="offer-muted">Ver estas condições não gera cobrança nem compromisso. Os valores finais da sua conta aparecem em <strong>Minha assinatura</strong>.</p>');
+    }
+    function renderClientProfileModal(user, todayStr) {
+      const u = user || {};
+      const today = todayStr || AgendaDate.today();
+      const rawPhone = String(u.phone || '');
+      const formattedPhone = (typeof Api !== 'undefined' && typeof Api.formatBrazilPhone === 'function')
+        ? Api.formatBrazilPhone(rawPhone)
+        : rawPhone;
+      const age = (typeof Api !== 'undefined' && typeof Api.calculateAge === 'function' && u.birth_date)
+        ? Api.calculateAge(u.birth_date, today)
+        : (typeof u.age === 'number' ? u.age : null);
+      const incomplete = !u.birth_date || !u.state || !u.city;
+
+      return '<div class="auth-modal-shell">' +
+        '<div class="auth-modal-head">' +
+          '<h2>Meus dados</h2>' +
+          '<button type="button" class="auth-close-btn" data-action="close-modal" aria-label="Fechar janela">✕</button>' +
+        '</div>' +
+        (incomplete ? '<p class="pro-approval-note" style="margin-bottom:12px;">Complete sua data de nascimento e localização para manter seu cadastro atualizado.</p>' : '') +
+        '<form id="form-client-profile" class="auth-form" data-version="' + esc(u.profile_version || '0') + '" novalidate>' +
+          '<div class="field"><label for="cp-name">Nome completo</label>' +
+            '<input class="input" type="text" id="cp-name" name="name" maxlength="80" autocomplete="name" value="' + esc(u.name || '') + '" required></div>' +
+          '<div class="field"><label for="cp-email">E-mail (identificação da conta)</label>' +
+            '<input class="input" type="email" id="cp-email" value="' + esc(u.email || '') + '" readonly disabled></div>' +
+          '<div class="auth-row-2">' +
+            '<div class="field"><label for="cp-phone">Telefone / WhatsApp</label>' +
+              '<input class="input" type="tel" id="cp-phone" name="phone" maxlength="19" autocomplete="tel" inputmode="tel" ' +
+                'value="' + esc(formattedPhone) + '" placeholder="(84) 99999-9999" required></div>' +
+            '<div class="field"><label for="cp-birth">Data de nascimento</label>' +
+              '<input class="input" type="date" id="cp-birth" name="birth_date" max="' + esc(today) + '" ' +
+                'value="' + esc(u.birth_date || '') + '" autocomplete="bday">' +
+              '<small class="field-hint" data-birth-hint aria-live="polite">' + (age !== null ? esc(age + ' anos (privado)') : 'Não exibida publicamente') + '</small></div>' +
+          '</div>' +
+          renderLocationPicker(u.state || '', u.city || '', u.ibge_city_code || '', 'cp') +
+          '<p class="auth-form-error hidden" id="client-profile-error" role="alert"></p>' +
+          '<button type="submit" class="btn btn-success btn-block">Salvar dados</button>' +
+        '</form>' +
+      '</div>';
+    }
+
+    function renderClientReviews(state){
+      if(!state.user||state.user.role!=='client')return '';
+      const active=state.clientReviews?.owner===state.user.user_id?state.clientReviews:null;
+      const center=active||{summary:{pending:0,history:0},pending:{items:[],page:0,hasMore:false},history:{items:[],page:0,hasMore:false}};
+      const summary=center.summary||{pending:0,history:0};
+      const pendingCount=Math.max(0,Math.trunc(Number(summary.pending)||0));
+      const historyCount=Math.max(0,Math.trunc(Number(summary.history)||0));
+      if(!state.showReviews&&!active)return '<button type="button" class="review-history-link" data-action="show-reviews" data-tab="pending">Minhas avaliações</button>';
+      if(!state.showReviews)return pendingCount?'<div class="review-summary"><span>Você tem <strong>'+esc(pendingCount)+'</strong> atendimento'+(pendingCount===1?'':'s')+' para avaliar.</span>'+ 
+        '<button type="button" class="btn btn-outline btn-sm" data-action="show-reviews" data-tab="pending">Avaliar atendimentos</button>'+ 
+        (historyCount?'<button type="button" class="review-history-link" data-action="show-reviews" data-tab="history">Histórico</button>':'')+'</div>':
+        historyCount?'<button type="button" class="review-history-link" data-action="show-reviews" data-tab="history">Minhas avaliações</button>':'';
+      const labels={technical:'Qualidade do corte',expectation:'Resultado esperado',service:'Atendimento',environment:'Ambiente',hygiene:'Higiene',punctuality:'Pontualidade',value:'Custo-benefício'};
+      const tab=state.reviewTab==='history'?'history':'pending',queue=center[tab]||{items:[],page:0,hasMore:false};
+      const entry=queue.items.find(x=>x.appointment_id===state.reviewOpen);
+      let html='<section class="card client-reviews"><div class="review-head"><h2>Minhas avaliações</h2><button type="button" class="btn btn-outline btn-sm" data-action="hide-reviews">Voltar</button></div>'+ 
+        '<div class="review-tabs" role="tablist" aria-label="Avaliações">'+[['pending','Pendentes'],['history','Histórico']].map(([key,label])=>
+          '<button type="button" role="tab" aria-selected="'+(tab===key)+'" class="'+(tab===key?'is-active':'')+'" data-action="review-tab" data-tab="'+key+'">'+label+(key==='pending'&&pendingCount?' ('+esc(pendingCount)+')':'')+'</button>').join('')+'</div>';
+      if(entry){
+        const detail=state.reviewDetail;
+        html+='<div class="review-head"><div class="review-person">'+renderAvatar(entry.professional||{},'professional-avatar')+'<div><strong>'+esc(entry.professional?.name||'Profissional')+'</strong><p>'+esc(entry.service_name)+' · '+esc(formatDateBr(entry.date))+'</p></div></div>'+ 
+          '<button type="button" class="review-history-link" data-action="close-review">Lista</button></div>';
+        if(tab==='history'){
+          if(state.reviewDetailLoading)html+='<p role="status">Carregando avaliação…</p>';
+          else if(detail?.review){const review=detail.review,scores=review.scores||{},mean=review.average;
+            html+='<div class="review-readonly"><strong>★ '+(mean===null?'—':Number(mean).toFixed(1).replace('.',','))+' de 5</strong>'+ 
+              Object.entries(labels).map(([key,label])=>'<div class="review-score"><span>'+label+'</span><strong>'+(scores[key]===null?'Não se aplica':'★ '+esc(scores[key])+' de 5')+'</strong></div>').join('')+
+              (review.comment&&review.visibility!=='removed'?'<p class="review-comment-text">'+esc(review.comment)+'</p>':'')+'<p class="muted" id="review-visibility" role="status">'+esc(({none:'Sem comentário.',private:'Comentário privado — visível somente para o profissional avaliado e a administração autorizada.',pending:'Comentário com autorização pública em conferência. Ele aparece no perfil assim que a conferência terminar.',public:'Comentário publicado anonimamente no perfil do profissional. Você pode torná-lo privado quando quiser.',reported:'Comentário em análise pela moderação.',removed:'Comentário removido pela moderação.'})[review.visibility]||'Sem comentário.')+'</p>'+
+              (review.can_withdraw?(state.reviewConfirmWithdraw===entry.appointment_id?
+                '<div class="review-confirm" role="alertdialog" aria-labelledby="rc-t" aria-describedby="rc-d"><strong id="rc-t">Tornar comentário privado?</strong><p id="rc-d">Seu comentário deixará de aparecer publicamente. Suas notas não serão alteradas.</p>'+
+                '<div class="review-confirm-actions"><button type="button" class="btn" data-action="review-withdraw-confirm" data-id="'+esc(entry.appointment_id)+'"'+(state.reviewBusy?' disabled aria-busy="true"':'')+'>'+(state.reviewBusy?'Salvando…':'Tornar privado')+'</button>'+
+                '<button type="button" class="btn btn-outline" data-action="review-withdraw-cancel"'+(state.reviewBusy?' disabled':'')+'>Cancelar</button></div></div>':
+                '<button type="button" class="btn btn-outline btn-sm" data-action="review-withdraw-ask" data-id="'+esc(entry.appointment_id)+'">Tornar comentário privado</button>'):'')+
+              '<p class="muted">As notas e o comentário não podem ser editados. Esta avaliação é definitiva.</p></div>';}
+          else html+='<p class="muted">Não foi possível carregar esta avaliação.</p>';
+        }else{
+          const scores=state.reviewDraft||{};
+          html+='<form id="form-client-review" data-appointment="'+esc(entry.appointment_id)+'" aria-busy="'+!!state.reviewBusy+'"><p class="muted">Escolha de 1 a 5 estrelas ou Não se aplica.</p>'+ 
+            Object.entries(labels).map(([key,label])=>'<fieldset class="review-stars"><legend>'+label+'</legend><div class="review-star-row">'+
+              [1,2,3,4,5].map(n=>'<label><input type="radio" name="'+key+'" value="'+n+'"'+(Number(scores[key])===n?' checked':'')+'><span aria-hidden="true">'+(Number(scores[key])>=n?'★':'☆')+'</span><span class="sr-only">'+n+' estrelas</span></label>').join('')+
+              '<label class="review-na"><input type="radio" name="'+key+'" value=""'+(scores[key]===null?' checked':'')+'>Não se aplica</label></div><small class="review-meaning" data-meaning="'+key+'">'+
+              (scores[key]===null?'Não se aplica':['','Muito ruim','Ruim','Regular','Bom','Excelente'][scores[key]]||'Selecione uma nota')+'</small></fieldset>').join('')+
+            '<label>Conte um pouco sobre sua experiência (opcional)<textarea class="input" name="comment" maxlength="1000">'+esc(state.reviewComment||'')+'</textarea></label>'+ 
+            '<span class="review-counter" id="review-counter"'+(String(state.reviewComment||'').trim()?'':' hidden')+'>'+String(state.reviewComment||'').length+' / 1000</span>'+ 
+            '<fieldset class="review-privacy" id="review-privacy"'+(String(state.reviewComment||'').trim()?'':' hidden')+'><legend>Visibilidade do comentário</legend>'+
+              '<label class="review-choice"><input type="radio" name="comment_visibility" value="public"'+(state.reviewOptIn?' checked':'')+'><span><strong>Compartilhar publicamente</strong><small>Seu comentário será publicado anonimamente no perfil do profissional assim que você enviar. Você poderá torná-lo privado depois.</small></span></label>'+
+              '<label class="review-choice"><input type="radio" name="comment_visibility" value="private"'+(state.reviewOptIn?'':' checked')+'><span><strong>Manter privado</strong><small>Seu comentário ficará visível somente para o profissional avaliado e a administração autorizada.</small></span></label>'+
+              '<p class="muted">Não inclua telefone, e-mail, endereço ou outros dados pessoais em comentários públicos.</p></fieldset>'+
+            '<p class="muted">Independentemente da escolha, suas notas serão consideradas no cálculo da reputação do profissional.</p>'+ 
+            '<p class="muted" id="review-progress">'+Object.values(scores).filter(v=>Number.isInteger(v)&&v>=1&&v<=5).length+' de 7 categorias avaliadas</p>'+ 
+            '<p class="muted">Após o envio, sua avaliação não poderá ser alterada.</p>'+ 
+            (state.reviewUncertain?'<button class="btn" type="button" data-action="verify-review">Verificar envio</button>':
+              '<button class="btn" type="submit"'+(state.reviewBusy?' disabled':'')+'>'+(state.reviewBusy?'Enviando…':'Enviar avaliação')+'</button>')+'</form>';
+        }
+      }else{
+        html+=queue.items.length?queue.items.map(item=>'<div class="review-list-row"><span>'+esc(item.professional?.name||'Profissional')+' · '+esc(item.service_name)+' · '+esc(formatDateBr(item.date))+'</span><button type="button" class="btn btn-outline btn-sm" data-action="open-review" data-id="'+esc(item.appointment_id)+'">'+(tab==='pending'?'Avaliar atendimento':'Ver avaliação')+'</button></div>').join(''):
+          '<p class="muted">'+(state.reviewListLoading?'Carregando…':tab==='pending'?'Nenhum atendimento pendente.':'Nenhuma avaliação enviada.')+'</p>';
+        if(queue.hasMore)html+='<button type="button" class="btn btn-outline btn-sm" data-action="review-load-more"'+(state.reviewListLoading?' disabled':'')+'>Carregar mais</button>';
+      }
+      return html+'</section>';
+    }
+    function renderAuthInner(m, opts, role, isPro, today) {
+      let inner = '';
+
+      if (m === 'register') {
+        inner = '<form id="form-auth" class="auth-form auth-register-form" data-mode="register" data-role="' + role + '" data-step="1" novalidate>' +
+          '<input type="hidden" name="role" value="' + role + '">' +
+          '<p class="auth-step-label" id="reg-step-label" aria-live="polite" data-reg-step="1">Etapa 1 de 2 · Seus dados</p>' +
+          '<p class="auth-step-label" data-reg-step="2" aria-live="polite">Etapa 2 de 2 · ' + (isPro ? 'Perfil profissional e senha' : 'Localização e senha') + '</p>' +
+          '<div class="role-selector" data-reg-step="1" role="radiogroup" aria-label="Escolha o tipo de conta">' +
+            '<button type="button" role="radio" class="role-card' + (!isPro ? ' is-selected' : '') + '" ' +
+              'data-action="select-register-role" data-role="client" aria-checked="' + (!isPro) + '">' +
+              '<span class="role-card-head"><span class="role-radio-dot" aria-hidden="true"></span><strong>Sou cliente</strong></span>' +
+              '<span class="role-card-desc">Quero encontrar profissionais e agendar atendimentos</span>' +
+            '</button>' +
+            '<button type="button" role="radio" class="role-card' + (isPro ? ' is-selected' : '') + '" ' +
+              'data-action="select-register-role" data-role="professional" aria-checked="' + isPro + '">' +
+              '<span class="role-card-head"><span class="role-radio-dot" aria-hidden="true"></span><strong>Sou profissional</strong></span>' +
+              '<span class="role-card-desc">Quero divulgar meus serviços e receber agendamentos</span>' +
+            '</button>' +
+          '</div>' +
+
+          '<div class="auth-section-title reg-order-personal-head" data-reg-step="1" data-pro-only' + (isPro ? '' : ' hidden') + '>Dados pessoais</div>' +
+
+          '<div class="field reg-order-name" data-reg-step="1"><label for="reg-name">Nome completo</label>' +
+            '<input class="input" type="text" id="reg-name" name="name" maxlength="80" autocomplete="name" ' +
+              'placeholder="Ex.: Maria Clara Silva" required></div>' +
+
+          '<div class="field reg-order-email" data-reg-step="1"><label for="reg-email">E-mail</label>' +
+            '<input class="input" type="email" id="reg-email" name="email" maxlength="120" autocomplete="email" autocapitalize="none" spellcheck="false" ' +
+              'inputmode="email" placeholder="voce@exemplo.com" required></div>' +
+
+          '<div class="auth-row-2 reg-order-contact" data-reg-step="1">' +
+            '<div class="field"><label for="reg-phone">Telefone / WhatsApp</label>' +
+              '<input class="input" type="tel" id="reg-phone" name="phone" maxlength="19" autocomplete="tel" ' +
+                'inputmode="tel" placeholder="(84) 99999-9999" required></div>' +
+            '<div class="field"><label for="reg-birth">Data de nascimento</label>' +
+              '<input class="input" type="date" id="reg-birth" name="birth_date" max="' + esc(today) + '" ' +
+                'autocomplete="bday" required>' +
+              '<small class="field-hint" data-birth-hint aria-live="polite"></small></div>' +
+          '</div>' +
+
+          '<div class="reg-order-password" data-reg-step="2">' +
+            renderPasswordInput('Senha', 'password', 'reg-password', 'new-password') +
+          '</div>' +
+
+          '<div class="auth-section-title reg-order-pro-head" data-reg-step="2" data-pro-only' + (isPro ? '' : ' hidden') + '>Dados profissionais</div>' +
+
+          '<div class="field reg-order-specialty" data-reg-step="2" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
+            '<label for="reg-specialty">Especialidade</label>' +
+            '<input class="input" type="text" id="reg-specialty" name="specialty" maxlength="80" ' +
+              'placeholder="Ex.: Barbearia clássica e degradê"' + (isPro ? ' required' : ' disabled') + '></div>' +
+
+          '<div class="reg-order-location" data-reg-step="2">' +
+            renderLocationPicker('', '', '', 'reg') +
+          '</div>' +
+
+          '<div class="field reg-order-address" data-reg-step="2" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
+            '<label for="reg-address">Endereço profissional</label>' +
+            '<input class="input" type="text" id="reg-address" name="address" maxlength="140" ' +
+              'placeholder="Rua, número e bairro (detalhes completos no Perfil)"' + (isPro ? '' : ' disabled') + '></div>' +
+
+          '<p class="pro-approval-note reg-order-pro-note" data-reg-step="2" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
+            'A publicação do perfil profissional depende de aprovação administrativa e das condições comerciais da plataforma. ' +
+            'Foto, apresentação, CEP detalhado e serviços podem ser configurados em seguida na aba <strong>Perfil</strong>.' +
+          '</p>' +
+          '<div id="reg-offer" class="reg-order-offer" data-reg-step="2" data-pro-only aria-live="polite"' + (isPro ? '' : ' hidden') + '>' + (isPro ? renderOfferSummary(opts.offer) : '') + '</div>' +
+
+          '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>' +
+
+          '<button type="submit" class="btn btn-block reg-order-submit" data-reg-step="2">Criar minha conta</button>' +
+          '<button type="button" class="btn btn-block reg-order-next" data-action="register-next" data-reg-step="1">Continuar</button>' +
+          '<button type="button" class="auth-link-btn reg-order-back" data-action="register-back" data-reg-step="2">Voltar aos meus dados</button>' +
+        '</form>' +
+        '<div class="auth-footer-links">' +
+          '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Já tenho conta · Entrar</button>' +
+        '</div>';
+      } else if (m === 'verify') {
+        inner = '<form id="form-auth" class="auth-form" data-mode="verify" novalidate>' +
+          (opts.from === 'login'
+            ? '<p class="muted">O cadastro de <strong>' + esc(opts.email || 'este e-mail') + '</strong> ainda não foi confirmado. Digite o código de 6 dígitos do e-mail que enviamos quando você se cadastrou, ou toque em “Reenviar código” para receber um novo.</p>'
+            : '<p class="muted">Enviamos um código de 6 dígitos para <strong>' + esc(opts.email || 'o seu e-mail') + '</strong>. Digite-o para concluir o cadastro.</p>') +
+          '<input type="hidden" name="email" value="' + esc(opts.email || '') + '">' +
+          '<div class="field"><label for="ver-code">Código de 6 dígitos</label>' +
+            '<input class="input input-code" type="text" id="ver-code" name="code" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" required></div>' +
+          '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>' +
+          '<button type="submit" class="btn btn-block">Confirmar e-mail</button>' +
+        '</form>' +
+        '<div class="auth-footer-links">' +
+          '<button type="button" class="auth-link-btn auth-link-primary" data-action="resend-verify">Reenviar código</button>' +
+          '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Voltar ao login</button>' +
+        '</div>';
+      } else if (m === 'recover') {
+        const step = opts.recoverStep === 3 ? 3 : opts.recoverStep === 2 ? 2 : 1;
+        const rEmail = String(opts.email || '');
+        const stepper = '<ol class="auth-steps" aria-label="Etapas da recuperação">' + ['E-mail', 'Código', 'Nova senha'].map((label, k) =>
+          '<li' + (k + 1 === step ? ' aria-current="step" class="is-current"' : k + 1 < step ? ' class="is-done"' : '') + '><span aria-hidden="true">' + (k + 1) + '</span>' + label + '</li>').join('') + '</ol>';
+        const err = '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>';
+        if (step === 1) {
+          inner = '<form id="form-auth" class="auth-form" data-mode="recover" data-step="1" novalidate>' + stepper +
+            '<p class="auth-help">Informe o e-mail da sua conta para receber um código de recuperação.</p>' +
+            '<div class="field"><label for="rec-email">E-mail cadastrado</label>' +
+              '<input class="input" type="email" id="rec-email" name="email" maxlength="120" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" value="' + esc(rEmail) + '" required></div>' +
+            err + '<button type="submit" class="btn btn-block">Enviar código</button></form>' +
+            '<div class="auth-footer-links"><button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Voltar ao login</button></div>';
+        } else if (step === 2) {
+          inner = '<form id="form-auth" class="auth-form" data-mode="recover" data-step="2" novalidate>' + stepper +
+            '<p class="auth-help" role="status">Se o e-mail estiver cadastrado, enviaremos um código de recuperação.</p>' +
+            '<p class="auth-help">E-mail informado: <strong>' + esc(rEmail) + '</strong></p>' +
+            '<button type="button" class="auth-link-btn auth-inline" data-action="recover-change-email">Corrigir e-mail</button>' +
+            '<div class="field"><label for="rec-code">Código de 6 dígitos</label>' +
+              '<input class="input input-code" type="text" id="rec-code" name="code" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" required></div>' +
+            err + '<button type="submit" class="btn btn-block">Continuar</button></form>' +
+            '<div class="auth-footer-links"><button type="button" class="auth-link-btn auth-link-primary" data-action="request-reset">Reenviar código</button>' +
+              '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Voltar ao login</button></div>';
+        } else {
+          inner = '<form id="form-auth" class="auth-form" data-mode="recover" data-step="3" novalidate>' + stepper +
+            '<p class="auth-help">Escolha uma nova senha para <strong>' + esc(rEmail) + '</strong>.</p>' +
+            '<input class="sr-only" type="email" name="email" value="' + esc(rEmail) + '" autocomplete="username" readonly tabindex="-1" aria-hidden="true">' +
+            renderPasswordInput('Nova senha', 'newPassword', 'rec-password', 'new-password') +
+            err + '<button type="submit" class="btn btn-block">Salvar nova senha</button></form>' +
+            '<div class="auth-footer-links"><button type="button" class="auth-link-btn" data-action="recover-back">Voltar ao código</button></div>';
+        }
+      }
+      return inner;
+    }
+
+    function renderAuthInner(m, opts, role, isPro, today) {
+      let inner = '';
+
+      if (m === 'register') {
+        inner = '<form id="form-auth" class="auth-form auth-register-form" data-mode="register" data-role="' + role + '" data-step="1" novalidate>' +
+          '<input type="hidden" name="role" value="' + role + '">' +
+          '<p class="auth-step-label" id="reg-step-label" aria-live="polite" data-reg-step="1">Etapa 1 de 2 · Seus dados</p>' +
+          '<p class="auth-step-label" data-reg-step="2" aria-live="polite">Etapa 2 de 2 · ' + (isPro ? 'Perfil profissional e senha' : 'Localização e senha') + '</p>' +
+          '<div class="role-selector" data-reg-step="1" role="radiogroup" aria-label="Escolha o tipo de conta">' +
+            '<button type="button" role="radio" class="role-card' + (!isPro ? ' is-selected' : '') + '" ' +
+              'data-action="select-register-role" data-role="client" aria-checked="' + (!isPro) + '">' +
+              '<span class="role-card-head"><span class="role-radio-dot" aria-hidden="true"></span><strong>Sou cliente</strong></span>' +
+              '<span class="role-card-desc">Quero encontrar profissionais e agendar atendimentos</span>' +
+            '</button>' +
+            '<button type="button" role="radio" class="role-card' + (isPro ? ' is-selected' : '') + '" ' +
+              'data-action="select-register-role" data-role="professional" aria-checked="' + isPro + '">' +
+              '<span class="role-card-head"><span class="role-radio-dot" aria-hidden="true"></span><strong>Sou profissional</strong></span>' +
+              '<span class="role-card-desc">Quero divulgar meus serviços e receber agendamentos</span>' +
+            '</button>' +
+          '</div>' +
+
+          '<div class="auth-section-title reg-order-personal-head" data-reg-step="1" data-pro-only' + (isPro ? '' : ' hidden') + '>Dados pessoais</div>' +
+
+          '<div class="field reg-order-name" data-reg-step="1"><label for="reg-name">Nome completo</label>' +
+            '<input class="input" type="text" id="reg-name" name="name" maxlength="80" autocomplete="name" ' +
+              'placeholder="Ex.: Maria Clara Silva" required></div>' +
+
+          '<div class="field reg-order-email" data-reg-step="1"><label for="reg-email">E-mail</label>' +
+            '<input class="input" type="email" id="reg-email" name="email" maxlength="120" autocomplete="email" autocapitalize="none" spellcheck="false" ' +
+              'inputmode="email" placeholder="voce@exemplo.com" required></div>' +
+
+          '<div class="auth-row-2 reg-order-contact" data-reg-step="1">' +
+            '<div class="field"><label for="reg-phone">Telefone / WhatsApp</label>' +
+              '<input class="input" type="tel" id="reg-phone" name="phone" maxlength="19" autocomplete="tel" ' +
+                'inputmode="tel" placeholder="(84) 99999-9999" required></div>' +
+            '<div class="field"><label for="reg-birth">Data de nascimento</label>' +
+              '<input class="input" type="date" id="reg-birth" name="birth_date" max="' + esc(today) + '" ' +
+                'autocomplete="bday" required>' +
+              '<small class="field-hint" data-birth-hint aria-live="polite"></small></div>' +
+          '</div>' +
+
+          '<div class="reg-order-password" data-reg-step="2">' +
+            renderPasswordInput('Senha', 'password', 'reg-password', 'new-password') +
+          '</div>' +
+
+          '<div class="auth-section-title reg-order-pro-head" data-reg-step="2" data-pro-only' + (isPro ? '' : ' hidden') + '>Dados profissionais</div>' +
+
+          '<div class="field reg-order-specialty" data-reg-step="2" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
+            '<label for="reg-specialty">Especialidade</label>' +
+            '<input class="input" type="text" id="reg-specialty" name="specialty" maxlength="80" ' +
+              'placeholder="Ex.: Barbearia clássica e degradê"' + (isPro ? ' required' : ' disabled') + '></div>' +
+
+          '<div class="reg-order-location" data-reg-step="2">' +
+            renderLocationPicker('', '', '', 'reg') +
+          '</div>' +
+
+          '<div class="field reg-order-address" data-reg-step="2" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
+            '<label for="reg-address">Endereço profissional</label>' +
+            '<input class="input" type="text" id="reg-address" name="address" maxlength="140" ' +
+              'placeholder="Rua, número e bairro (detalhes completos no Perfil)"' + (isPro ? '' : ' disabled') + '></div>' +
+
+          '<p class="pro-approval-note reg-order-pro-note" data-reg-step="2" data-pro-only' + (isPro ? '' : ' hidden') + '>' +
+            'A publicação do perfil profissional depende de aprovação administrativa e das condições comerciais da plataforma. ' +
+            'Foto, apresentação, CEP detalhado e serviços podem ser configurados em seguida na aba <strong>Perfil</strong>.' +
+          '</p>' +
+          '<div id="reg-offer" class="reg-order-offer" data-reg-step="2" data-pro-only aria-live="polite"' + (isPro ? '' : ' hidden') + '>' + (isPro ? renderOfferSummary(opts.offer) : '') + '</div>' +
+
+          '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>' +
+
+          '<button type="submit" class="btn btn-block reg-order-submit" data-reg-step="2">Criar minha conta</button>' +
+          '<button type="button" class="btn btn-block reg-order-next" data-action="register-next" data-reg-step="1">Continuar</button>' +
+          '<button type="button" class="auth-link-btn reg-order-back" data-action="register-back" data-reg-step="2">Voltar aos meus dados</button>' +
+        '</form>' +
+        '<div class="auth-footer-links">' +
+          '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Já tenho conta · Entrar</button>' +
+        '</div>';
+      } else if (m === 'verify') {
+        inner = '<form id="form-auth" class="auth-form" data-mode="verify" novalidate>' +
+          (opts.from === 'login'
+            ? '<p class="muted">O cadastro de <strong>' + esc(opts.email || 'este e-mail') + '</strong> ainda não foi confirmado. Digite o código de 6 dígitos do e-mail que enviamos quando você se cadastrou, ou toque em “Reenviar código” para receber um novo.</p>'
+            : '<p class="muted">Enviamos um código de 6 dígitos para <strong>' + esc(opts.email || 'o seu e-mail') + '</strong>. Digite-o para concluir o cadastro.</p>') +
+          '<input type="hidden" name="email" value="' + esc(opts.email || '') + '">' +
+          '<div class="field"><label for="ver-code">Código de 6 dígitos</label>' +
+            '<input class="input input-code" type="text" id="ver-code" name="code" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" required></div>' +
+          '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>' +
+          '<button type="submit" class="btn btn-block">Confirmar e-mail</button>' +
+        '</form>' +
+        '<div class="auth-footer-links">' +
+          '<button type="button" class="auth-link-btn auth-link-primary" data-action="resend-verify">Reenviar código</button>' +
+          '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Voltar ao login</button>' +
+        '</div>';
+      } else if (m === 'recover') {
+        const step = opts.recoverStep === 3 ? 3 : opts.recoverStep === 2 ? 2 : 1;
+        const rEmail = String(opts.email || '');
+        const stepper = '<ol class="auth-steps" aria-label="Etapas da recuperação">' + ['E-mail', 'Código', 'Nova senha'].map((label, k) =>
+          '<li' + (k + 1 === step ? ' aria-current="step" class="is-current"' : k + 1 < step ? ' class="is-done"' : '') + '><span aria-hidden="true">' + (k + 1) + '</span>' + label + '</li>').join('') + '</ol>';
+        const err = '<p class="auth-form-error hidden" id="auth-form-error" role="alert"></p>';
+        if (step === 1) {
+          inner = '<form id="form-auth" class="auth-form" data-mode="recover" data-step="1" novalidate>' + stepper +
+            '<p class="auth-help">Informe o e-mail da sua conta para receber um código de recuperação.</p>' +
+            '<div class="field"><label for="rec-email">E-mail cadastrado</label>' +
+              '<input class="input" type="email" id="rec-email" name="email" maxlength="120" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" value="' + esc(rEmail) + '" required></div>' +
+            err + '<button type="submit" class="btn btn-block">Enviar código</button></form>' +
+            '<div class="auth-footer-links"><button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Voltar ao login</button></div>';
+        } else if (step === 2) {
+          inner = '<form id="form-auth" class="auth-form" data-mode="recover" data-step="2" novalidate>' + stepper +
+            '<p class="auth-help" role="status">Se o e-mail estiver cadastrado, enviaremos um código de recuperação.</p>' +
+            '<p class="auth-help">E-mail informado: <strong>' + esc(rEmail) + '</strong></p>' +
+            '<button type="button" class="auth-link-btn auth-inline" data-action="recover-change-email">Corrigir e-mail</button>' +
+            '<div class="field"><label for="rec-code">Código de 6 dígitos</label>' +
+              '<input class="input input-code" type="text" id="rec-code" name="code" maxlength="6" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" required></div>' +
+            err + '<button type="submit" class="btn btn-block">Continuar</button></form>' +
+            '<div class="auth-footer-links"><button type="button" class="auth-link-btn auth-link-primary" data-action="request-reset">Reenviar código</button>' +
+              '<button type="button" class="auth-link-btn" data-action="switch-auth" data-mode="login">Voltar ao login</button></div>';
+        } else {
+          inner = '<form id="form-auth" class="auth-form" data-mode="recover" data-step="3" novalidate>' + stepper +
+            '<p class="auth-help">Escolha uma nova senha para <strong>' + esc(rEmail) + '</strong>.</p>' +
+            '<input class="sr-only" type="email" name="email" value="' + esc(rEmail) + '" autocomplete="username" readonly tabindex="-1" aria-hidden="true">' +
+            renderPasswordInput('Nova senha', 'newPassword', 'rec-password', 'new-password') +
+            err + '<button type="submit" class="btn btn-block">Salvar nova senha</button></form>' +
+            '<div class="auth-footer-links"><button type="button" class="auth-link-btn" data-action="recover-back">Voltar ao código</button></div>';
+        }
+      }
+      return inner;
+    }
+
+  UI.register('account', { renderLocationPicker, renderPasswordInput, renderOfferSummary, renderClientProfileModal, renderClientReviews, renderAuthInner });
+})();
+</script>

@@ -59,7 +59,10 @@ test('comunicado na página inicial é compacto: título, resumo limitado, data,
     assert.equal(await card.count(), 1);
     const text = await card.innerText();
     assert.match(text, /Manutenção programada no sábado/); assert.match(text, /14\/12/); assert.match(text, /Novo/); assert.match(text, /Ler comunicado/);
-    assert.ok((await card.boundingBox()).height < 190, 'não ocupa altura excessiva');
+    const height = (await card.boundingBox()).height;
+    // A mensagem traz as alturas medidas: se falhar em outro ambiente (fontes/sistema), o log já mostra qual parte cresceu.
+    const detail = await card.evaluate(c => [...c.querySelectorAll('*')].filter(e => e.getBoundingClientRect().height > 0).map(e => (e.className.baseVal === undefined ? e.className : 'svg') + '=' + Math.round(e.getBoundingClientRect().height)).join(' | ') + ' || fonte: ' + getComputedStyle(c).fontFamily + ' / ' + getComputedStyle(c).fontSize);
+    assert.ok(height < 190, 'não ocupa altura excessiva: ' + Math.round(height) + 'px; ' + detail);
   } finally { await app.close(); }
 });
 

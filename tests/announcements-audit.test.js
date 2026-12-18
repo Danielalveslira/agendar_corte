@@ -622,9 +622,9 @@ test('S03 a failure half way leaves a recoverable workbook: re-running completes
 test('S04 the schema version marker drives re-verification: an old marker or a missing sheet triggers creation without force', () => {
   const world = createBackendWorld();
   const { AppCache } = world.w;
-  assert.equal(AppCache.keys.dbInit(), 'db_init_v27');
+  assert.equal(AppCache.keys.dbInit(), 'db_init_v28');
   const marker = world.propsStore.DB_SCHEMA_VERIFIED;
-  assert.equal(marker, 'db_init_v27:sheet_backend_1');
+  assert.equal(marker, 'db_init_v28:sheet_backend_1');
   // a new execution (fresh module state) of a workbook verified under the previous version (v24): no announcement sheets yet
   downgrade(world);
   world.propsStore.DB_SCHEMA_VERIFIED = 'db_init_v24:sheet_backend_1';

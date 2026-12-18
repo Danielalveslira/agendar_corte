@@ -45,7 +45,15 @@ const Notifications = (() => {
     trial_started: { type: 'trial_started', priority: 4, label: 'Período gratuito iniciado', switch: 'Período gratuito iniciado' },
     payment_confirmed: { type: 'subscription_payment_confirmed', priority: 3, label: 'Pagamento de assinatura confirmado', switch: 'Pagamento de assinatura confirmado' }
   });
-  const ALL = SHORT.concat(COMMERCIAL);
+  /* Avisos de engajamento (lista de espera e fidelidade): mesma fila, worker, cota e idempotência. Desligados por padrão como os comerciais. */
+  const ENGAGE = ['waitlist_slot', 'loyalty_reward'];
+  Object.assign(EVENTS, {
+    waitlist_slot: { type: 'waitlist_slot_available', priority: 3, label: 'Vaga disponível (lista de espera)', switch: 'Vaga disponível (lista de espera)' },
+    loyalty_reward: { type: 'loyalty_reward_earned', priority: 4, label: 'Recompensa de fidelidade conquistada', switch: 'Recompensa de fidelidade conquistada' }
+  });
+  const OPT_IN = COMMERCIAL.concat(ENGAGE);
+  const ENGAGE_WINDOW_MINUTES = 3 * 1440;     // aviso de engajamento pendente expira em 3 dias (o de vaga expira antes, no início do horário)
+  const ALL = SHORT.concat(COMMERCIAL, ENGAGE);
   const SHORT_BY_TYPE = Object.fromEntries(ALL.map(key => [EVENTS[key].type, key]));
   const COMMERCIAL_WINDOW_MINUTES = 7 * 1440;   // e-mail comercial pendente expira em 7 dias
   const CANCEL_WINDOW_MINUTES = 24 * 60;      // cancelamento: até 24 h após o evento
@@ -60,7 +68,9 @@ const Notifications = (() => {
     DRY_RUN: 'Simulação (nenhum e-mail enviado)', LINK_BASE_UNAVAILABLE: 'URL pública não configurada', INVALID_RECIPIENT: 'Destinatário recusado pelo provedor',
     INVALID_MESSAGE: 'Mensagem inválida', MAX_ATTEMPTS: 'Tentativas esgotadas', LEASE_EXPIRED_AFTER_SEND_START: 'Resultado desconhecido (envio pode ter ocorrido)',
     PROVIDER_UNKNOWN: 'Falha ambígua do provedor (envio pode ter ocorrido)', RESULT_NOT_PERSISTED: 'Resultado não gravado (envio pode ter ocorrido)',
-    TEMPLATE_ERROR: 'Erro ao montar a mensagem', PROVIDER_QUOTA: 'Cota do provedor'
+    TEMPLATE_ERROR: 'Erro ao montar a mensagem', PROVIDER_QUOTA: 'Cota do provedor',
+    WAITLIST_MISSING: 'Solicitação de espera não encontrada', WAITLIST_INACTIVE: 'Solicitação de espera encerrada', CLIENT_HAS_ACTIVE_BOOKING: 'Cliente já possui agendamento ativo',
+    PROFESSIONAL_UNAVAILABLE: 'Profissional indisponível', SERVICE_UNAVAILABLE: 'Serviço indisponível', SLOT_TAKEN: 'Horário já ocupado antes do envio', REWARD_UNAVAILABLE: 'Recompensa não está mais disponível'
   };
   /** Modelos de envio imediato (conta e avisos da rotina): só pré-visualização; não têm interruptor nem passam pela fila. */
   const ACCOUNT_LABELS = { verify_email: 'Confirmação de e-mail (código)', verify_resend: 'Reenvio do código de verificação', password_reset: 'Recuperação de senha (código)',
@@ -75,7 +85,7 @@ const Notifications = (() => {
 
   function defaults_() {
     return { enabled: false, activated_at: '', revision: 0, updated_at: '', last_operation: '',
-      types: Object.fromEntries(ALL.map(key => [key, { on: COMMERCIAL.indexOf(key) === -1, since: '' }])) };
+      types: Object.fromEntries(ALL.map(key => [key, { on: OPT_IN.indexOf(key) === -1, since: '' }])) };
   }
   /** Modo seguro por padrão: enabled=false. Dados corrompidos caem no padrão seguro, nunca em "ligado". */
   function config() {
@@ -90,7 +100,7 @@ const Notifications = (() => {
     base.last_operation = typeof saved.last_operation === 'string' ? saved.last_operation : '';
     ALL.forEach(key => {
       const item = saved.types && saved.types[key];
-      if (item && typeof item === 'object') base.types[key] = { on: COMMERCIAL.indexOf(key) === -1 ? item.on !== false : item.on === true, since: typeof item.since === 'string' ? item.since : '' };
+      if (item && typeof item === 'object') base.types[key] = { on: OPT_IN.indexOf(key) === -1 ? item.on !== false : item.on === true, since: typeof item.since === 'string' ? item.since : '' };
     });
     return base;
   }
@@ -178,21 +188,61 @@ const Notifications = (() => {
     }
   }
 
+  /**
+   * Linha da fila para um aviso de engajamento (lista de espera / recompensa). NÃO grava: o chamador a entrega a NotificationQueue.materialize
+   * (que deduplica por event_key) com o lock da fila retido. null = módulo/tipo desligado ou evento anterior à ativação (nunca retroativo).
+   */
+  function engagementRow(key, recipientId, refKey, payload, expiresAt) {
+    try {
+      if (ENGAGE.indexOf(key) === -1 || !recipientId || !refKey) return null;
+      const cfg = config();
+      if (!isActive_(cfg, key)) return null;
+      const at = now_();
+      if (at < floorFor_(cfg, key)) return null;
+      const recipient = DB.readByKey('USERS', 'user_id', recipientId);
+      if (!recipient) return null;
+      const eventKey = 'engage:' + refKey;
+      const body = Object.assign({}, payload || {}, { id: identityTag_(recipient) });
+      return { notification_id: NotificationQueue.idFor(eventKey), event_key: eventKey, appointment_id: '', recipient_user_id: recipientId, type: EVENTS[key].type,
+        event_revision: String(refKey).slice(0, 80), event_at: at, event_payload_json: JSON.stringify(body), status: 'pending', phase: '', priority: String(EVENTS[key].priority), attempts: '0',
+        scheduled_at: at, next_attempt_at: '', expires_at: expiresAt || NotificationQueue.shift(at, ENGAGE_WINDOW_MINUTES), lease_id: '', processing_until: '', created_at: at, updated_at: at,
+        sent_at: '', last_error: '' };
+    } catch (error) {
+      console.warn(JSON.stringify({ event: 'notification_engagement_row_failed', type: String(key), error_type: error && error.name || 'Error' }));
+      return null;
+    }
+  }
+  /** Aviso de engajamento avulso (ex.: recompensa conquistada) DEPOIS de a operação já estar gravada. Nunca lança; idempotente por refKey. */
+  function enqueueEngagement(key, recipientId, refKey, payload, options) {
+    try {
+      const row = engagementRow(key, recipientId, refKey, payload, options && options.expiresAt);
+      if (!row) return { queued: false, reason: 'DISABLED' };
+      const store = () => NotificationQueue.materialize([row]);
+      const out = options && options.locked ? { locked: true, value: store() } : NotificationQueue.locked(5000, store);
+      return out.locked ? { queued: out.value.created > 0, deduped: out.value.deduped > 0 } : { queued: false, reason: 'LOCK_BUSY' };
+    } catch (error) {
+      console.warn(JSON.stringify({ event: 'notification_engagement_enqueue_failed', type: String(key), error_type: error && error.name || 'Error' }));
+      return { queued: false, reason: 'ERROR' };
+    }
+  }
+
   /* ---------------------------------------------------------------- links de implantação */
 
   /** URL base confiável: configurada no servidor, https, host do Apps Script (ou allowlist), sem credenciais, consulta ou fragmento. */
   const LEARNED_URL_KEY = 'NOTIFICATIONS_BASE_URL_LEARNED';
   /**
-   * Ordem: NOTIFICATIONS_BASE_URL (explícita) → APP_PUBLIC_BASE_URL (PWA) → URL /exec detectada AGORA → URL /exec memorizada por uma
+   * Ordem: APP_PUBLIC_BASE_URL (endereço central da PWA na Cloudflare: fonte única dos links públicos) → NOTIFICATIONS_BASE_URL (URL /exec explícita,
+   * só vale ENQUANTO a PWA não estiver configurada) → URL /exec detectada AGORA → URL /exec memorizada por uma
    * requisição web do superadmin (learnBaseUrl_). A última existe porque o gatilho temporal (worker) não enxerga a URL /exec da
    * implantação: sem ela, todo item ficaria "adiado" (LINK_BASE_UNAVAILABLE) para sempre, mesmo com o módulo ativado com sucesso.
    * A origem é sempre o servidor (nunca o cliente) e passa pela mesma validação de host.
    */
   function baseUrl() {
+    const configured = Utils.publicBaseUrl();   // APP_PUBLIC_BASE_URL: URL central da PWA (já validada: https, sem credenciais). Vence a explícita: após a migração todo link vai para a Cloudflare.
+    if (configured) return configured;
+    if (Utils.pwaMode()) return '';   // PWA: link de e-mail nunca aponta ao Apps Script. Sem APP_PUBLIC_BASE_URL os itens ficam adiados (LINK_BASE_UNAVAILABLE) até ela ser definida.
     let raw = String(props_().getProperty('NOTIFICATIONS_BASE_URL') || '').trim();
     if (!raw) {
-      const configured = Utils.publicBaseUrl();   // APP_PUBLIC_BASE_URL: URL central da PWA (já validada: https, sem credenciais)
-      if (configured) return configured;
       try { raw = String(ScriptApp.getService().getUrl() || '').trim(); } catch (_) { raw = ''; }
       if (!/\/exec$/.test(raw)) raw = String(props_().getProperty(LEARNED_URL_KEY) || '').trim();   // /dev é a versão de teste do editor: nunca vai para um cliente
       if (!/\/exec$/.test(raw)) return '';
@@ -201,8 +251,9 @@ const Notifications = (() => {
   }
   /** Origem da URL usada nos links (diagnóstico): explicit | central | live | learned | none. */
   function baseUrlSource_() {
-    if (String(props_().getProperty('NOTIFICATIONS_BASE_URL') || '').trim()) return validBase_(String(props_().getProperty('NOTIFICATIONS_BASE_URL')).trim()) ? 'explicit' : 'none';
     if (Utils.publicBaseUrl()) return 'central';
+    if (Utils.pwaMode()) return 'none';
+    if (String(props_().getProperty('NOTIFICATIONS_BASE_URL') || '').trim()) return validBase_(String(props_().getProperty('NOTIFICATIONS_BASE_URL')).trim()) ? 'explicit' : 'none';
     let live = '';
     try { live = String(ScriptApp.getService().getUrl() || '').trim(); } catch (_) { live = ''; }
     if (/\/exec$/.test(live) && validBase_(live)) return 'live';
@@ -338,6 +389,7 @@ const Notifications = (() => {
     try { payload = JSON.parse(item.event_payload_json || '{}') || {}; } catch (_) { return suppress_('INVALID_STATE'); }
 
     if (COMMERCIAL.indexOf(key) !== -1) return evaluateCommercial_(item, key, payload);
+    if (ENGAGE.indexOf(key) !== -1) return evaluateEngagement_(item, key, payload);
 
     const apt = DB.readByKey('APPOINTMENTS', 'appointment_id', item.appointment_id);
     if (!apt) return suppress_('APPOINTMENT_MISSING');
@@ -388,6 +440,27 @@ const Notifications = (() => {
     } else {
       model.price = null; model.cta_url = appLink_(base, 'review', apt.appointment_id);
     }
+    let rendered;
+    try { rendered = EmailTemplates.render(key, model); } catch (_) { return { action: 'fail', reason: 'TEMPLATE_ERROR' }; }
+    return { action: 'send', to: address, message: { to: address, subject: rendered.subject, body: rendered.text, htmlBody: rendered.html } };
+  }
+
+  /** Revalida destinatário (cliente) e o fato de engajamento imediatamente antes do envio. Aviso entregue nunca garante vaga nem desconto. */
+  function evaluateEngagement_(item, key, payload) {
+    const recipient = DB.readByKey('USERS', 'user_id', item.recipient_user_id);
+    if (!recipient) return suppress_('RECIPIENT_MISSING');
+    if (recipient.status !== 'active') return suppress_('RECIPIENT_INACTIVE');
+    if (recipient.role !== 'client') return suppress_('RECIPIENT_INVALID_ROLE');
+    if (recipient.email_verified !== 'verified') return suppress_('EMAIL_NOT_VERIFIED');
+    const address = String(recipient.email || '').trim().toLowerCase();
+    if (!EmailService.isValidAddress(address)) return suppress_('EMAIL_INVALID');
+    if (payload.id && payload.id !== identityTag_(recipient)) return suppress_('RECIPIENT_CHANGED');
+    const base = baseUrl();
+    if (!base) return { action: 'defer', reason: 'LINK_BASE_UNAVAILABLE', minutes: 15 };
+    const checked = key === 'waitlist_slot' ? Waitlist.checkNotice(payload, recipient) : Loyalty.checkRewardNotice(payload, recipient);
+    if (checked.reason) return suppress_(checked.reason);
+    const model = Object.assign({ first_name: recipient.name, cta_url: base }, checked.model);
+    if (key === 'waitlist_slot' && checked.model.slug) model.cta_url = base + '?p=' + encodeURIComponent(checked.model.slug) + '&date=' + encodeURIComponent(checked.model.date);
     let rendered;
     try { rendered = EmailTemplates.render(key, model); } catch (_) { return { action: 'fail', reason: 'TEMPLATE_ERROR' }; }
     return { action: 'send', to: address, message: { to: address, subject: rendered.subject, body: rendered.text, htmlBody: rendered.html } };
@@ -491,6 +564,8 @@ const Notifications = (() => {
     if (!cfg.enabled) return finish('disabled');
     if (!acquireWorkerLease_(workerId)) return finish('busy');
     try {
+      try { const drained = typeof Waitlist !== 'undefined' ? Waitlist.drain() : null; report.waitlist_queued = drained ? drained.queued || 0 : 0; } catch (_) { report.waitlist_queued = 0; }   // vagas liberadas -> avisos (melhor esforço; nunca derruba o worker)
+      try { const rewards = typeof Loyalty !== 'undefined' ? Loyalty.drain() : null; report.loyalty_queued = rewards ? rewards.queued || 0 : 0; } catch (_) { report.loyalty_queued = 0; }   // recompensas emitidas -> avisos (idempotente por recompensa)
       report.reconciled = reconcile().created || 0;
       const quota = EmailService.quota();
       report.quota = { known: quota.known, remaining: quota.remaining, at: quota.at, reserve: EmailService.reserve() };
@@ -585,6 +660,8 @@ const Notifications = (() => {
   function dailyMaintenance() {
     const out = { reconciled: 0, purged: 0 };
     try { out.reconciled = reconcile().created || 0; } catch (_) { /* melhor esforço */ }
+    try { if (typeof Waitlist !== 'undefined') { Waitlist.drain(); out.waitlist_expired = Waitlist.expireDue(); } } catch (_) { /* melhor esforço */ }
+    try { if (typeof Loyalty !== 'undefined') out.loyalty = Loyalty.dailyMaintenance(); } catch (_) { /* melhor esforço */ }
     try { const purge = NotificationQueue.purge(); out.purged = purge.locked ? purge.value.purged : 0; } catch (_) { /* melhor esforço */ }
     return out;
   }
@@ -669,7 +746,7 @@ const Notifications = (() => {
     learnBaseUrl_();
     const operationId = operationId_(opId);
     const input = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : null;
-    if (!input || typeof input.enabled !== 'boolean' || !input.types || typeof input.types !== 'object' || SHORT.some(key => typeof input.types[key] !== 'boolean') || COMMERCIAL.some(key => input.types[key] !== undefined && typeof input.types[key] !== 'boolean')) Utils.throwError('Configuração inválida.', 'INVALID_INPUT');
+    if (!input || typeof input.enabled !== 'boolean' || !input.types || typeof input.types !== 'object' || SHORT.some(key => typeof input.types[key] !== 'boolean') || OPT_IN.some(key => input.types[key] !== undefined && typeof input.types[key] !== 'boolean')) Utils.throwError('Configuração inválida.', 'INVALID_INPUT');
     const expected = Number(input.expected_revision);
     if (!Number.isInteger(expected) || expected < 0) Utils.throwError('Configuração inválida.', 'INVALID_INPUT');
     const out = NotificationQueue.locked(10000, () => {
@@ -856,8 +933,8 @@ const Notifications = (() => {
       ? 'Ambiente sem envio real autorizado: nada foi enviado (simulação).' : 'Aceito pelo provedor. Isso não garante a chegada à caixa de entrada.' };
   }
 
-  return { config, recordIntent, enqueueCommercial, reconcile, runWorker, dailyMaintenance, diagnostics, gapReport, baseUrlSource: baseUrlSource_, overview, saveConfig, history, issues, reprocess, preview, sendTest, baseUrl, eventKey_,
-    EVENTS, SHORT, COMMERCIAL, HANDLER, TRIGGER_MINUTES_ALLOWED, BATCH_LIMIT, MAX_ATTEMPTS, RETRY_MINUTES, WORKER_LEASE_KEY, PAUSED_KEY, triggerInspection_, reasonLabel_ };
+  return { config, recordIntent, enqueueCommercial, engagementRow, enqueueEngagement, reconcile, runWorker, dailyMaintenance, diagnostics, gapReport, baseUrlSource: baseUrlSource_, overview, saveConfig, history, issues, reprocess, preview, sendTest, baseUrl, eventKey_,
+    EVENTS, SHORT, COMMERCIAL, ENGAGE, HANDLER, TRIGGER_MINUTES_ALLOWED, BATCH_LIMIT, MAX_ATTEMPTS, RETRY_MINUTES, WORKER_LEASE_KEY, PAUSED_KEY, triggerInspection_, reasonLabel_ };
 })();
 
 /* ===================================================================== pontos de entrada (editor / gatilho) */

@@ -1,6 +1,6 @@
 # Agenda de Cortes — LEIA-ME PRIMEIRO
 
-Agenda de barbearia/salão: **Google Apps Script** (regras de negócio) + **Google Sheets** (banco de dados) + **PWA** servido pelo **Cloudflare Workers + Static Assets** (Worker `agenda-de-cortes`, plano gratuito). A versão tradicional (`google.script.run`, URL `/exec`) continua funcionando até o PWA ser publicado e validado.
+Agenda de barbearia/salão: **Google Apps Script** (regras de negócio) + **Google Sheets** (banco de dados) + **PWA** servido pelo **Cloudflare Workers + Static Assets** (Worker `agendar-corte`, plano gratuito). A versão tradicional (`google.script.run`, URL `/exec`) continua funcionando até o PWA ser publicado e validado.
 
 ## O que usar, em uma tabela
 
@@ -9,7 +9,7 @@ Agenda de barbearia/salão: **Google Apps Script** (regras de negócio) + **Goog
 | **Editar o sistema** | os arquivos-fonte (veja "Onde editar") |
 | **Atualizar o Apps Script** | `pacotes\apps-script\` (completo) ou `pacotes\atualizacao-incremental\` (só o que mudou), lendo `pacotes\INSTRUCOES_DE_ATUALIZACAO.txt` → `docs/ATUALIZACAO_APPS_SCRIPT.md` |
 | **Levar o projeto ao computador pessoal** | `pacotes\agenda-de-cortes-transferencia.zip` + `pacotes\agenda-de-cortes-transferencia.sha256` |
-| **Publicar no Cloudflare** | `docs/GUIA_PUBLICACAO_PRODUCAO.md` (único guia) |
+| **Publicar no Cloudflare** | `docs/GUIA_PUBLICACAO_PRODUCAO.md` (único guia): 1ª vez pelo script manual; depois, publicação automática pelo GitHub (Parte 13) |
 | **Configurar e-mails** | `docs/CONFIGURACAO_NOTIFICACOES.md` |
 | **Voltar atrás** | `docs/ROLLBACK.md` |
 
@@ -50,6 +50,17 @@ Regra de ouro: **corrija sempre a fonte e gere de novo**. Nenhuma alteração fe
 | `npm run deploy:producao` | Publica no Worker (exige confirmação digitada; só no computador pessoal) |
 | `node scripts/smoke.mjs <url>` | Verificação rápida pós-publicação |
 
+## GitHub + Cloudflare (resumo)
+
+| O quê | Quem faz |
+|---|---|
+| Código e histórico | GitHub, repositório `Danielalveslira/agendar_corte`, branch `main` |
+| Verificação de cada alteração (`.github/workflows/ci.yml`) | GitHub Actions — **só verifica, nunca publica** |
+| Publicação do PWA + Worker `agendar-corte` | Cloudflare Workers Builds (depois da 1ª publicação manual validada) |
+| Publicação do Apps Script | Manual, pelo pacote (`.github/workflows/apps-script-publicar.yml` é opcional e também manual) |
+
+Configuração a digitar na Cloudflare (Workers & Pages → agendar-corte → Settings → Builds → Connect): repositório `Danielalveslira/agendar_corte` · branch de produção `main` · Root directory `/` · Build command `npm test && npm run build` · Deploy command `npx wrangler deploy` · Preview Builds **desativado**. Passo a passo e pré-requisitos: `docs/GUIA_PUBLICACAO_PRODUCAO.md`, Parte 13.
+
 ## Integridade e versão
 
 * **ZIP de transferência:** compare o SHA-256 (`Get-FileHash .\pacotes\agenda-de-cortes-transferencia.zip -Algorithm SHA256`) com o conteúdo de `agenda-de-cortes-transferencia.sha256`.
@@ -72,4 +83,4 @@ Regra de ouro: **corrija sempre a fonte e gere de novo**. Nenhuma alteração fe
 
 ## Restrições do ambiente atual
 
-Este computador (empresa) é **espelho**: não há `wrangler login`, `clasp login`, deploy, credenciais de produção nem envio real de e-mail aqui. A publicação definitiva acontece no computador pessoal, seguindo `docs/GUIA_PUBLICACAO_PRODUCAO.md`. O projeto **não é um repositório Git**; a cópia de recuperação anterior à última limpeza está fora da pasta (`..\agendamento_corte_recuperacao\`).
+O computador da empresa é **espelho**: não há `wrangler login`, `clasp login`, deploy, credenciais de produção nem envio real de e-mail aqui. A publicação definitiva acontece no computador pessoal (ou pela Cloudflare/GitHub, depois de configurados), seguindo `docs/GUIA_PUBLICACAO_PRODUCAO.md`. O repositório é público: **nunca** versione segredos (`docs/SEGURANCA.md`).

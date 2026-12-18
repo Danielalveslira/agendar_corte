@@ -1,0 +1,109 @@
+<script>
+/**
+ * ComponentsEngage.html — lista de espera e fidelidade do cliente (janela "Avise-me quando surgir uma vaga", Minhas listas de espera, Minha fidelidade).
+ * Módulo de interface sob demanda do cliente: registra suas funções em UI (UI.register) e usa só o que Components.html exporta.
+ * PWA: pacote "engage" baixado quando a tela aparece (AgendaLazy). Apps Script (legado): já vem na página.
+ * Todo texto vindo do servidor é escapado; nenhuma decisão de elegibilidade ou de valor é tomada aqui (o servidor decide).
+ */
+(function () {
+  'use strict';
+  const { esc, icon, plural, sheetHead, formatDateBr, formatDateLong } = UI;
+
+  const PERIODS = [['morning', 'Manhã'], ['afternoon', 'Tarde'], ['evening', 'Noite'], ['any', 'Qualquer horário']];
+  const SPANS = [['day', 'Só este dia'], ['week', 'Este dia e os próximos 3']];
+  const STATUS = { active: 'Ativa', fulfilled: 'Atendida', cancelled: 'Cancelada', expired: 'Encerrada' };
+  const REWARD_STATUS = { available: 'Disponível', redeemed: 'Usada', expired: 'Vencida', revoked: 'Cancelada' };
+  const day = v => (v ? formatDateBr(String(v).slice(0, 10)) : '');
+
+  /** Janela "Avise-me quando surgir uma vaga". Não reserva nada: o texto deixa isso explícito antes e depois. */
+  function renderWaitlistSheet(s) {
+    const form = (s.eng && s.eng.form) || {}, ctx = UI.agCtx(s), pro = ctx.pro || {}, service = ctx.service || {};
+    let html = sheetHead('sheet-title', 'Avise-me quando surgir uma vaga');
+    const result = form.result;
+    if (result && result.created) {
+      const r = result.request || {};
+      return html + '<div class="cx-wl-ok" role="status"><p><strong>Você está na lista de espera.</strong></p><p class="cx-note">' + esc((r.professional && r.professional.name) || pro.name || '') + ' · ' + esc(r.service_name || service.name || '') + ' · ' +
+        esc(day(r.date_start)) + (r.date_end && r.date_end !== r.date_start ? ' a ' + esc(day(r.date_end)) : '') + ' · ' + esc(r.period_label || '') + '</p>' +
+        '<p class="cx-note">Se surgir uma vaga, avisamos por e-mail. O horário só é seu depois que você confirmar o agendamento.</p>' +
+        '<div class="cx-sheet-actions"><button type="button" class="btn" data-action="close-modal">Fechar</button><button type="button" class="cx-link" data-action="engage-open" data-page="waitlist">Ver minhas listas de espera</button></div></div>';
+    }
+    if (result && result.available) {
+      return html + '<div class="cx-wl-ok" role="status"><p><strong>Já existe um horário disponível.</strong></p><p class="cx-note">' + esc(day(result.available.date)) + ' às ' + esc(result.available.time) +
+        '. Feche esta janela e escolha o horário na agenda antes que seja ocupado.</p><div class="cx-sheet-actions"><button type="button" class="btn" data-action="waitlist-see-slots" data-date="' + esc(result.available.date) + '">Ver horários</button></div></div>';
+    }
+    html += '<div class="cx-wl-sum"><strong>' + esc(pro.name || 'Profissional') + '</strong><span class="cx-note">' + esc(service.name || 'Serviço') + ' · ' + esc(formatDateLong(form.date)) + '</span></div>';
+    html += '<fieldset class="cx-wl-opts"><legend>Período preferido</legend>' + PERIODS.map(p => '<button type="button" class="cx-wl-opt" data-action="waitlist-period" data-period="' + p[0] + '" aria-pressed="' + (form.period === p[0]) + '">' + p[1] + '</button>').join('') + '</fieldset>';
+    html += '<fieldset class="cx-wl-opts"><legend>Quando</legend>' + SPANS.map(p => '<button type="button" class="cx-wl-opt" data-action="waitlist-span" data-span="' + p[0] + '" aria-pressed="' + (form.span === p[0]) + '">' + p[1] + '</button>').join('') + '</fieldset>';
+    html += '<p class="cx-note">Isso <strong>não reserva</strong> o horário. Se uma vaga surgir, enviamos um aviso por e-mail e você decide se agenda. Outras pessoas também podem estar na lista, e o primeiro a confirmar fica com o horário. Você pode sair da lista quando quiser.</p>';
+    if (form.error) html += '<p class="cx-error" role="alert" id="sheet-error">' + esc(form.error) + '</p>';
+    return html + '<div class="cx-sheet-actions"><button type="button" class="btn" data-action="waitlist-submit"' + (form.busy ? ' disabled aria-busy="true"' : '') + '>' + (form.busy ? 'Entrando na lista…' : 'Entrar na lista de espera') + '</button>' +
+      '<button type="button" class="cx-link" data-action="close-modal">Agora não</button></div>';
+  }
+
+  function head(title) {
+    return '<div class="cx-agenda-head"><button type="button" class="cx-back" data-action="engage-back" aria-label="Voltar ao perfil">' + icon('left', 22) + '</button><h1>' + esc(title) + '</h1></div>';
+  }
+  function state_(box, retryAction, emptyText) {
+    if (!box.data && !box.error) return '<p class="cx-note" role="status" aria-busy="true">Carregando…</p>';
+    if (box.error && !box.data) return '<p class="cx-error" role="alert">' + esc(box.error) + '</p><button type="button" class="btn btn-outline" data-action="' + retryAction + '">Tentar novamente</button>';
+    return '';
+  }
+  function waitItem(item, confirm) {
+    const active = item.status === 'active', range = day(item.date_start) + (item.date_end && item.date_end !== item.date_start ? ' a ' + day(item.date_end) : '');
+    let html = '<li class="cx-wl-item" data-wait="' + esc(item.id) + '"><strong>' + esc((item.professional && item.professional.name) || 'Profissional') + '</strong>' +
+      '<div class="cx-wl-meta"><span>' + esc(item.service_name || '') + '</span><span>' + esc(range) + '</span><span>' + esc(item.period_label || '') + '</span></div>' +
+      '<span class="cx-wl-badge' + (active ? ' is-active' : '') + '">' + esc(STATUS[item.status] || 'Encerrada') + '</span>';
+    if (item.notices) html += '<p class="cx-note">' + item.notices + ' ' + plural(item.notices, 'aviso enviado', 'avisos enviados') + '.</p>';
+    if (active) {
+      html += confirm === item.id
+        ? '<div class="cx-wl-actions" role="group" aria-label="Confirmar saída da lista"><button type="button" class="btn" data-action="waitlist-leave-confirm" data-id="' + esc(item.id) + '">Confirmar saída</button><button type="button" class="btn btn-outline" data-action="waitlist-leave-keep">Continuar na lista</button></div>'
+        : '<div class="cx-wl-actions"><button type="button" class="btn btn-outline" data-action="waitlist-leave" data-id="' + esc(item.id) + '">Sair da lista</button></div>';
+    }
+    return html + '</li>';
+  }
+  function renderWaitlistPage(s) {
+    const e = s.eng, box = e.wait, data = box.data;
+    let html = head('Minhas listas de espera') + '<p class="cx-note">Você é avisado por e-mail quando surge uma vaga. Avisar não reserva o horário.</p>';
+    const pending = state_(box, 'engage-retry', '');
+    if (pending) return html + pending;
+    if (box.error) html += '<p class="cx-error" role="alert">' + esc(box.error) + '</p>';
+    if (!data.active.length && !data.recent.length) return html + '<div class="cx-empty"><p>Você não está em nenhuma lista de espera.</p><p class="cx-note">Quando um dia estiver sem vagas, use “Avise-me quando surgir uma vaga” na agenda.</p></div>';
+    html += '<h2 class="cx-h3">Ativas (' + data.active.length + (data.max_active ? ' de ' + data.max_active : '') + ')</h2>';
+    html += data.active.length ? '<ul class="cx-wl-list">' + data.active.map(i => waitItem(i, e.confirmLeave)).join('') + '</ul>' : '<p class="cx-note">Nenhuma lista ativa.</p>';
+    if (data.recent.length) html += '<h2 class="cx-h3">Recentes</h2><ul class="cx-wl-list">' + data.recent.map(i => waitItem(i, '')).join('') + '</ul>';
+    return html;
+  }
+
+  function loyaltyCard(card) {
+    const prog = card.program, p = card.progress || { count: 0, target: 0 }, pct = p.target ? Math.max(0, Math.min(100, p.count / p.target * 100)) : 0;
+    const pro = card.professional || {};
+    let html = '<li class="cx-ly-card"><strong>' + esc(pro.name || 'Profissional') + '</strong>';
+    if (prog && card.active) {
+      html += '<div class="cx-ly-progress"><span class="cx-ly-num">' + p.count + ' de ' + p.target + '</span><span class="cx-note">' + plural(p.target, 'atendimento concluído', 'atendimentos concluídos') + ' neste cartão</span>' +
+        '<span class="cx-ly-bar" role="progressbar" aria-label="Progresso do cartão de fidelidade" aria-valuemin="0" aria-valuemax="' + p.target + '" aria-valuenow="' + p.count + '"><i style="width:' + pct.toFixed(0) + '%"></i></span></div>' +
+        '<p class="cx-note">Ao completar, você ganha ' + prog.discount_percent + '% de desconto em um próximo atendimento' + (Array.isArray(prog.services) ? ' dos serviços participantes (' + prog.services.map(x => esc(x.name)).join(', ') + ')' : '') + ', válido por ' + prog.validity_days + ' ' + plural(prog.validity_days, 'dia', 'dias') + '.</p>';
+    } else {
+      html += '<p class="cx-note">Este profissional não está com o programa ativo no momento. Seus resultados anteriores continuam registrados.</p>';
+    }
+    if (card.rewards && card.rewards.length) {
+      html += '<ul class="cx-ly-rewards" aria-label="Recompensas">' + card.rewards.map(r => '<li><span><strong>' + r.discount_percent + '% de desconto</strong> · ' + esc(REWARD_STATUS[r.status] || '') + '</span><span class="cx-note">' +
+        (r.status === 'available' ? 'até ' + esc(day(r.expires_at)) : r.status === 'redeemed' ? 'em ' + esc(day(r.redeemed_at)) : r.status === 'expired' ? 'venceu em ' + esc(day(r.expires_at)) : '') + '</span></li>').join('') + '</ul>';
+    }
+    return html + '</li>';
+  }
+  function renderLoyaltyPage(s) {
+    const box = s.eng.loy;
+    let html = head('Minha fidelidade');
+    const pending = state_(box, 'engage-retry', '');
+    if (pending) return html + pending;
+    if (box.error) html += '<p class="cx-error" role="alert">' + esc(box.error) + '</p>';
+    html += '<ul class="cx-ly-how"><li>Cada atendimento concluído conta um ponto no cartão daquele profissional.</li><li>Ao completar o cartão, você ganha um desconto para um próximo atendimento.</li><li>O desconto é aplicado pelo profissional antes da cobrança. Ele não é automático, não é transferível e tem validade.</li></ul>';
+    const cards = (box.data && box.data.cards) || [];
+    if (!cards.length) return html + '<div class="cx-empty"><p>Você ainda não tem cartões de fidelidade.</p><p class="cx-note">Eles aparecem aqui quando um profissional que você frequenta ativa o programa.</p></div>';
+    return html + '<ul class="cx-ly-list">' + cards.map(loyaltyCard).join('') + '</ul>';
+  }
+  function renderEngagePage(s) { return s.eng.page === 'loyalty' ? renderLoyaltyPage(s) : renderWaitlistPage(s); }
+
+  UI.register('engage', { renderWaitlistSheet, renderEngagePage });
+})();
+</script>

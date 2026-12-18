@@ -392,6 +392,8 @@ test('Frontend ClientServices IBGE lookup caches per UF, normalizes accents, ded
   const compCode = fs.readFileSync(path.join(__dirname, '..', 'Components.html'), 'utf8').replace(/<\/?script[^>]*>/gi, '');
   vm.runInContext(csCode + '\nthis.Api = Api;', clientCtx);
   vm.runInContext(compCode + '\nthis.UI = UI;', clientCtx);
+  // cadastro/confirmação/recuperação vivem no módulo "account" (carregado sob demanda na PWA; no teste, já registrado)
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'ComponentsAccount.html'), 'utf8').replace(/<\/?script[^>]*>/gi, ''), clientCtx);
 
   // Deduplicates concurrent IBGE requests and caches result
   const [r1, r2] = await Promise.all([

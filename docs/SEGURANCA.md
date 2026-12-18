@@ -134,6 +134,8 @@ Detalhes de cache e kill switch: `docs/ARQUITETURA.md` e `docs/ROLLBACK.md`.
 | Outras propriedades secretas (`AUTH_HMAC_SECRET`, TOTP do superadmin etc.) | Somente Propriedades do script | Qualquer arquivo ou canal |
 | Arquivo temporário de segredos | Fora do projeto, só durante a publicação | Dentro da pasta do projeto (a publicação recusa) |
 
+`wrangler.jsonc` declara só os **nomes** em `secrets.required`: o `wrangler deploy` (inclusive o da Cloudflare Workers Builds) recusa publicar se faltar algum no Worker, e as publicações seguintes mantêm os valores gravados. O GitHub Actions **não** recebe nenhum segredo da Cloudflare. **Histórico do Git:** em 2026-12-15 o histórico do repositório (público) foi varrido e só continha valores de exemplo/local (`.dev.vars.example`, fixtures de teste); nenhuma credencial real. Se algum dia um segredo real for versionado, troque-o (seção 3.1) — não basta apagar o arquivo.
+
 Mínimo de 32 caracteres para o segredo de integração; comparação em tempo constante; mesma resposta para chave desconhecida e assinatura errada. `.dev.vars` está no `.gitignore` e no `.claspignore`; o pacote de transferência varre o conteúdo atrás de padrões de credencial e recusa `.dev.vars`, `segredos*.json`, `.env*`, `.clasp.json` e `.clasprc.json`.
 
 ### 7.2 Como os segredos NUNCA circulam
@@ -174,7 +176,7 @@ Operação e diagnóstico completos: `docs/CONFIGURACAO_NOTIFICACOES.md`.
 * **Envio real só autorizado.** Em produção (sem `APP_ENVIRONMENT`) o módulo ativado envia de verdade; fora de produção o envio é **simulado (dry-run)**, salvo `NOTIFICATIONS_REAL_SEND_AUTHORIZED=true` **e** destinatário na lista de caixas de teste (`NOTIFICATIONS_TEST_ALLOWLIST`, máx. 20). Em produção, **não** defina `APP_ENVIRONMENT`, `NOTIFICATIONS_REAL_SEND_AUTHORIZED` nem `NOTIFICATIONS_TEST_ALLOWLIST`. Testes de e-mail real dependem de autorização específica do proprietário.
 * **Sem retroativo.** Ativar vale para frente; nada acumulado é reenviado ao corrigir problema. Itens `failed`/`uncertain` só são reprocessados um a um, por superadmin, com decisão explícita.
 * Reservas: o processador nunca consome os últimos 30 envios do dia (ficam para código de cadastro e recuperação de senha); cota ilegível = nada é enviado; e-mail de cliente não verificado = item suprimido.
-* Links usam `APP_PUBLIC_BASE_URL`/`NOTIFICATIONS_BASE_URL` válidos (`https`, sem credenciais); endereço de teste `/dev` nunca vira link.
+* Links usam `APP_PUBLIC_BASE_URL` (vence; obrigatória em modo PWA, onde a ausência dela **bloqueia** o link em vez de apontar para o Apps Script) ou, no modo legado, `NOTIFICATIONS_BASE_URL`, válidos (`https`, sem credenciais); endereço de teste `/dev` nunca vira link. No navegador, `AgendaLinks` reconstrói todo link público/TV sobre a origem atual, validando slug e chave (sem open redirect); a chave da TV só viaja no fragmento (`#tv=`) e o QR é sempre o perfil público, sem chave.
 * Pausa de emergência: `pausarNotificacoes` / `removerGatilhoNotificacoes` (reversíveis, nada é apagado).
 
 ## 10. Acesso legado (`LEGACY_WEB_ACCESS`)
@@ -228,5 +230,6 @@ Só ative `off` depois de a PWA passar em todo o roteiro de validação **e** de
 7. Credencial do Modo TV viaja em fragmento de URL e fica no histórico/favoritos do navegador da TV; mitigada por ser somente leitura, revogável na hora e fora do servidor (fragmento).
 8. A trava do proprietário não distingue pessoas que usam a sessão Google do proprietário (seção 8).
 9. Web Push **não** foi implementado.
+9a. **`npm audit` completo mostra 8 avisos (6 moderados, 2 altos)**, todos na cadeia de desenvolvimento do `@google/clasp` (`glob`, `minimatch`, `zod` e derivados). O PWA e o Worker não têm dependências de produção (`npm audit --omit=dev` = 0) e essas ferramentas só rodam na máquina do proprietário ou no workflow manual do Apps Script, sem entrada de terceiros. `npm audit fix --force` instalaria o `clasp` 2.5.0 (versão anterior, incompatível com o fluxo atual), por isso **não** foi aplicado; reavalie quando sair uma versão do `clasp` com as dependências corrigidas.
 10. Sem teste de intrusão externo e sem teste contra Google/Cloudflare reais em dispositivos reais; a validação é por testes automatizados e de navegador local. Não é possível verificar daqui o que o Google expõe além do `doGet`/`doPost` do projeto.
 11. A validação do comportamento no ambiente publicado (Apps Script real, e-mail real) é manual e feita pelo proprietário.

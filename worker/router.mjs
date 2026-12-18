@@ -11,6 +11,7 @@ import {
 } from './session.mjs';
 import { UpstreamError, callGateway } from './upstream.mjs';
 import { createLimiter } from './ratelimit.mjs';
+import { callD1 } from './d1/operations.mjs';
 
 const MAX_BODY_BYTES = 100000;
 const MAX_ARGS = 12;
@@ -26,7 +27,7 @@ const STATUS_BY_CODE = Object.freeze({
   UNAUTHORIZED: 401, ADMIN_SESSION_EXPIRED: 401, INVALID_CREDENTIALS: 401, FORBIDDEN: 403, NOT_FOUND: 404,
   RATE_LIMIT: 429, LIMIT: 429, BUSY: 503, AI_UNAVAILABLE: 503, AI_CIRCUIT_OPEN: 503, INTERNAL_ERROR: 500,
   CONFLICT: 409, STALE_ACTION: 409, REQUEST_USED: 409, PRICE_CHANGED: 409, PROFILE_CONFLICT: 409, SUPERSEDED: 409,
-  INVALID_STATE: 409, EXPIRED: 410, CONVERSATION_EXPIRED: 410
+  INVALID_STATE: 409, EXPIRED: 410, CONVERSATION_EXPIRED: 410, NOT_IMPLEMENTED: 501
 });
 export function statusForCode(code) { return STATUS_BY_CODE[code] || 400; }
 
@@ -36,6 +37,9 @@ function log(env, fields) {
   // Registro mínimo e estruturado. Nunca: argumentos, cookies, tokens, e-mails, comentários, conversas de IA.
   console.log(JSON.stringify(Object.assign({ event: 'api', env: env.APP_ENVIRONMENT || '' }, fields)));
 }
+
+/** Server-Timing (visível no DevTools e em PerformanceResourceTiming.serverTiming): tempo da chamada ao Apps Script, para separar rede/Worker de backend. Sem dados pessoais. */
+function serverTiming(started) { return { 'Server-Timing': 'upstream;desc="Apps Script";dur=' + Math.max(0, Date.now() - started) }; }
 
 function reply(status, body, rid, cookies, extraHeaders) {
   const headers = apiHeaders(Object.assign({ 'X-Request-Id': rid }, extraHeaders || {}));
@@ -78,19 +82,22 @@ export function createRouter(deps = {}) {
   }
 
   async function bootstrap(env, request, url, secure, rid, ip) {
+    if (env.DATA_BACKEND === 'd1') return failure(503, 'NOT_IMPLEMENTED', 'Abertura indisponível neste backend.', rid);
     const taken = limiter.take('read', 'boot|' + ip);
     if (!taken.allowed) return failure(429, 'RATE_LIMIT', 'Muitas requisições. Aguarde um instante.', rid, [], { 'Retry-After': String(taken.retryAfter) });
     const query = {};
     BOOTSTRAP_KEYS.forEach(key => { const v = url.searchParams.get(key); if (v) query[key] = v.slice(0, 200); });
     const session = readSession(request, secure), csrf = await csrfState(env, session, secure);
     try {
+      const started = Date.now();
       const result = await callGateway(env, 'apiGetBootstrap', [query], rid, upstreamOptions(env, true));
+      const timing = serverTiming(started);
       if (!result.ok) {
         const code = result.error && result.error.code || 'INTERNAL_ERROR';
-        return failure(statusForCode(code), code, result.error && result.error.message || 'Falha ao abrir o aplicativo.', rid, csrf.cookies);
+        return failure(statusForCode(code), code, result.error && result.error.message || 'Falha ao abrir o aplicativo.', rid, csrf.cookies, timing);
       }
       const data = Object.assign({}, result.data, { session: await sessionInfo_(session.sid, session.asid), csrfToken: csrf.token });
-      return reply(200, { ok: true, data }, rid, csrf.cookies);
+      return reply(200, { ok: true, data }, rid, csrf.cookies, timing);
     } catch (err) {
       const f = upstreamFailure(err, rid, csrf.cookies);
       log(env, { rid, op: 'apiGetBootstrap', status: f.response.status, code: f.code, detail: f.detail });
@@ -137,7 +144,9 @@ export function createRouter(deps = {}) {
     const started = Date.now();
     let result;
     try {
-      result = await callGateway(env, op, buildArgs(spec, body.args, session), rid, upstreamOptions(env, spec.retry === true));
+      result = env.DATA_BACKEND === 'd1'
+        ? await callD1(env, op)
+        : await callGateway(env, op, buildArgs(spec, body.args, session), rid, upstreamOptions(env, spec.retry === true));
     } catch (err) {
       const f = upstreamFailure(err, rid, []);
       log(env, { rid, op, status: f.response.status, code: f.code, detail: f.detail, ms: Date.now() - started });
@@ -169,7 +178,7 @@ export function createRouter(deps = {}) {
       csrfToken = await issueCsrf(env.GAS_API_SIGNING_SECRET, { sid: nextSid, asid: nextAsid });
       cookies.push(csrfCookie(csrfToken, secure));
     }
-    const extra = csrfToken ? { 'X-CSRF-Token': csrfToken } : undefined;
+    const extra = Object.assign(serverTiming(started), csrfToken ? { 'X-CSRF-Token': csrfToken } : {});
     const sessionState = sessionChanged ? await sessionInfo_(nextSid, nextAsid) : null;
     log(env, { rid, op, status: result.ok ? 200 : statusForCode(code), code, ms: Date.now() - started });
     if (result.ok) {

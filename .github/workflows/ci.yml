@@ -1,0 +1,68 @@
+name: CI — verificação (não publica nada)
+
+# Esta automação SÓ verifica. Ela nunca publica: o Worker/PWA é publicado pela Cloudflare (Workers Builds, ligada ao GitHub) e o
+# Apps Script por apps-script-publicar.yml (manual). Assim nunca existem dois mecanismos publicando o mesmo Worker.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+      # Sem Chrome no runner os testes de navegador FALHAM (nunca são pulados em silêncio).
+      EXIGIR_NAVEGADOR: '1'
+      BROWSER_PATH: /usr/bin/google-chrome
+      # Runners Ubuntu recentes bloqueiam o sandbox do Chrome para usuário comum; aqui o Chrome só abre páginas de teste do próprio repositório.
+      BROWSER_NO_SANDBOX: '1'
+
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js (versão de .node-version)
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+          cache: npm
+
+      - name: Instalar dependências (exatamente as do package-lock.json)
+        run: npm ci
+
+      - name: Auditar dependências de produção
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Manifesto da API em dia (Worker x Apps Script)
+        run: node scripts/api-manifest.mjs --check
+
+      - name: Testes de backend, Worker, build e pacotes
+        run: npm test
+
+      - name: Confirmar que o Chrome existe
+        run: google-chrome --version
+
+      - name: Testes de navegador
+        run: |
+          set -o pipefail
+          npm run test:browser 2>&1 | tee navegador.log || { node scripts/ci-falhas.mjs navegador.log; exit 1; }
+
+      - name: Gerar o build (dist/)
+        run: npm run build
+
+      - name: Simulação de publicação do Worker (dry-run)
+        run: npm run deploy:dry-run
+
+      - name: Gerar o pacote do Apps Script
+        run: npm run pacote:apps-script

@@ -136,12 +136,14 @@ const Users = (function () {
     if(!lock.tryLock(10000))Utils.throwError('Sistema ocupado.','BUSY');
     try {
       const user=Auth.requireProfessional(token);
+      /* A chave só é mostrada uma vez, dentro do link. Sem endereço público confiável (PWA sem APP_PUBLIC_BASE_URL) não há link: recusa ANTES de trocar a chave, para não perder a atual. */
+      if(!revoke&&!Utils.buildTvUrl(user.slug))Utils.throwError('O endereço público do aplicativo ainda não foi configurado. Peça ao administrador para definir APP_PUBLIC_BASE_URL e tente novamente.','PUBLIC_URL_NOT_CONFIGURED');
       const key=revoke?'':Array.from({length:4},()=>Utilities.getUuid().replace(/-/g,'')).join('');
       if(!DB.updateRowByKey('USERS','user_id',user.user_id,{tv_key_hash:key?Security.digest(key):'',tv_key_issued_at:key?Utils.nowIso():''}))
         Utils.throwError('Conta não encontrada.','NOT_FOUND');
       SpreadsheetApp.flush();
       AppCache.invalidateUserProfile(user.user_id,user.slug,user.slug);
-      return {revoked:!!revoke,url:key?Utils.buildPublicUrl(user.slug)+'&page=tv#tv='+key:'',key_id:key?tvKeyId(Security.digest(key)):''};
+      return {revoked:!!revoke,url:key?Utils.buildTvUrl(user.slug)+'#tv='+key:'',key_id:key?tvKeyId(Security.digest(key)):''};
     }finally{lock.releaseLock();}
   }
 

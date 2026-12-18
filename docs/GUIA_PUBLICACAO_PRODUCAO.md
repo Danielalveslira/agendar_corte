@@ -8,7 +8,8 @@ Para quem **nunca usou Cloudflare**. Siga as partes **na ordem**. Cada passo diz
 > 1. **Nunca cole segredos no chat, e-mail, planilha ou documento.** Eles vão só para o seu gerenciador de senhas, para as Propriedades do Apps Script e para o Cloudflare (pelos comandos abaixo).
 > 2. **Não use** `wrangler secret put` (ele publica uma versão nova a cada segredo) nem `wrangler delete`, `clasp push --force`, `clasp delete`. Este guia usa comandos mais seguros.
 > 3. Nada aqui apaga dados. Se algo der errado, vá à **Parte 11 (reverter)**.
-> 4. Os testes de e-mail real e de IA paga **dependem da sua autorização específica** e não fazem parte deste guia.
+> 4. A publicação **automática pelo GitHub** (Cloudflare Workers Builds, **Parte 13**) só é ligada **depois** da primeira publicação manual validada (Partes 7 e 8).
+> 5. Os testes de e-mail real e de IA paga **dependem da sua autorização específica** e não fazem parte deste guia.
 
 **Tempo estimado:** 60–90 minutos na primeira vez. **Deixe o sistema sem uso real durante o processo** (hoje ainda não há usuários).
 
@@ -26,6 +27,7 @@ Para quem **nunca usou Cloudflare**. Siga as partes **na ordem**. Cada passo diz
 | 8 Segredos | 4 | 18 Verificação de segurança | 10 |
 | 9 Configuração do Apps Script | 5.1–5.2 | 19 Desativação futura do acesso legado | 12 |
 | 10 Gatilhos | 5.5 | 20 Rollback | 11 (`docs/ROLLBACK.md`) |
+| Depois: publicação automática GitHub → Cloudflare | 13 | | |
 
 ## Visão do caminho
 
@@ -178,16 +180,16 @@ Grave o Account ID no projeto (é um identificador **público**, não é segredo
 node scripts/definir-conta.mjs COLE_AQUI_O_ACCOUNT_ID
 ```
 
-Identifique o Worker. **O nome definitivo é `agenda-de-cortes`** (o antigo `agenda-de-cortes-homologacao` **não** é usado):
+Identifique o Worker. **O nome definitivo é `agendar-corte`** (o antigo `agenda-de-cortes-homologacao` **não** é usado):
 
 ```powershell
-npx wrangler versions list --name agenda-de-cortes
-npx wrangler deployments list --name agenda-de-cortes
+npx wrangler versions list --name agendar-corte
+npx wrangler deployments list --name agendar-corte
 ```
 
-* Esperado: já existe 1 Worker `agenda-de-cortes` com poucas versões — o modelo “Hello World!” criado pelo painel. **Anote o “Version ID” mais recente** (ponto de retorno).
-* Confirme no painel (https://dash.cloudflare.com → **Workers & Pages**) que `agenda-de-cortes` é o modelo e **não é um app seu**. O primeiro deploy **substitui** esse código. Se for algo seu, **pare** e fale comigo.
-* O endereço será `https://agenda-de-cortes.<seu-subdomínio>.workers.dev`. Em consulta pública feita em 15/12/2026, o subdomínio da sua conta apareceu como `dnllira1` — **confirme no painel** (Workers & Pages → “Your subdomain”). Nos comandos abaixo troque pelo seu.
+* Esperado: já existe 1 Worker `agendar-corte` com poucas versões — o modelo “Hello World!” criado pelo painel. **Anote o “Version ID” mais recente** (ponto de retorno).
+* Confirme no painel (https://dash.cloudflare.com → **Workers & Pages**) que `agendar-corte` é o modelo e **não é um app seu**. O primeiro deploy **substitui** esse código. Se for algo seu, **pare** e fale comigo.
+* O endereço será `https://agendar-corte.<seu-subdomínio>.workers.dev` (em produção: `https://agendar-corte.dnllira1.workers.dev`). **Nome do Worker:** o `name` do `wrangler.jsonc` é `agendar-corte`, igual ao Worker já publicado (o prefixo do endereço é o nome do Worker). Antes se chamava `agenda-de-cortes` no repositório, divergindo do publicado. A documentação oficial do Workers Builds (consulta de 16/12/2026) diz que o Worker conectado é identificado pela *tag*, não pelo nome, e **não** descreve o que ocorre se o `name` do `wrangler.jsonc` divergir — por isso o nome do repositório foi alinhado ao do Worker existente, para eliminar a dúvida. Confirme em Workers & Pages → `agendar-corte` → Settings → Builds que é o Worker conectado a este repositório; **não crie outro Worker**.
 
 ## Parte 4 — Gerar o segredo de integração (3 de 15)
 
@@ -283,7 +285,7 @@ $DEPLOYMENT_ID = "COLE_AQUI_O_ID_DA_IMPLANTACAO"
 No editor do Apps Script (com a conta proprietária):
 
 1. Execute **`diagnosticarInstalacao`**: deve dizer "Instalação coerente" e listar só avisos que você entenda.
-2. Defina as propriedades recomendadas `EDITOR_OWNER_EMAIL` (seu e-mail) e `NOTIFICATIONS_BASE_URL` (a URL `/exec` da implantação).
+2. Defina as propriedades recomendadas `EDITOR_OWNER_EMAIL` (seu e-mail) e `NOTIFICATIONS_BASE_URL` (a URL `/exec` da implantação; **só vale até você definir `APP_PUBLIC_BASE_URL`** — depois da migração a propriedade `APP_PUBLIC_BASE_URL` vence e todos os links dos e-mails apontam para a Cloudflare; apague a antiga quando quiser).
 3. Execute **`prepararNotificacoesEmail`**: instala **um** gatilho do processador da fila e registra a execução de verificação; **não** ativa nem envia nada.
 4. Execute **`instalarGatilhosAgenda`** (instala só os gatilhos diários que faltam: rotina de agendamentos, manutenção comercial — esta exige a política comercial ativa — e métricas de IA) e confira com **`auditarGatilhosAgenda`**. Detalhes: `docs/MANUTENCAO.md`. Ative o *Envio automático* no superadmin só depois de ler `docs/CONFIGURACAO_NOTIFICACOES.md` (e-mail real depende da sua autorização).
 
@@ -315,7 +317,7 @@ Só faça isto quando as Partes 2–6 estiverem ✔. A frase de confirmação ju
 
 ```powershell
 Set-Location $PROJ
-$env:CONFIRMO_DEPLOY = "agenda-de-cortes@COLE_AQUI_OS_8_PRIMEIROS_DO_ACCOUNT_ID"
+$env:CONFIRMO_DEPLOY = "agendar-corte@COLE_AQUI_OS_8_PRIMEIROS_DO_ACCOUNT_ID"
 npm run deploy:producao
 ```
 
@@ -323,7 +325,7 @@ O que acontece, nesta ordem (qualquer falha **interrompe antes de publicar**):
 
 1. confere conta, nome e segredos; 2. roda os testes; 3. gera o build; 4. **publica UMA versão completa** (código + arquivos do site + os 3 segredos, juntos — nunca uma versão pela metade); 5. apaga o arquivo de segredos do computador; 6. lista os **nomes** dos segredos no Worker (valores nunca aparecem).
 
-Você verá `Deployed agenda-de-cortes … https://agenda-de-cortes.<subdomínio>.workers.dev` e `✔ Publicado`.
+Você verá `Deployed agendar-corte … https://agendar-corte.<subdomínio>.workers.dev` e `✔ Publicado`.
 
 Limpe a variável de confirmação (para não publicar sem querer depois):
 
@@ -334,7 +336,7 @@ Remove-Item Env:CONFIRMO_DEPLOY
 ## Parte 8 — Smoke test e verificação no navegador (12 de 15)
 
 ```powershell
-node scripts/smoke.mjs https://agenda-de-cortes.COLE_AQUI_SEU_SUBDOMINIO.workers.dev
+node scripts/smoke.mjs https://agendar-corte.COLE_AQUI_SEU_SUBDOMINIO.workers.dev
 ```
 
 Cada linha começa com `OK` ou `FALHA`. Esperado: `Todas as verificações passaram.` (inclui cabeçalhos de segurança, manifest, página offline, CSRF barrando requisição forjada, abertura do app pelo Apps Script, cookies, e “arquivo ausente não vira HTML do app”).
@@ -349,14 +351,14 @@ Depois, **no Chrome**, abra a URL:
 
 | Propriedade | Valor |
 |---|---|
-| `APP_PUBLIC_BASE_URL` | `https://agenda-de-cortes.<seu-subdomínio>.workers.dev` (sem barra no fim e sem nada depois) |
+| `APP_PUBLIC_BASE_URL` | `https://agendar-corte.<seu-subdomínio>.workers.dev` (sem barra no fim e sem nada depois) |
 
 Reabra o app pela URL do Worker e siga o roteiro de validação (`docs/TESTES.md`, seção de validação pós-publicação) — **com dados fictícios, sem pagamentos reais, sem e-mails reais e sem IA paga** (essas duas últimas dependem da sua autorização específica).
 
 ## Parte 9 — Instalar o app no celular (13 de 15)
 
 **Android (Chrome):**
-1. Abra `https://agenda-de-cortes.<seu-subdomínio>.workers.dev` no Chrome.
+1. Abra `https://agendar-corte.<seu-subdomínio>.workers.dev` no Chrome.
 2. Aguarde alguns segundos: aparece o cartão **“Instale nosso aplicativo”** → toque **Instalar aplicativo** → **Instalar**. Se o cartão não aparecer: menu ⋮ → **Instalar app** (ou **Adicionar à tela inicial**).
 3. Procurando depois: cliente → **Perfil → Instalar aplicativo**; profissional → **Mais → Instalar aplicativo**.
 4. O ícone “Agenda” aparece na tela inicial; abre em tela cheia.
@@ -376,8 +378,8 @@ Atualizações: depois de uma publicação nova, o app mostra **“Uma nova vers
 
 | Onde | Como | Para quê |
 |---|---|---|
-| Logs ao vivo do Worker | `npx wrangler tail agenda-de-cortes --format pretty` (Ctrl+C para sair) e use o app em outra janela | Ver `op`, `status`, `code` de cada chamada (nunca dados pessoais) |
-| Painel Cloudflare | Workers & Pages → agenda-de-cortes → **Metrics** | Requisições/dia (limite gratuito 100.000), erros |
+| Logs ao vivo do Worker | `npx wrangler tail agendar-corte --format pretty` (Ctrl+C para sair) e use o app em outra janela | Ver `op`, `status`, `code` de cada chamada (nunca dados pessoais) |
+| Painel Cloudflare | Workers & Pages → agendar-corte → **Metrics** | Requisições/dia (limite gratuito 100.000), erros |
 | Apps Script | **Execuções** (menu à esquerda) | Falhas do backend (`doPost`/`api*`) |
 | Superadmin do app | Diagnóstico | Estado do backend |
 | Navegador | F12 → Console / Network | Erros de tela, CSP |
@@ -402,10 +404,10 @@ Escolha **o menor passo que resolve**. Nenhum apaga dados.
 
 | Situação | Comando / ação |
 |---|---|
-| **A.** Defeito no Worker/PWA (tela, JS, API do Worker) | `npx wrangler versions list --name agenda-de-cortes` → escolha o *Version ID* da versão boa → `npx wrangler rollback COLE_AQUI_O_VERSION_ID --name agenda-de-cortes -m "revertendo"`. Não reverte segredos nem o Apps Script. |
-| **B.** Service Worker defeituoso nos navegadores | `$env:CONFIRMO_DEPLOY = "agenda-de-cortes@8_PRIMEIROS_DO_ACCOUNT_ID"` e `npm run deploy:producao -- --kill-sw` (publica o site com um `sw.js` de emergência que apaga os caches e se remove; não precisa do arquivo de segredos). Depois `Remove-Item Env:CONFIRMO_DEPLOY`. |
+| **A.** Defeito no Worker/PWA (tela, JS, API do Worker) | `npx wrangler versions list --name agendar-corte` → escolha o *Version ID* da versão boa → `npx wrangler rollback COLE_AQUI_O_VERSION_ID --name agendar-corte -m "revertendo"`. Não reverte segredos nem o Apps Script. |
+| **B.** Service Worker defeituoso nos navegadores | `$env:CONFIRMO_DEPLOY = "agendar-corte@8_PRIMEIROS_DO_ACCOUNT_ID"` e `npm run deploy:producao -- --kill-sw` (publica o site com um `sw.js` de emergência que apaga os caches e se remove; não precisa do arquivo de segredos). Depois `Remove-Item Env:CONFIRMO_DEPLOY`. |
 | **C.** Defeito no backend do Apps Script | `Set-Location $PROJ` → `& $CLASP redeploy $DEPLOYMENT_ID -V N -d "volta"` onde **N** é o número anotado na Parte 2.4 (“ANTES DA PWA”). A URL não muda. |
-| **D.** Voltar tudo ao sistema antigo | (1) opção C; (2) apague a propriedade `APP_PUBLIC_BASE_URL`; (3) apague `LEGACY_WEB_ACCESS` (se existir). Os usuários voltam a usar a URL `/exec`. O Worker pode ficar no ar sem uso. |
+| **D.** Voltar tudo ao sistema antigo | (1) opção C; (2) apague a propriedade `APP_PUBLIC_BASE_URL` e defina `PUBLIC_LINKS` = `legacy`; (3) apague `LEGACY_WEB_ACCESS` (se existir). Os usuários voltam a usar a URL `/exec`. O Worker pode ficar no ar sem uso. |
 | **E.** Segredo errado/vazado | Gere outro segredo (`npm run segredos`), troque em `GAS_API_SIGNING_SECRET` (e `GAS_API_KEY_ID`, p.ex. `k2`) nas Propriedades do script, e republique (Parte 7). Rotação sem indisponibilidade: `docs/MANUTENCAO.md`. |
 | **F.** Planilha | Nada foi apagado (migração aditiva). Se precisar, use a cópia da Parte 2.1 ou o histórico de versões do Sheets. |
 
@@ -422,6 +424,68 @@ Faça **somente** quando: (a) todo o roteiro de validação pós-publicação de
 5. Opcional, depois de semanas: se quiser trocar também a **URL** do Web App (para invalidar links antigos), crie nova implantação, atualize o segredo `GAS_API_URL` (nova publicação, Parte 7) — **só** se tiver certeza; não é necessário para a segurança do dia a dia.
 
 ---
+
+## Parte 13 — Publicação automática pelo GitHub (Cloudflare Workers Builds)
+
+**Só depois** de a primeira publicação manual (Parte 7) ter passado no smoke test (Parte 8). Motivo: o Worker precisa já existir e já ter os três segredos; `wrangler.jsonc` declara `secrets.required` (GAS_API_URL, GAS_API_KEY_ID, GAS_API_SIGNING_SECRET) e **o `wrangler deploy` recusa publicar se algum faltar** — assim uma publicação automática nunca sobe um Worker incompleto. Os valores já gravados **são mantidos** nas publicações seguintes.
+
+### 13.1 Arquitetura final (quem faz o quê)
+
+| Peça | Responsável |
+|---|---|
+| Código-fonte e histórico | **GitHub** (`Danielalveslira/agendar_corte`, branch `main`) |
+| Verificação de cada alteração (testes de backend e navegador, manifesto da API, build, ensaio, pacote) | **GitHub Actions** (`.github/workflows/ci.yml`) — **nunca publica** |
+| Publicação do PWA + Worker | **Cloudflare Workers Builds** (conectada ao GitHub) |
+| Publicação do Apps Script | Manual: pacote do `npm run pacote:apps-script` (`docs/ATUALIZACAO_APPS_SCRIPT.md`). Opcional: `.github/workflows/apps-script-publicar.yml` (manual, com a palavra PUBLICAR e ambiente protegido) |
+
+Existe **um único mecanismo** publicando o Worker (a Cloudflare). O GitHub Actions não tem credenciais da Cloudflare.
+
+### 13.2 Conectar o repositório (uma vez, no navegador)
+
+1. Cloudflare → **Workers & Pages** → **agendar-corte** → **Settings** → **Builds** → **Connect**.
+2. Escolha **GitHub**, autorize o aplicativo da Cloudflare **somente para o repositório** `agendar_corte` (não dê acesso a todos os repositórios).
+3. Preencha **exatamente**:
+
+| Campo | Valor |
+|---|---|
+| Git repository | `Danielalveslira/agendar_corte` |
+| Git branch (produção) | `main` |
+| Root directory | `/` (deixe em branco) |
+| Build command | `npm test && npm run build` |
+| Deploy command | `npx wrangler deploy` |
+| Non-production branch builds / **Preview Builds** | **Desativado** (não marque "Enable Preview Builds") |
+| Build variables | nenhuma (a versão do Node vem de `.node-version`; instalação por `npm ci` com o `package-lock.json`) |
+
+4. O nome do Worker no painel precisa ser **igual** ao `name` de `wrangler.jsonc` (`agendar-corte`); se forem diferentes o build falha. **Confira antes:** se você já criou um Worker com outro nome (por exemplo `agendar-corte`, que aparece na URL `…workers.dev`), conecte **esse** Worker apenas se o nome do código for alterado para o mesmo (`name` em `wrangler.jsonc` e `WORKER_NAME` em `scripts/deploy-checks.mjs`, mais o teste D01) — caso contrário o `wrangler deploy` criaria um segundo Worker. O nome definitivo é uma decisão sua; o código usa `agendar-corte`.
+5. Salve. **Não** crie segredos nem variáveis de build: os segredos de execução já estão no Worker (Parte 7) e continuam lá.
+
+### 13.3 O que acontece a cada alteração
+
+```
+git push na main → Cloudflare: npm ci → npm test → npm run build (confere o manifesto da API) → npx wrangler deploy
+```
+
+* Se `npm test` ou o build falhar, o comando de deploy **não chega a rodar**: nada novo vai ao ar. A página **Deployments** do Worker mostra a versão ativa; confira lá depois de cada alteração.
+* `vars` do `wrangler.jsonc` (`APP_ENVIRONMENT`, `APP_VERSION`) **sobrescrevem** o que estiver no painel: altere-os pelo arquivo, não pelo painel. Segredos não são afetados.
+* Plano gratuito da Cloudflare: 3.000 minutos de build por mês, 1 build simultâneo, limite de 20 minutos por build; o build deste projeto leva poucos minutos.
+* Não rode `npm run deploy:producao` no dia a dia depois de ligar isto. Ele continua válido para **emergências** e para recriar o Worker do zero, mas use **um** caminho por vez.
+
+### 13.4 Rotina de trabalho no Windows (PowerShell)
+
+```powershell
+Set-Location $PROJ
+git switch -c minha-alteracao
+# ... edite, rode: npm test ; npm run build
+git add -A
+git commit -m "Descreva a alteração"
+git push -u origin minha-alteracao
+```
+
+Abra o **Pull Request** no GitHub; o **CI** precisa ficar verde. Ao fazer **Merge** na `main`, a Cloudflare publica. Recomendado: GitHub → Settings → Branches → regra para `main` exigindo o CI ("Require status checks to pass").
+
+### 13.5 Se algo der errado
+
+Reverta pela Parte 11 (A: `wrangler rollback` ou **Deployments → Rollback** no painel). Para parar as publicações automáticas: Settings → Builds → **Disconnect** (o Worker continua no ar).
 
 ## Apêndice A — Comandos que este guia usa e o que cada um altera
 

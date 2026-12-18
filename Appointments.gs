@@ -118,6 +118,7 @@ const Appointments = (function () {
       const campaignId=user.role==='client'?AdEvents.attribute(payload.ad_token||'',pro.user_id,user.user_id):'';
       const apt={appointment_id:Utils.generateId('apt'),user_id:pro.user_id,customer_name:user.name,customer_phone:user.phone||'',appointment_date:date,start_time:time,end_time:slot.endTime,status:'scheduled',confirmation_token:Utils.generateConfirmationToken(),created_at:now,updated_at:now,client_user_id:user.user_id,request_id:req,last_request_id:req,service_id:service.id,service_name:service.name,service_category_id:service.category_id||'',service_category_name:service.category_name||'',service_price:service.price==null?'':Number(service.price).toFixed(2),status_changed_at:now,status_changed_by:user.user_id,status_reason:'created',operation_ids:JSON.stringify([req]),last_operation:'create',ad_campaign_id:campaignId};
       DB.appendRows('APPOINTMENTS',[apt]);SpreadsheetApp.flush();AppCache.invalidateDaySlots(pro.user_id,date);AppCache.bumpPlatformVersion(['campaigns','analytics']);Security.audit('appointment_created',apt.appointment_id);
+      if(typeof Waitlist!=='undefined')Waitlist.onBooked(user.user_id,apt);   // encerra a solicitação de espera compatível (nunca lança)
       return formatBookingResponse_(apt,fresh);
     });
     return {booking};
@@ -158,10 +159,13 @@ const Appointments = (function () {
       }
       // Intenção de e-mail gravada na MESMA escrita da linha (outbox): nenhum envio aqui, nenhuma escrita extra, nunca falha a operação.
       if(typeof Notifications!=='undefined')Object.assign(patch,Notifications.recordIntent(apt,kind==='cancel'?'cancelled':'rescheduled',{revision:req,at:patch.updated_at,after:Object.assign({},apt,patch)}));
+      // Vaga liberada (diário da lista de espera) gravada na MESMA escrita: só existe se a mudança for persistida.
+      if(typeof Waitlist!=='undefined')Object.assign(patch,Waitlist.recordRelease(apt,kind==='cancel'?'cancelled':'rescheduled',{revision:req,at:patch.updated_at}));
       const updated=DB.updateRowByKey('APPOINTMENTS','appointment_id',id,patch);
       if(!updated) Utils.throwError('Agendamento não localizado.','NOT_FOUND');
       SpreadsheetApp.flush();AppCache.invalidateDaySlots(apt.user_id,oldDate);
       if(updated.appointment_date!==oldDate) AppCache.invalidateDaySlots(apt.user_id,updated.appointment_date);
+      if(kind==='reschedule'&&typeof Waitlist!=='undefined')Waitlist.onBooked(user.user_id,updated);
       AppCache.bumpPlatformVersion(['campaigns','analytics']);
       Security.audit(kind==='cancel'?'appointment_cancelled':'appointment_rescheduled',id);
       return kind==='cancel'?{cancelled:true,appointment_id:id}:{booking:formatBookingResponse_(updated,Users.findById(apt.user_id))};
@@ -296,6 +300,7 @@ const Appointments = (function () {
       // Somente transições legítimas e efetivas geram intenção (a repetição do mesmo status retorna antes, sem escrita).
       const notifyKind={confirmed:'confirmed',cancelled:'cancelled',completed:'review'}[validStatus];
       if(notifyKind&&typeof Notifications!=='undefined')Object.assign(patch,Notifications.recordIntent(apt,notifyKind,{revision:transitionId,at:changedAt}));
+      if(validStatus==='cancelled'&&typeof Waitlist!=='undefined')Object.assign(patch,Waitlist.recordRelease(apt,'cancelled',{revision:transitionId,at:changedAt}));
       const updated = DB.updateRowByKey('APPOINTMENTS', 'appointment_id', cleanId, patch);
 
       SpreadsheetApp.flush();
@@ -303,6 +308,8 @@ const Appointments = (function () {
       AppCache.bumpPlatformVersion(['campaigns','analytics']);
       Reputation.invalidate(user.user_id);
       Security.audit("appointment_status_changed",apt.appointment_id);
+      // Fidelidade: um crédito por atendimento efetivamente concluído (idempotente; falha é curada pela reconciliação e nunca bloqueia a conclusão).
+      if(validStatus==='completed'&&typeof Loyalty!=='undefined')Loyalty.onCompleted(updated);
       return professionalView_(updated);
     } finally {
       lock.releaseLock();

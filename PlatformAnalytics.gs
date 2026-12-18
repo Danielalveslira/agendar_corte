@@ -9,12 +9,14 @@ const PlatformAnalytics = (()=>{
       Utils.throwError('Período inválido ou maior que um ano.','INVALID_INPUT');
     return {start,end};
   }
+  /** Conta de cliente para MÉTRICAS de base de contas: exclui a conta exclusivamente administrativa (superadmin que não é profissional). Agendamentos feitos como cliente continuam contando (vêm da tabela de atendimentos). */
+  const isCustomerAccount=user=>!!user&&user.role==='client'&&user.platform_role!=='superadmin';
   function calculate(range){
     const users=DB.readAll('USERS'),professionals=users.filter(u=>u.role==='professional'),context=CommercialPolicy.context(users,true);
     const contracts=DB.readAll('PLATFORM_CONTRACTS'),payments=DB.readAll('PLATFORM_PAYMENTS');
     const appointments=DB.readColumns('APPOINTMENTS',['user_id','client_user_id','appointment_date','status','created_at','ad_campaign_id']);
     const inPeriod=date=>date>=range.start&&date<=range.end;
-    const customerNew=users.filter(u=>u.role==='client'&&inPeriod(u.created_at.slice(0,10))).length;
+    const customerNew=users.filter(u=>isCustomerAccount(u)&&inPeriod(u.created_at.slice(0,10))).length;
     const professionalNew=professionals.filter(u=>inPeriod(u.created_at.slice(0,10))).length;
     const received=payments.filter(p=>p.kind==='receipt'&&inPeriod(p.paid_date));
     const reversed=payments.filter(p=>p.kind==='reversal'&&inPeriod(p.paid_date));
@@ -38,7 +40,7 @@ const PlatformAnalytics = (()=>{
     const low=professionals.filter(u=>u.status==='active'&&u.approval_status==='approved'&&(activity.get(u.user_id)||0)<=1)
       .slice(0,20).map(u=>({name:u.name,count:activity.get(u.user_id)||0}));
     const geography=new Map();professionals.forEach(u=>{const key=[u.city,u.state].filter(Boolean).join(' / ')||'Não informado';geography.set(key,(geography.get(key)||0)+1);});
-    const clientUsers=users.filter(u=>u.role==='client');
+    const clientUsers=users.filter(u=>isCustomerAccount(u));
     const clientGeo=new Map();clientUsers.forEach(u=>{const key=[u.city,u.state].filter(Boolean).join(' / ')||'Não informado';clientGeo.set(key,(clientGeo.get(key)||0)+1);});
     const ageDefs=[
       {key:'under_18',label:'Até 17 anos',match:a=>a!==null&&a<18},
@@ -51,17 +53,17 @@ const PlatformAnalytics = (()=>{
     ];
     const ageBrackets=ageDefs.map(d=>({key:d.key,label:d.label,clients:0,professionals:0,total:0}));
     users.forEach(u=>{
-      if(u.role!=='client'&&u.role!=='professional')return;
+      if(!isCustomerAccount(u)&&u.role!=='professional')return;
       const age=typeof Utils.calculateAge==='function'?Utils.calculateAge(u.birth_date,range.end):null;
       const idx=ageDefs.findIndex(d=>d.match(age));
       const bucket=ageBrackets[idx>=0?idx:ageBrackets.length-1];
-      if(u.role==='client')bucket.clients++;else bucket.professionals++;
+      if(u.role==='professional')bucket.professionals++;else bucket.clients++;
       bucket.total++;
     });
     const monthly=new Map();
     function month(key){if(!monthly.has(key))monthly.set(key,{month:key,clients:0,professionals:0,received_cents:0,
       reversed_cents:0,subscription_cents:0,advertising_cents:0,bookings:0});return monthly.get(key);}
-    users.filter(u=>inPeriod(u.created_at.slice(0,10))).forEach(u=>{const item=month(u.created_at.slice(0,7));if(u.role==='client')item.clients++;if(u.role==='professional')item.professionals++;});
+    users.filter(u=>inPeriod(u.created_at.slice(0,10))).forEach(u=>{const item=month(u.created_at.slice(0,7));if(isCustomerAccount(u))item.clients++;if(u.role==='professional')item.professionals++;});
     received.forEach(p=>{const m=month(p.paid_date.slice(0,7));m.received_cents+=cents(p.amount_cents);
       m[p.product_type==='advertising'?'advertising_cents':'subscription_cents']+=cents(p.amount_cents);});
     reversed.forEach(p=>{const m=month(p.paid_date.slice(0,7));m.reversed_cents+=cents(p.amount_cents);
@@ -125,7 +127,7 @@ const PlatformAnalytics = (()=>{
       },
       coverage:{published_history_from:snapshots[0]?.date||null,
       activity_basis:'agendamentos, não logins'},
-      growth:{new_clients:customerNew,new_professionals:professionalNew,total_clients:users.filter(u=>u.role==='client').length,
+      growth:{new_clients:customerNew,new_professionals:professionalNew,total_clients:users.filter(u=>isCustomerAccount(u)).length,
         total_professionals:professionals.length,published:professionals.filter(u=>CommercialPolicy.eligible(u,context)).length,
         conversion_rate:professionals.length?paidIds.size/professionals.length:null,
         conversion_basis:'Primeiro pagamento confirmado sem estorno; suspensão posterior preserva a conversão histórica.',

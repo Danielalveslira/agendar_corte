@@ -103,10 +103,9 @@ test('Início (visitante): mostra profissional, próximo horário e o campo do a
     const {page} = app;
     await page.waitForSelector('[data-action="home-book"]');
     const t = await text(page);
-    assert.match(t, /Seu profissional/);
+    assert.match(t, /Agende seu corte/);
     assert.match(t, /Ana Cortes/);
-    assert.match(t, /Próximo horário disponível/);
-    assert.match(t, /Agendar horário/);
+    assert.match(t, /Agendar às 09:00/);
     assert.ok(await page.$('#home-ask'), 'campo do assistente na Início');
     assert.equal(await page.$$eval('#bottom-nav button', els => els.length), 4);
     assert.deepEqual(app.errors, []);
@@ -126,14 +125,15 @@ test('Início (cliente com agendamento): cartão do agendamento com remarcar/can
   } finally { await app.close(); }
 });
 
-test('Início: "Agendar horário" abre a Agenda já com data/horário e a folha de revisão', {skip}, async () => {
+test('Início: "Agendar às" abre a folha de revisão direto da disponibilidade já carregada (sem ir à Agenda)', {skip}, async () => {
   const {app, state} = await launch();
   try {
     const {page} = app;
     await page.click('[data-action="home-book"]');
     await page.waitForSelector('#sheet-title');
-    assert.match(await text(page), /Confirmar|Revis|Resumo/i);
-    assert.ok(state.calls.includes('apiGetPublicDaySlots'), 'revalidou o horário no servidor');
+    assert.match(await text(page), /Confirmar|Revis|Resumo|Entrar para confirmar/i);
+    assert.equal(await page.evaluate(() => document.querySelector('#bottom-nav [aria-current="page"]').dataset.tab), 'home', 'continua na Início');
+    assert.ok(!state.calls.includes('apiGetPublicDaySlots'), 'não consulta o dia: a confirmação revalida no servidor');
     assert.deepEqual(app.errors, []);
   } finally { await app.close(); }
 });
